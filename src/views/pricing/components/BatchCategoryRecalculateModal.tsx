@@ -292,7 +292,7 @@ export const BatchCategoryRecalculateModal: React.FC<BatchCategoryRecalculateMod
         {/* Footer con Acciones */}
         <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex items-center justify-between">
           <div className="text-xs text-slate-500">
-            * Los precios son calculados aplicando el redondeo entero NIIF (RN-06).
+            * Los precios son calculados aplicando el redondeo entero oficial en COP.
           </div>
           <div className="flex items-center gap-3">
             <button

@@ -6,20 +6,35 @@ import {
   AlertOctagon,
   Snowflake
 } from 'lucide-react';
-import { evaluarSemaforoTermico } from '../../../../packages/validation-schemas/src/dockPurchasesReceiving.schema';
+import {
+  evaluarSemaforoTermico,
+  TipoConservacionMuelle
+} from '../../../../packages/validation-schemas/src/dockPurchasesReceiving.schema';
 
 interface Props {
   temperatura: number;
-  tipoProducto?: 'FRESCO' | 'CONGELADO';
+  tipoProducto?: TipoConservacionMuelle;
+  supervisorOverrideCode?: string;
+  validPins?: string[];
+  requireConfiguredPins?: boolean;
   className?: string;
 }
 
 export const ThermalTrafficLightBadge: React.FC<Props> = ({
   temperatura,
   tipoProducto = 'FRESCO',
+  supervisorOverrideCode,
+  validPins,
+  requireConfiguredPins = false,
   className = ''
 }) => {
-  const evaluacion = evaluarSemaforoTermico(temperatura, tipoProducto);
+  const evaluacion = evaluarSemaforoTermico(
+    temperatura,
+    tipoProducto,
+    supervisorOverrideCode,
+    validPins,
+    requireConfiguredPins
+  );
 
   const styleConfig = {
     emerald: {
@@ -74,7 +89,11 @@ export const ThermalTrafficLightBadge: React.FC<Props> = ({
 
         <div className="flex items-baseline gap-1 self-end sm:self-center bg-white/90 px-3 py-1.5 rounded-xl border border-current/20 shadow-inner">
           <span className="text-2xl font-black tracking-tight">
-            {temperatura > 0 ? `+${temperatura.toFixed(1)}` : temperatura.toFixed(1)}
+            {Number.isFinite(temperatura)
+              ? temperatura > 0
+                ? `+${temperatura.toFixed(1)}`
+                : temperatura.toFixed(1)
+              : '--.-'}
           </span>
           <span className="text-sm font-bold text-slate-600">°C</span>
           <IconComponent size={20} className={`ml-1.5 ${styleConfig.iconColor}`} />

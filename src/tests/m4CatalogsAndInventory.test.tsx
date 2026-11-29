@@ -31,7 +31,7 @@ describe('Milestone M4: Catálogos de Clientes e Inventario (F19–F25)', () => 
 
     it('debe utilizar clases responsivas de Tailwind para el layout de clientes y header wrap', () => {
       expect(clientsContent).toContain('flex flex-col lg:flex-row gap-4 lg:gap-6 items-stretch lg:items-start w-full min-w-0');
-      expect(clientsContent).toContain('w-full lg:w-[350px] lg:shrink-0 flex flex-col gap-4 min-w-0');
+      expect(clientsContent).toContain('w-full lg:w-[350px] lg:shrink-0 flex flex-col gap-3 min-w-0');
       expect(clientsContent).toContain('p-3 sm:p-6 max-w-[1600px] mx-auto w-full overflow-hidden');
       expect(clientsContent).toContain('flex flex-wrap items-center justify-between gap-3 mb-6');
     });

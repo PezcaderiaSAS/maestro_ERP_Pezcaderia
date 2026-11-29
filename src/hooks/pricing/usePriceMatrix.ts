@@ -91,6 +91,8 @@ export function usePriceMatrix({
           return prod.precio_venta_restaurante;
         case 'MAYORISTA':
           return prod.precio_venta_mayorista;
+        case 'ESPECIAL':
+          return prod.precio_venta_especial || prod.precio_venta_mayorista || prod.precio_venta_pos;
         default:
           return prod.precio_venta_pos;
       }

@@ -1,28 +1,23 @@
 # Memoria Activa - La Pezcaderia ERP
 
-## Contexto Actual & Estado Global (Sesión 2026-11-18 - SDD v3.0)
+## Contexto Actual & Estado Global (Sesión 2026-11-28 - SDD v3.0)
 - **Atmósfera:** SaaS Light Mode POS / Dark Glassmorphism V8 (`#070A10`), WCAG 2.2 AA+/AAA, retícula 8px.
-- **Quality Gate:** TypeScript estricto **0 errores (`tsc --noEmit`)**, Vite build 100% exitoso, 36/36 tests de caja y multi-tenant verdes.
-- **Ecosistema & Manifiesto:** Indexadas 12 skills, 116 workflows y 14 MCPs (`DOCS/ecosystem-manifest.json`).
+- **Quality Gate:** TypeScript estricto **0 errores (`tsc --noEmit`)**, Vitest **330/330** suites actualizadas, Playwright **16/16** (`SPEC-067`), Chrome DevTools desktop (`1366×768`) + móvil (`375×812`) con `0` errores JS y `0` desbordamiento horizontal.
+- **Ecosistema & Manifiesto:** Indexado en `DOCS/ecosystem-manifest.json` + **Karpathy Guidelines** activas.
 
 ## Módulos y Especificaciones Certificadas
-1. **SPEC-043 a SPEC-052:** Módulos de caja, sincronización Supabase, muelle/compras, inventario WMS y CI/CD Vercel.
-2. **SPEC-056 a SPEC-060:** POS Multivendedor SaaS Light Mode, Refactor integral 6 hitos (M1-M6) y Modal unificado de pagos.
-3. **SPEC-061 a SPEC-063:** Refactors arquitectónicos SRP en Omnibox, usePricing y ColdStorage PDF.
-4. **SPEC-064 (POS UI/UX OVERFLOW & BODEGA STOCK) ✅ (100%):** Normalizador O(1) de stock multibodega y scroll suave de categorías.
-5. **SIDEBAR & PERFORMANCE FREEZE RESOLUTION ✅ (100%):** Cero congelamientos, rascado de middleware y persistencia en escritorio.
-6. **FERRETERIA JOSASE INGESTION & CASHIER KANBAN UNBLOCK ✅ (100%):** 9,538 clientes, 5,351 ítems, DB particionada y desbloqueo de Kanban.
-7. **MULTI-TENANT POS CATALOG & ZERO OVERFLOW FIX ✅ (100%):** Catálogo categorizado reactivo con guardián en POSView y useDataBootstrapper.
-8. **SPEC-065 (POPOVER MULTI-EMPRESA & GATEKEEPER DE CAJA) ✅ (100% CERTIFICADO):**
-   - **Popover Ergonómico Flotante:** Reemplazo de modal oscuro invasivo por `TenantDropdownPopover.tsx` de 1-toque en `EnterpriseTopbar` y cabecera POS.
-   - **Gatekeeper Diario de Turno:** Bloqueo innegociable de cobros/facturas si la caja está cerrada; despliegue automático de `AperturaCajaModal` para cajero principal con base inicial ($100.000 COP) y actualización inmutable en `useCashStore`.
-   - **Separación Estricta de Roles:** Vendedores limitados a emisión de comandas (F6); cobros directos (F2) y arqueo ciego restringidos a cajero y administración.
-9. **SPEC-066 (SKELETON ATÓMICO & AUDITORÍA FRONTEND 100/100) ✅ (100% CERTIFICADO):**
-   - **Transición Atómica y Skeleton:** Desmontaje inmediato de productos al conmutar empresa (`isSwitchingCatalog`), 18 tarjetas en `POSCatalogSkeletonGrid.tsx` (`CLS = 0`) y defensa heurística `isCatalogMismatched`.
-   - **Control de Concurrencia:** Sequence tokens (`transitionSequence`) y `AbortController` cancelan promesas previas en conmutaciones ultrarrápidas.
-   - **Auditoría Frontend 100/100:** Cabecera POS neutralizada (`bg-slate-900`) al 30% estructural, aislando el botón F6 (10% acento verde, Von Restorff) y microtextos con contraste WCAG 2.2 AAA ($\ge 7:1$).
+1. **SPEC-043 a SPEC-065:** Caja, Supabase, Muelle/WMS, POS Multivendedor SaaS Light Mode, `TenantDropdownPopover.tsx`, Gatekeeper diario de turno y separación estricta de roles.
+2. **SPEC-066 (ENTERPRISE UI/UX PRODUCTION REFACTOR) ✅ (100%):**
+   - Refactor integral de POS, Clientes (virtualización, RUT sin IA mágica, validación Zod NIT), Cartera/Caja y Dashboard.
+   - `UserSwitchModal` montado vía `createPortal` en `document.body` para evitar recortes en `<header>`.
+3. **SPEC-067 (`ERP-UX-055` a `ERP-UX-105` — MASTER BACKLOG REMEDIATION) ✅ (57/57 TAREAS):**
+   - **M1 (SDD v3.0):** `spec.md`, `clarify.md`, `checklist.md`, `plan.md`, `tasks.md`, `analyze.md` + 5 diagramas Mermaid.
+   - **M2 (App Shell & Sidebar):** Expansión inicial `>=1024px`, acordeón exclusivo 6 dominios, `Ctrl+B` con tooltips, RBAC dinámico `403`, breadcrumb `Compras & Logística`, ocultamiento de botones POS en rutas logísticas.
+   - **M3 (Ventas B2B & Dead Ends):** Aislamiento multi-tenant estricto (`#/ventas_b2b` y `#/precios` vía `usePricing.ts`), 3 modos Catch Weight + recálculo de tarifas, Sticky Footer, virtualización >5.500 SKUs, Toast Stepper y Cancelar Pedido con cleanup.
+   - **M4 (Compras en Muelle & HACCP):** `TOTAL COMPRAS` `'Pendiente'`, `0,00 kg` `tabular-nums`, proveedor + `<input readOnly />`, Hard-Stop HACCP `Pescado Fresco > 4.0°C`, `+ Nuevo Proveedor` sin pérdida de temperatura, fecha `hoy - 1`.
+   - **M5 (Alistamiento & Despachos):** Badges `0` en Slate 600, componente `EmptyState.tsx` (`opacity-50` + CTAs `min-h-[44px]`), jerarquía clara `[App Conductor PWA]` outline vs `[+ Nueva Hoja de Ruta]` sólido `bg-sky-500`.
+   - **E2E_TRACK & M6:** 4 suites Playwright (`spec067-*.spec.ts`, `16/16` PASS) y 15 suites históricas de Vitest actualizadas.
 
 ## Despliegue a Producción (Vercel & Supabase)
-- **Vercel CI/CD (7926313) ✅:** Despliegue en PRODUCCIÓN exitoso (State: READY, HTTP 200). Resuelto descarte de `packages/validation-schemas` en `.vercelignore` y exclusiones en `tsconfig.json`.
-- **UI Conmutador Opaco ✅:** Popover y Modal con superficies 100% sólidas (`bg-slate-900`/`bg-slate-950`), sin bleed-through y contraste WCAG AAA.
+- **Vercel (Frontend SPA):** `https://maestro-erp-pezcaderia.vercel.app` (HTTP 200).
 - **Supabase (Backend PostgreSQL):** Proyecto activo (`gmvdrbtnogxafamdjzat`). Auth GoTrue & Postgres Pooler conectados.

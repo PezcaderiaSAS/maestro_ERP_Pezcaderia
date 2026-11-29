@@ -6,8 +6,9 @@
  * de venta (Catch Weight) y notas de corte de cocina antes de agregar al carrito.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Plus, Minus, Scissors, Box, Scale, Check } from 'lucide-react';
+import { resolveNominalPieceWeightKg } from '../../../../services/b2bPricingHelper';
 import type {
   B2BCatalogProductItem,
   B2BProductCut,
@@ -73,18 +74,29 @@ export const B2BItemConfiguratorModal: React.FC<B2BItemConfiguratorModalProps> =
     }
   }, [producto]);
 
+  const nominalPieceWeightKg = useMemo(
+    () => resolveNominalPieceWeightKg(producto, 0.45),
+    [producto]
+  );
+
   const subtotalEstimado = producto ? Math.round(cantidad * producto.precioPactadoCop) : 0;
   const pesoEstimadoKg =
     modalidadVenta === 'KILOGRAMOS_ESTIMADOS'
-      ? cantidad
+      ? Math.round(cantidad * 1000) / 1000
       : piezas
-      ? Math.round(piezas * 0.45 * 10) / 10
-      : Math.round(cantidad * 0.45 * 10) / 10;
+      ? Math.round(piezas * nominalPieceWeightKg * 1000) / 1000
+      : Math.round(cantidad * nominalPieceWeightKg * 1000) / 1000;
 
   if (!isOpen || !producto) return null;
 
-  const handleIncrement = () => setCantidad((prev) => prev + 1);
-  const handleDecrement = () => setCantidad((prev) => (prev > 1 ? prev - 1 : 1));
+  const isDecimalMode = modalidadVenta === 'KILOGRAMOS_ESTIMADOS';
+  const handleIncrement = () =>
+    setCantidad((prev) => Math.round((prev + 1) * 1000) / 1000);
+  const handleDecrement = () =>
+    setCantidad((prev) => {
+      const minVal = isDecimalMode ? 0.1 : 1;
+      return prev > 1 ? Math.round((prev - 1) * 1000) / 1000 : minVal;
+    });
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,11 +251,20 @@ export const B2BItemConfiguratorModal: React.FC<B2BItemConfiguratorModalProps> =
 
               <input
                 type="number"
-                min="1"
-                step="1"
+                min={isDecimalMode ? '0.1' : '1'}
+                step={isDecimalMode ? '0.1' : '1'}
                 data-testid="input-item-qty"
                 value={cantidad}
-                onChange={(e) => setCantidad(Math.max(1, parseInt(e.target.value, 10) || 1))}
+                onChange={(e) => {
+                  if (isDecimalMode) {
+                    const parsed = parseFloat(e.target.value);
+                    if (!Number.isNaN(parsed)) {
+                      setCantidad(Math.max(0.1, parsed));
+                    }
+                  } else {
+                    setCantidad(Math.max(1, parseInt(e.target.value, 10) || 1));
+                  }
+                }}
                 className="flex-1 text-center font-black text-xl text-slate-900 bg-white border border-slate-300 rounded-lg py-2.5 focus:ring-2 focus:ring-blue-500 focus:outline-hidden"
               />
 

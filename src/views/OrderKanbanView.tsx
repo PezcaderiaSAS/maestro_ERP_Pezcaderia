@@ -11,7 +11,6 @@ import {
   QrCode,
   Thermometer,
   Layers,
-  Sparkles,
   Clock,
   Flame,
   ShieldCheck,
@@ -653,7 +652,7 @@ export default function OrderKanbanView({ onEditOrder }: OrderKanbanViewProps) {
               Picking, Packing & Despachos B2B
             </h2>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 flex items-center gap-1">
-              <Sparkles className="w-3 h-3" /> Catch Weight & QR
+              <Scale className="w-3 h-3" /> Catch Weight & QR
             </span>
           </div>
           <p className="text-xs text-slate-400 mt-0.5">
@@ -673,9 +672,9 @@ export default function OrderKanbanView({ onEditOrder }: OrderKanbanViewProps) {
                 : 'text-slate-400 hover:text-white'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden sm:inline">⚡ Flujo Táctil (3 Pasos)</span>
-            <span className="sm:hidden">⚡ 3 Pasos</span>
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
+            <span className="hidden sm:inline">Flujo Rápido de Pedidos</span>
+            <span className="sm:hidden">Rápido</span>
             <span
               className={`px-1.5 py-0.5 rounded-full text-[10px] ${
                 activeTab === 'tactil_3_pasos' ? 'bg-emerald-700 text-white' : 'bg-slate-800 text-slate-400'

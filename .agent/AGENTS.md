@@ -6,11 +6,12 @@ This is a **production-ready AI coding plugin** providing 67 specialized agents,
 
 ## Core Principles
 
-1. **Agent-First** — Delegate to specialized agents for domain tasks
-2. **Test-Driven** — Write tests before implementation, 80%+ coverage required
-3. **Security-First** — Never compromise on security; validate all inputs
-4. **Immutability** — Always create new objects, never mutate existing ones
-5. **Plan Before Execute** — Plan complex features before writing code
+1. **Karpathy Guidelines (Mandatory)** — Think before coding, simplicity first, surgical changes, goal-driven execution
+2. **Agent-First** — Delegate to specialized agents for domain tasks
+3. **Test-Driven** — Write tests before implementation, 80%+ coverage required
+4. **Security-First** — Never compromise on security; validate all inputs
+5. **Immutability** — Always create new objects, never mutate existing ones
+6. **Plan Before Execute** — Plan complex features before writing code
 
 ## Available Agents
 

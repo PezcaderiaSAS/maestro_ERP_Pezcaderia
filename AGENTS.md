@@ -99,7 +99,18 @@ El proyecto implementa una tétrada jerárquica obligatoria para optimizar consu
   - Workflow: `/session-open` ([`.agent/workflows/session-open.md`](file:///c:/Users/usuario/OneDrive/Documentos/Aplicaciones%20Pezca/MaestroPescaderia/.agent/workflows/session-open.md))
   - Comando npm: `npm run session:open` (alias: `npm run session:pull`)
   - Hook automático: `.husky/post-merge` y `.git/hooks/post-merge`
-  - Acciones: Sincronización `git pull origin main` $\rightarrow$ Setup Interactivo de `GEMINI_API_KEY` para Harness² y Swarm $\rightarrow$ Verificación de conectividad real (8 servicios) $\rightarrow$ Diagnóstico de Agencias (Swarm, Harness², ECC y roles Brownfield) $\rightarrow$ Auditoría e Indexación de Capacidades y Servidores MCP (`ecosystem-manifest.cjs`) $\rightarrow$ Verificación `tsc --noEmit` y 5 Diagramas Mermaid $\rightarrow$ Auditoría Master Architect SOLID $\rightarrow$ Comprobación Servidor Vite $\rightarrow$ Despliegue de Cola de Tareas Pendientes (`WIP = 1`).
+  - Acciones: Sincronización `git pull origin main` $\rightarrow$ Setup Interactivo de `GEMINI_API_KEY` para Harness² y Swarm $\rightarrow$ Verificación de conectividad real (8 servicios) $\rightarrow$ **Aseguramiento e Instalación Mandatoria de Karpathy Guidelines (`ensure-karpathy-guidelines.cjs`)** $\rightarrow$ Diagnóstico de Agencias (Swarm, Harness², ECC y roles Brownfield) $\rightarrow$ Auditoría e Indexación de Capacidades y Servidores MCP (`ecosystem-manifest.cjs`) $\rightarrow$ Verificación `tsc --noEmit` y 5 Diagramas Mermaid $\rightarrow$ Auditoría Master Architect SOLID $\rightarrow$ Comprobación Servidor Vite $\rightarrow$ Despliegue de Cola de Tareas Pendientes (`WIP = 1`).
+
+---
+
+# Directrices de Andrej Karpathy (Karpathy Guidelines) — Mandatorias en Cada Sesión
+
+El proyecto adopta como norma de ingeniería y comportamiento de máxima jerarquía las **Karpathy Guidelines** ([`.agents/skills/karpathy-guidelines/SKILL.md`](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/.agents/skills/karpathy-guidelines/SKILL.md) y [`.agent/rules/karpathy-guidelines.md`](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/.agent/rules/karpathy-guidelines.md)), las cuales se verifican e instalan automáticamente en cada `git pull` y apertura de sesión:
+
+1. **Think Before Coding (Pensar Antes de Programar):** Explicitar supuestos y tradeoffs antes de implementar; cero suposiciones tácitas; preguntar activamente ante cualquier ambigüedad (`/grill-me`).
+2. **Simplicity First (Simplicidad Primero):** Mínimo código que resuelve el problema; nada especulativo; cero abstracciones innecesarias para código de un solo uso; economía estricta de líneas de código.
+3. **Surgical Changes (Cambios Quirúrgicos):** Modificar únicamente lo necesario; no reformatear código o comentarios adyacentes no solicitados; limpiar solo los propios huérfanos generados; cada línea modificada debe trazarse directamente al requerimiento.
+4. **Goal-Driven Execution (Ejecución Guiada por Objetivos):** Definir criterios de éxito verificables; ciclo TDD obligatorio (rojo $\rightarrow$ verde $\rightarrow$ refactor); validación determinista antes de cerrar (`tsc --noEmit`, Vitest al 100% y bucle Chrome DevTools MCP en vivo).
 - **Cierre de Sesión (Session Close):**
   - Workflow: `/session-close` ([`.agent/workflows/session-close.md`](file:///c:/Users/usuario/OneDrive/Documentos/Aplicaciones%20Pezca/MaestroPescaderia/.agent/workflows/session-close.md))
   - Comando npm: `npm run session:close` (alias: `npm run session:push`)
@@ -212,3 +223,14 @@ A partir de esta sesión, ante **CADA** solicitud o requerimiento nuevo, la IA D
 - **Cero improvisación:** Ninguna línea de código de producción será escrita si los 6 documentos no están completos y validados.
 - **Activación permanente de `/grill-me`:** Ante cualquier instrucción ambigua o vacíos en la especificación, el sistema se detiene para interrogar activamente al usuario antes de mover la tarea en el flujo Kanban.
 - **Control de flujo WIP:** Se prohíbe abrir múltiples tareas de desarrollo en paralelo que excedan los límites establecidos (`WIP = 1`).
+
+
+---
+
+# C://GHOST Brain v3.0 — Gobernanza Cognitiva, Memoria Viva Zero-Trust & Optimización Harness²
+
+> Basado en C://GHOST Brain — José Dugarte | Dugui - Metodología C-GHOST (Apache 2.0), adaptado al stack Node.js / TypeScript / React / Vite / Harness² de **La Pezcadería ERP**.
+
+- **Memoria Viva Acotada (`STATUS.md <= 100` líneas):** Leer [`STATUS.md`](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/STATUS.md) al iniciar cada sesión. Archivar hitos completados en [`CHANGELOG.md`](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/CHANGELOG.md) e ideas futuras en [`IDEAS.md`](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/IDEAS.md) para mantener el presupuesto acotado de contexto de **Harness²**.
+- **Gate Zero-Trust Obligatorio (`scripts/lifecycle/cghost-brain.cjs`):** Bloquea en `session:open`, `session:pull` y `session:close` cualquier archivo sensible (`.env`, `.secrets/`, llaves `.pem`/`.key`, `credentials*.json`) en staging y verifica el límite de `STATUS.md <= 100` líneas.
+- **Comandos:** `npm run cghost:ensure` y `npm run cghost:check` (ver [`.agent/rules/c-ghost-brain.md`](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/.agent/rules/c-ghost-brain.md) y [`.agents/skills/c-ghost-brain/SKILL.md`](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/.agents/skills/c-ghost-brain/SKILL.md)).

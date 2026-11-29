@@ -23,6 +23,10 @@ Esta regla establece las directivas preceptivas y obligatorias que todo agente d
    - **(k) Tipografía Balanceada y Anti-Huérfanas:** Aplicar `text-wrap: balance` (`text-balance` en Tailwind) a títulos y `text-wrap: pretty` (`text-pretty`) a párrafos.
    - **(l) CSS Nesting Nativo:** Anidamiento directo estilo Sass sin preprocesadores (`& h2`, `&:hover`, `@media` anidado).
    - **(m) CSS Subgrid:** Alinear componentes hijos de cuadrícula a las pistas del padre con `subgrid` (`grid-rows-subgrid` / `grid-cols-subgrid` en Tailwind).
+6. **Composición 60-30-10, Radios Concéntricos, Tipografía y Conversión ([`DESIGN.md` § 9](file:///c:/Users/Personal/Documents/Yurgen/Maestro_Pezcaderia_ERP/maestro_ERP_Pezcaderia/DESIGN.md)):**
+   - Aplicar la proporción **60% lienzo / 30% estructura / 10% acento** (`KRONOS H1`, `VORTEX T1`, `LUMINA M1` o tema activo del ERP).
+   - Calcular esquinas anidadas con curvatura concéntrica exacta: `Outer Radius = Inner Radius + Gap`.
+   - Usar el catálogo de 20 animaciones tipográficas (solo propiedades GPU y con soporte `prefers-reduced-motion`), los 4 ajustes de jerarquía visual en servicios/landing y las 3 recetas tipográficas Hero (`Poppins -0.07em`, `Baskerville italic scaleX(0.84)`, `Times New Roman line-height: 0.80`).
 
 
 

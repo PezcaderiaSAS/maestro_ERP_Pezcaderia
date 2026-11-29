@@ -9,6 +9,7 @@ import type {
 } from '../types/b2bQuotation.types';
 import type { Prefactura, ItemPrefacturaInput } from '../types/prefactura.types';
 import { prefacturaService } from './prefacturaService';
+import * as localDb from './localDb';
 
 export interface CrearCotizacionInput {
   tenantId: string;
@@ -38,6 +39,45 @@ export class B2BQuotationService {
   // Almacén multi-tenant en memoria: `${tenantId}:${cotizacionId}`
   private cotizaciones = new Map<string, B2BQuotation>();
   private consecutivoContador = new Map<string, number>(); // `${tenantId}:${year}` -> contador
+  private hydratedTenants = new Set<string>();
+
+  private ensureHydrated(tenantId: string): void {
+    if (!tenantId || this.hydratedTenants.has(tenantId)) return;
+    this.hydratedTenants.add(tenantId);
+
+    const persisted = localDb.loadForTenant<B2BQuotation[]>('quotations', tenantId, []);
+    let maxSeq = 1000;
+    const year = new Date().getFullYear();
+
+    for (const cot of persisted) {
+      if (!cot || !cot.id) continue;
+      const key = `${tenantId}:${cot.id}`;
+      if (!this.cotizaciones.has(key)) {
+        this.cotizaciones.set(key, cot);
+      }
+      const match = cot.codigoCotizacion?.match(new RegExp(`^COT-${year}-(\\d+)$`));
+      if (match) {
+        const seq = parseInt(match[1], 10);
+        if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+      }
+    }
+
+    const seqKey = `${tenantId}:${year}`;
+    const memSeq = this.consecutivoContador.get(seqKey) || 1000;
+    if (maxSeq > memSeq) {
+      this.consecutivoContador.set(seqKey, maxSeq);
+    }
+  }
+
+  private persistTenant(tenantId: string): void {
+    const lista: B2BQuotation[] = [];
+    for (const [key, cot] of this.cotizaciones.entries()) {
+      if (key.startsWith(`${tenantId}:`)) {
+        lista.push(cot);
+      }
+    }
+    localDb.saveForTenant('quotations', tenantId, lista);
+  }
 
   /**
    * Limpia el estado interno para pruebas unitarias TDD
@@ -45,12 +85,29 @@ export class B2BQuotationService {
   public limpiarEstadoPruebas(): void {
     this.cotizaciones.clear();
     this.consecutivoContador.clear();
+    this.hydratedTenants.clear();
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const prefix = `${localDb.DB_KEYS.quotations}::`;
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith(prefix)) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach((k) => localDb.removeRaw(k));
+      }
+    } catch {
+      // ignore storage errors in tests
+    }
   }
 
   /**
    * Genera un código consecutivo único con formato COT-YYYY-XXXXX
    */
   public generarConsecutivo(tenantId: string): string {
+    this.ensureHydrated(tenantId);
     const year = new Date().getFullYear();
     const key = `${tenantId}:${year}`;
     const actual = this.consecutivoContador.get(key) || 1000;
@@ -61,7 +118,7 @@ export class B2BQuotationService {
   }
 
   /**
-   * Calcula los totales de la cotización con precisión aritmética
+   * Calcula los totales de la cotización con precisión aritmética (incluyendo Catch Weight)
    */
   public calcularTotales(items: B2BQuotationItem[]): TotalesCotizacion {
     let subtotalBruto = 0;
@@ -69,8 +126,14 @@ export class B2BQuotationService {
     let totalGeneral = 0;
 
     for (const item of items) {
-      const precioBrutoLinea = item.cantidad * item.precioUnitarioPactado;
-      const descuentoLinea = (precioBrutoLinea * (item.descuentoPct || 0)) / 100;
+      const esCatchWeight =
+        item.modalidadVenta === 'CATCH_WEIGHT_PIEZAS' || item.modalidadVenta === 'PESO_DIRECTO';
+      const cantidadFacturable =
+        esCatchWeight && typeof item.pesoEstimado === 'number' && item.pesoEstimado > 0
+          ? item.pesoEstimado
+          : item.cantidad;
+      const precioBrutoLinea = Math.round(cantidadFacturable * item.precioUnitarioPactado);
+      const descuentoLinea = Math.round((precioBrutoLinea * (item.descuentoPct || 0)) / 100);
       const subtotalNeto = precioBrutoLinea - descuentoLinea;
 
       subtotalBruto += precioBrutoLinea;
@@ -79,10 +142,10 @@ export class B2BQuotationService {
     }
 
     return {
-      subtotal: Math.round(subtotalBruto * 100) / 100,
-      totalDescuentos: Math.round(totalDescuentos * 100) / 100,
+      subtotal: Math.round(subtotalBruto),
+      totalDescuentos: Math.round(totalDescuentos),
       totalImpuestos: 0, // En B2B estándar se maneja base o discriminado según régimen
-      totalGeneral: Math.round(totalGeneral * 100) / 100,
+      totalGeneral: Math.round(totalGeneral),
     };
   }
 
@@ -90,6 +153,7 @@ export class B2BQuotationService {
    * Crea una nueva cotización B2B con vigencia configurable
    */
   public async crearCotizacion(input: CrearCotizacionInput): Promise<B2BQuotation> {
+    this.ensureHydrated(input.tenantId);
     const cotizacionId = `cot-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const codigoCotizacion = this.generarConsecutivo(input.tenantId);
     const diasVigencia = input.diasVigencia ?? 15;
@@ -122,6 +186,7 @@ export class B2BQuotationService {
 
     const storageKey = `${input.tenantId}:${cotizacionId}`;
     this.cotizaciones.set(storageKey, nuevaCotizacion);
+    this.persistTenant(input.tenantId);
 
     return nuevaCotizacion;
   }
@@ -133,6 +198,7 @@ export class B2BQuotationService {
     tenantId: string,
     cotizacionId: string
   ): Promise<B2BQuotation | null> {
+    this.ensureHydrated(tenantId);
     const storageKey = `${tenantId}:${cotizacionId}`;
     return this.cotizaciones.get(storageKey) || null;
   }
@@ -144,6 +210,7 @@ export class B2BQuotationService {
     tenantId: string,
     filtro?: { estado?: QuotationStatus; clienteId?: string }
   ): Promise<B2BQuotation[]> {
+    this.ensureHydrated(tenantId);
     const lista: B2BQuotation[] = [];
 
     for (const [key, cot] of this.cotizaciones.entries()) {
@@ -166,6 +233,7 @@ export class B2BQuotationService {
     nuevoEstado: QuotationStatus,
     observacion?: string
   ): Promise<B2BQuotation> {
+    this.ensureHydrated(tenantId);
     const storageKey = `${tenantId}:${cotizacionId}`;
     const cot = this.cotizaciones.get(storageKey);
 
@@ -182,6 +250,7 @@ export class B2BQuotationService {
     }
 
     this.cotizaciones.set(storageKey, cot);
+    this.persistTenant(tenantId);
     return cot;
   }
 
@@ -198,6 +267,7 @@ export class B2BQuotationService {
     terminalId: string;
     tipoPreventa?: QuotationToPosConversion['tipoPreventa'];
   }): Promise<ConversionPosResultado> {
+    this.ensureHydrated(params.tenantId);
     const storageKey = `${params.tenantId}:${params.cotizacionId}`;
     const cotizacion = this.cotizaciones.get(storageKey);
 
@@ -226,20 +296,27 @@ export class B2BQuotationService {
       cotizacion.estado = 'VENCIDA';
       cotizacion.updatedAt = ahora.toISOString();
       this.cotizaciones.set(storageKey, cotizacion);
+      this.persistTenant(params.tenantId);
       return {
         ok: false,
         error: `La cotización ${cotizacion.codigoCotizacion} está vencida desde ${cotizacion.fechaVencimiento}`,
       };
     }
 
-    // Mapear ítems a contrato de Preventa POS (SPEC-037)
+    // Mapear ítems a contrato de Preventa POS (SPEC-037) propagando Catch Weight
     const itemsPrefactura: ItemPrefacturaInput[] = cotizacion.items.map((it) => ({
       productoId: it.productoSku,
+      sku: it.productoSku,
       nombre: it.nombre,
       cantidad: it.cantidad,
       precioLista: it.precioUnitarioPactado,
       descuentoPct: it.descuentoPct,
       supervisorPinAutorizado: true, // Cotización autorizada previamente
+      modalidadVenta: it.modalidadVenta,
+      pesoEstimado: it.pesoEstimado,
+      calibreMinGramos: it.calibreMinGramos,
+      calibreMaxGramos: it.calibreMaxGramos,
+      corte: it.corte,
     }));
 
     // Emitir preventa con reserva inmediata de stock (Hard-Hold)
@@ -266,6 +343,7 @@ export class B2BQuotationService {
     cotizacion.convertidaPrefacturaId = emisionRes.prefactura.id;
     cotizacion.updatedAt = new Date().toISOString();
     this.cotizaciones.set(storageKey, cotizacion);
+    this.persistTenant(params.tenantId);
 
     return {
       ok: true,

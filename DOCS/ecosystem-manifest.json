@@ -1,9 +1,9 @@
 {
   "version": "1.0.0",
-  "lastUpdated": "2026-11-19T16:41:24.693Z",
+  "lastUpdated": "2026-11-29T12:40:12.273Z",
   "totals": {
     "workflows": 116,
-    "skills": 123,
+    "skills": 125,
     "agencies": 7,
     "mcpServers": 14
   },
@@ -995,6 +995,13 @@
       "status": "ACTIVE"
     },
     {
+      "id": "c-ghost-brain",
+      "name": "c-ghost-brain",
+      "description": "\"Gobernanza Cognitiva Zero-Trust, Memoria Viva acotada (STATUS.md <= 100 líneas) y optimización de presupuesto de contexto con Harness².\"",
+      "path": ".agents/skills/c-ghost-brain",
+      "status": "ACTIVE"
+    },
+    {
       "id": "cache",
       "name": "cache",
       "description": "\"Acceso rápido a la estrategia de caché multinivel con Zustand y Upstash Redis.\"",
@@ -1244,6 +1251,13 @@
       "name": "jira",
       "description": "\"Retrieve a Jira ticket, analyze requirements, update status, or add comments. Uses the jira-integration skill and MCP or REST API.\"",
       "path": ".agents/skills/jira",
+      "status": "ACTIVE"
+    },
+    {
+      "id": "karpathy-guidelines",
+      "name": "karpathy-guidelines",
+      "description": "\"Directrices de ingeniería y comportamiento para agentes LLM y desarrolladores: Pensar antes de programar, Simplicidad primero, Cambios quirúrgicos y Ejecución guiada por objetivos con verificación continua.\"",
+      "path": ".agents/skills/karpathy-guidelines",
       "status": "ACTIVE"
     },
     {

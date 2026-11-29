@@ -120,6 +120,12 @@ export default function POSView({
     return PosDraftService.getLocalDrafts();
   });
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
+  const setSidebarOpen = useAppStore((s) => s.setSidebarOpen);
+
+  // SPEC-066 / TASK-066-04 (ERP-UX-004): Auto-colapso ergonómico del Sidebar en POS a riel compacto de 64px
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [setSidebarOpen]);
 
   // Sincronización remota inicial de pedidos en espera (Multi-Terminal POS)
   useEffect(() => {
@@ -599,8 +605,18 @@ export default function POSView({
   const bodegaActivaId = activaId || getPrimaryBodega()?.id || 'b1';
   const bodegaActivaNombre = getPrimaryBodega()?.nombre || 'Bodega Principal';
 
-  // Filtrar productos activos
-  const activeProducts = products.filter(p => p.activo);
+  // Filtrar productos activos y deduplicar por SKU (TASK-066-06 / ERP-UX-006)
+  const activeProducts = useMemo(() => {
+    const seen = new Set<string>();
+    return products.filter((p) => {
+      if (!p.activo) return false;
+      const key = p.sku || p.id;
+      if (!key) return true;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [products]);
 
 
   const defaultClient = clientes?.find(c => c.nombre.toUpperCase().includes('CONSUMIDOR FINAL')) || (isFerreteria ? {
@@ -686,6 +702,18 @@ export default function POSView({
   };
 
   const handleAddProduct = (product: Product, cantidadPrevia?: number) => {
+    // TASK-066-06 / ERP-UX-006: Bloqueo de facturación de productos en $0
+    const price = getProductPrice(product);
+    if (!price || price <= 0) {
+      Swal.fire({
+        icon: 'warning',
+        title: 'Producto sin precio',
+        text: `El producto "${product.nombre}" no tiene un precio de venta asignado ($0). Asígnale un precio en inventario antes de facturarlo.`,
+        confirmButtonColor: '#0EA5E9',
+      });
+      return;
+    }
+
     const unidadNormalizada = (product.unidadMedida || (product as any).unidad || '').toString().trim().toUpperCase();
     const isWeighable =
       unidadNormalizada === 'KG' ||
@@ -3128,6 +3156,7 @@ export default function POSView({
                     getProductStock={getProductStock} 
                     onAddProduct={handleAddProduct} 
                     onOpenCrearProducto={() => setShowCrearProductoModal(true)}
+                    hasWeighingScale={!isFerreteria}
                   />
                 </GlassCard>
               </div>
@@ -3834,7 +3863,7 @@ export default function POSView({
                 className="btn-primary"
                 style={{ backgroundColor: '#10B981', color: 'white', display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '10px', fontSize: '13px', fontWeight: 700, border: 'none', cursor: 'pointer' }}
               >
-                <Plus size={16} /> Shopify Ok (RN-03)
+                <Plus size={16} /> Simular Shopify Ok
               </button>
 
               <button
@@ -3862,14 +3891,14 @@ export default function POSView({
                   Swal.fire({
                     icon: 'warning',
                     title: 'Pedido Firma Inválida Encolado',
-                    text: `Pedido ${extId} agregado. Debería ser rechazado por seguridad (RN-01).`,
+                    text: `Pedido ${extId} agregado. Rechazo automático por firma de seguridad inválida.`,
                     confirmButtonColor: 'var(--primary-color)'
                   });
                 }}
                 className="btn-secondary"
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
               >
-                <AlertCircle size={16} /> Firma Inválida (RN-01)
+                <AlertCircle size={16} /> Simular Firma Inválida
               </button>
 
               <button
@@ -3897,14 +3926,14 @@ export default function POSView({
                   Swal.fire({
                     icon: 'warning',
                     title: 'Pedido Agotado Encolado',
-                    text: `Pedido ${extId} solicitando 9999 kg de Salmón. Debería ser retenido para revisión manual (RN-07).`,
+                    text: `Pedido ${extId} solicitando 9999 kg de Salmón. Retenido para revisión por stock insuficiente.`,
                     confirmButtonColor: 'var(--primary-color)'
                   });
                 }}
                 className="btn-secondary"
                 style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '10px', fontSize: '13px', fontWeight: 700, cursor: 'pointer' }}
               >
-                <AlertTriangle size={16} /> Stock Out (RN-07)
+                <AlertTriangle size={16} /> Simular Stock Agotado
               </button>
             </div>
           </div>

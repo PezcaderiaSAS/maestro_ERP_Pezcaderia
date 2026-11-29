@@ -24,6 +24,10 @@ import { SuperAdminMasterView } from '../views/admin/SuperAdminMasterView';
 import { MostradorView } from '../views/mostrador/MostradorView';
 import { PosDashboard } from '../components/pos/PosDashboard';
 import { useAppStore } from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
+import { getTenantConfig } from '../config/tenantConfig';
+import { isRouteAuthorized, resolveEffectiveRole } from '../services/menuService';
+import { AppRouteId } from './AppRoute';
 
 export interface AppRouterProps {
   handleCancelarPedidoDigital: (logId: string) => void;
@@ -32,12 +36,32 @@ export interface AppRouterProps {
 
 /**
  * Enrutador declarativo de vistas del ERP.
- * Despacha de forma exhaustiva las 28 pantallas según `currentView` en `useAppStore`.
+ * Despacha de forma exhaustiva las 28 pantallas según `currentView` en `useAppStore`
+ * con guardia RBAC/Multi-Tenant universal HTTP 403 (`isRouteAuthorized`).
  */
 export function AppRouter({ handleCancelarPedidoDigital, handleAprobarPedidoManual }: AppRouterProps) {
   const currentView = useAppStore((s) => s.currentView);
   const setCurrentView = useAppStore((s) => s.setCurrentView);
   const userRole = useAppStore((s) => s.userRole);
+  const authUser = useAuthStore((s) => s.currentUser);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+
+  const effectiveRole = resolveEffectiveRole(authUser?.rol, userRole);
+  const tenantConfig = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
+
+  if (!isRouteAuthorized(currentView, effectiveRole, tenantConfig)) {
+    return (
+      <div
+        data-testid="rbac-403-view"
+        className="p-8 max-w-xl mx-auto mt-10 rounded-2xl border border-rose-500/40 bg-rose-500/10 text-rose-100 text-center space-y-2"
+      >
+        <h2 className="text-xl font-extrabold">HTTP 403 — Acceso Denegado</h2>
+        <p className="text-sm opacity-90">
+          No tienes permisos suficientes para acceder al módulo solicitado ({String(currentView)}).
+        </p>
+      </div>
+    );
+  }
 
   switch (currentView) {
     case 'dashboard':
@@ -96,7 +120,7 @@ export function AppRouter({ handleCancelarPedidoDigital, handleAprobarPedidoManu
     case 'crm':
       return <CRMView />;
     case 'caja':
-      if (userRole === 'vendedor') {
+      if (effectiveRole === 'vendedor') {
         return <CashierKanbanView />;
       }
       return <CashFlowView />;
@@ -105,7 +129,7 @@ export function AppRouter({ handleCancelarPedidoDigital, handleAprobarPedidoManu
     case 'alquiler_cf':
       return <ColdStorageRentalView />;
     case 'ventas_b2b':
-      return <B2BExternalSalesView onNavigateToKanban={() => setCurrentView('kanban')} />;
+      return <B2BExternalSalesView onNavigateToKanban={() => setCurrentView(AppRouteId.ORDERS_KANBAN)} />;
     case 'portal_b2b':
       return <B2BCustomerPortalView />;
     case 'repartidor':

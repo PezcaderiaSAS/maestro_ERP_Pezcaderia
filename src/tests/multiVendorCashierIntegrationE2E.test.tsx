@@ -159,10 +159,10 @@ describe('TASK-043-06: E2E Segregación de Roles & Conmutación Kanban/POS', () 
 
     render(<CashierKanbanView tenantId={tenantId} cajeroId="usr-cajero-01" />);
 
-    // Ahora SÍ debe ver el botón de cobro F9
+    // Ahora SÍ debe ver el botón de cobro F9 unificado
     await waitFor(() => {
       expect(screen.getByTestId(`btn-iniciar-cobro-${prefId}`)).toBeInTheDocument();
-      expect(screen.getByText(/Pasar a Cobro \(F9\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Llamar \/ Cobrar \(F9\)/i)).toBeInTheDocument();
     });
 
     // Clic en cobro abre el modal mixto
@@ -178,9 +178,9 @@ describe('TASK-043-06: E2E Segregación de Roles & Conmutación Kanban/POS', () 
     let posClicked = false;
     let kanbanClicked = false;
 
-    render(
+    const { unmount } = render(
       <EnterpriseTopbar
-        currentView="pos"
+        currentView="dashboard"
         onNavigateHome={() => {}}
         onNavigatePOS={() => { posClicked = true; }}
         onNavigateKanban={() => { kanbanClicked = true; }}
@@ -196,12 +196,31 @@ describe('TASK-043-06: E2E Segregación de Roles & Conmutación Kanban/POS', () 
     expect(btnKanban).toHaveTextContent('F7');
     expect(btnPos).toHaveTextContent('F4');
 
-    // Disparar atajo F7
+    // Disparar atajo F7 (desde dashboard navega a Kanban)
     fireEvent.keyDown(window, { key: 'F7', code: 'F7' });
     expect(kanbanClicked).toBe(true);
 
-    // Disparar atajo F4
+    // Disparar atajo F4 (desde dashboard navega a POS)
     fireEvent.keyDown(window, { key: 'F4', code: 'F4' });
     expect(posClicked).toBe(true);
+
+    unmount();
+
+    // Aislamiento SPEC-066 / ERP-UX-007: En vista POS, F4 no debe disparar navegación superior
+    posClicked = false;
+    render(
+      <EnterpriseTopbar
+        currentView="pos"
+        onNavigateHome={() => {}}
+        onNavigatePOS={() => { posClicked = true; }}
+        onNavigateKanban={() => {}}
+        onToggleSidebar={() => {}}
+        theme="pezcaderia-glass"
+        onToggleTheme={() => {}}
+      />
+    );
+
+    fireEvent.keyDown(window, { key: 'F4', code: 'F4' });
+    expect(posClicked).toBe(false);
   });
 });

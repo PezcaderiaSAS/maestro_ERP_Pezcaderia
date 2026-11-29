@@ -59,6 +59,12 @@ const updatedManifest = saveManifest();
 printSummary(updatedManifest);
 
 // -------------------------------------------------------------
+// GATE ZERO-TRUST: C://GHOST Brain v3.0 + Harness²
+// -------------------------------------------------------------
+console.log('🛡️ [Gate Zero-Trust] Verificando STATUS.md <= 100 líneas y secretos en staging...');
+run('node scripts/lifecycle/cghost-brain.cjs --check', 'Gate Zero-Trust C://GHOST Brain v3.0');
+
+// -------------------------------------------------------------
 // PASO 2: Quality Gate: Compilación TypeScript Estricta
 // -------------------------------------------------------------
 console.log('🔷 [Paso 2/6] Comprobando tipos TypeScript (tsc --noEmit)...');

@@ -152,6 +152,12 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
     },
 
     agregarItem: (item: ItemPrefacturaInput) => {
+      // Bloqueo preventivo de productos con precio <= 0 (TASK-066-06 / ERP-UX-006)
+      const precioEfectivo = item.precioLista ?? item.precioFinal ?? 0;
+      if (precioEfectivo <= 0) {
+        console.warn(`[MultiVendorPosStore] Bloqueo preventivo: Imposible agregar producto ${item.productoId} con precio <= $0`);
+        return;
+      }
       const { cartItems } = get();
       const index = cartItems.findIndex((it) => it.productoId === item.productoId);
 

@@ -1,5 +1,6 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { deduplicateCategories, normalizeSearchText } from '../../../services/productSearchService';
 
 export interface POSCategoryTabsProps {
   categories: string[];
@@ -13,6 +14,11 @@ export const POSCategoryTabs: React.FC<POSCategoryTabsProps> = ({
   onSelectCategory,
 }) => {
   const tabsContainerRef = useRef<HTMLDivElement>(null);
+
+  const uniqueCategories = useMemo(
+    () => deduplicateCategories(categories, { includeAll: false }),
+    [categories]
+  );
 
   const scrollLeft = () => {
     if (tabsContainerRef.current) {
@@ -32,7 +38,7 @@ export const POSCategoryTabs: React.FC<POSCategoryTabsProps> = ({
       <button
         type="button"
         onClick={scrollLeft}
-        className="min-h-[48px] h-9 w-9 px-2 rounded-xl flex items-center justify-center bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer shrink-0 shadow-sm"
+        className="min-h-[44px] min-w-[44px] px-2 rounded-xl flex items-center justify-center bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer shrink-0 shadow-sm"
         aria-label="Desplazar categorías a la izquierda"
         title="Ver categorías anteriores"
       >
@@ -49,15 +55,15 @@ export const POSCategoryTabs: React.FC<POSCategoryTabsProps> = ({
           msOverflowStyle: 'none',
         }}
       >
-        {categories.map((cat) => {
-          const isSelected = selectedCategory === cat;
+        {uniqueCategories.map((cat) => {
+          const isSelected = normalizeSearchText(selectedCategory) === normalizeSearchText(cat);
           return (
             <button
               key={cat}
               type="button"
               onClick={() => onSelectCategory(cat)}
               title={cat}
-              className={`min-h-[48px] h-9 px-4 py-1.5 text-xs font-bold whitespace-nowrap rounded-xl transition-all active:scale-95 cursor-pointer select-none flex items-center justify-center shrink-0 max-w-[200px] truncate ${
+              className={`min-h-[44px] px-4 py-2 text-xs font-bold whitespace-nowrap rounded-xl transition-all active:scale-95 cursor-pointer select-none flex items-center justify-center shrink-0 max-w-[200px] truncate ${
                 isSelected
                   ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30 ring-1 ring-emerald-400/50'
                   : 'bg-slate-800/80 border border-white/10 text-slate-300 hover:text-white hover:bg-slate-700/80'
@@ -73,7 +79,7 @@ export const POSCategoryTabs: React.FC<POSCategoryTabsProps> = ({
       <button
         type="button"
         onClick={scrollRight}
-        className="min-h-[48px] h-9 w-9 px-2 rounded-xl flex items-center justify-center bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer shrink-0 shadow-sm"
+        className="min-h-[44px] min-w-[44px] px-2 rounded-xl flex items-center justify-center bg-slate-800/80 hover:bg-slate-700/80 border border-white/10 text-slate-300 hover:text-white transition-all active:scale-95 cursor-pointer shrink-0 shadow-sm"
         aria-label="Desplazar categorías a la derecha"
         title="Ver más categorías"
       >

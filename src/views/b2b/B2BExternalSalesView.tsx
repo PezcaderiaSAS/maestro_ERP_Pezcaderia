@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import Swal from 'sweetalert2';
 import {
   Users,
   ShoppingBag,
@@ -9,16 +11,22 @@ import {
   AlertTriangle,
   ArrowRight,
   ShieldCheck,
-  Building2,
-  Clock,
-  Sparkles,
   RefreshCw,
+  XCircle,
 } from 'lucide-react';
 import { Cliente } from '../../types/erp.types';
-import { Producto } from '../../store/useInventoryStore';
+import { Producto, useInventoryStore } from '../../store/useInventoryStore';
+import { useClientStore } from '../../store/useClientStore';
 import { LineaVentaExternaInput } from '../../contracts/b2b.contracts';
 import { Pedido } from '../../types/orders.types';
 import { b2bIntegrationService } from '../../services/b2bIntegrationService';
+import { useAuthStore } from '../../store/useAuthStore';
+import { getTenantConfig } from '../../config/tenantConfig';
+import {
+  filterClientsForTenant,
+  filterProductsForTenant,
+  resolveB2BProductPrice,
+} from '../../services/b2bPricingHelper';
 import { B2BClientSelectorStep } from './components/B2BClientSelectorStep';
 import { B2BProductCatalogStep } from './components/B2BProductCatalogStep';
 import { B2BCartSummaryStep } from './components/B2BCartSummaryStep';
@@ -40,6 +48,27 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
   vendedorNombre = 'Carlos Vendedor',
   onNavigateToKanban,
 }) => {
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+  const tenantId = activeTenant?.id || 'tenant-01';
+  const tenantRubro = (activeTenant as any)?.rubro;
+  const tenantConfig = getTenantConfig(tenantId, tenantRubro);
+
+  const filteredInitialClientes = useMemo(
+    () =>
+      initialClientes
+        ? filterClientsForTenant(initialClientes, tenantId, tenantRubro, tenantConfig.vertical)
+        : undefined,
+    [initialClientes, tenantId, tenantRubro, tenantConfig.vertical]
+  );
+
+  const filteredInitialProducts = useMemo(
+    () =>
+      initialProducts
+        ? filterProductsForTenant(initialProducts, tenantId, tenantRubro, tenantConfig.vertical)
+        : undefined,
+    [initialProducts, tenantId, tenantRubro, tenantConfig.vertical]
+  );
+
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
   const [selectedCliente, setSelectedCliente] = useState<Cliente | null>(null);
   const [formaPago, setFormaPago] = useState<'CONTADO' | 'CREDITO'>('CREDITO');
@@ -53,6 +82,72 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
 
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [createdOrder, setCreatedOrder] = useState<Pedido | null>(null);
+  const [showCancelModal, setShowCancelModal] = useState<boolean>(false);
+
+  const createdOrderRef = useRef<Pedido | null>(null);
+  createdOrderRef.current = createdOrder;
+
+  const prevTenantIdRef = useRef<string>(tenantId);
+
+  // Reiniciar flujo para nuevo pedido
+  const handleResetForNewOrder = () => {
+    setCreatedOrder(null);
+    setCurrentStep(1);
+    setSelectedCliente(null);
+    setCartItems([]);
+    setObservaciones('');
+    setFormaPago('CREDITO');
+    setShowCancelModal(false);
+  };
+
+  // Cleanup al desmontar /ventas_b2b si el pedido no fue completado (TASK-067-31)
+  useEffect(() => {
+    return () => {
+      if (!createdOrderRef.current) {
+        setCurrentStep(1);
+        setSelectedCliente(null);
+        setCartItems([]);
+        setObservaciones('');
+        setFormaPago('CREDITO');
+      }
+    };
+  }, []);
+
+  // Limpiar estado transitorio si cambia el tenant activo durante el flujo
+  useEffect(() => {
+    if (prevTenantIdRef.current !== tenantId) {
+      prevTenantIdRef.current = tenantId;
+      handleResetForNewOrder();
+    }
+  }, [tenantId]);
+
+  // Selección de cliente y recálculo inmediato de precios del carrito (TASK-067-25)
+  const handleSelectCliente = (nextCliente: Cliente | null) => {
+    setSelectedCliente(nextCliente);
+    if (!nextCliente) return;
+
+    setCartItems((prev) => {
+      if (prev.length === 0) return prev;
+      const catalog = filteredInitialProducts ?? useInventoryStore.getState().products;
+      const lastClientPrices = useClientStore.getState().lastClientPrices;
+
+      return prev.map((item) => {
+        const matchedProduct = catalog.find(
+          (p) => p.sku === item.sku || p.id === item.productoId
+        );
+        if (!matchedProduct) return item;
+
+        const priceRes = resolveB2BProductPrice(matchedProduct, nextCliente, lastClientPrices);
+        if (priceRes.precioUnitario > 0) {
+          return {
+            ...item,
+            precioPactado: priceRes.precioUnitario,
+          };
+        }
+        return item;
+      });
+    });
+  };
 
   // Manejo de productos en carrito
   const handleAddItem = (item: LineaVentaExternaInput) => {
@@ -100,16 +195,6 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
     }
   };
 
-  // Reiniciar flujo para nuevo pedido
-  const handleResetForNewOrder = () => {
-    setCreatedOrder(null);
-    setCurrentStep(1);
-    setSelectedCliente(null);
-    setCartItems([]);
-    setObservaciones('');
-    setFormaPago('CREDITO');
-  };
-
   const formatCOP = (val: number) => {
     return new Intl.NumberFormat('es-CO', {
       style: 'currency',
@@ -118,30 +203,48 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
     }).format(val);
   };
 
+  const showCancelButton =
+    !createdOrder && (selectedCliente !== null || cartItems.length > 0 || currentStep > 1);
+  const isStep2Blocked = !selectedCliente;
+  const isStep3Blocked = !selectedCliente || cartItems.length === 0;
+  const isStep3Ready = currentStep !== 3 && Boolean(selectedCliente) && cartItems.length > 0;
+
   return (
-    <div className="w-full min-h-screen bg-[#070A10] text-slate-100 p-3 md:p-6 flex flex-col gap-5 select-none">
+    <div className="w-full min-h-screen bg-[#070A10] text-slate-100 p-3 md:p-6 flex flex-col gap-5">
       {/* Barra Superior de la Terminal Móvil */}
-      <div className="w-full max-w-4xl mx-auto flex items-center justify-between p-4 bg-slate-900/60 backdrop-blur-xl rounded-2xl shadow-xl border border-white/10">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-xl bg-cyan-600/90 text-white flex items-center justify-center font-bold shadow-md shadow-cyan-600/30 border border-cyan-400/20">
+      <div className="w-full max-w-4xl mx-auto flex items-center justify-between gap-3 p-4 bg-slate-900/60 backdrop-blur-xl rounded-2xl shadow-xl border border-white/10">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-xl bg-sky-500/90 text-slate-950 flex items-center justify-center font-bold shadow-md shadow-sky-500/20 border border-sky-400/20 shrink-0">
             <ShoppingBag className="w-6 h-6" />
           </div>
-          <div>
-            <h1 className="text-lg md:text-xl font-black text-white leading-tight">
+          <div className="min-w-0">
+            <h1 className="text-lg md:text-xl font-black text-white leading-tight truncate">
               Terminal Venta Externa B2B
             </h1>
-            <p className="text-xs text-slate-400 font-medium">
+            <p className="text-xs text-slate-400 font-medium truncate">
               Vendedor: <strong className="text-slate-200">{vendedorNombre}</strong> • Bodega Principal
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
+          {showCancelButton && (
+            <button
+              type="button"
+              data-testid="b2b-btn-cancel-order"
+              onClick={() => setShowCancelModal(true)}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-500/50 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 font-bold text-xs flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+            >
+              <XCircle className="w-4 h-4" />
+              <span>Cancelar Pedido</span>
+            </button>
+          )}
+
           {createdOrder ? (
             <button
               type="button"
               onClick={handleResetForNewOrder}
-              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-bold text-xs flex items-center gap-1.5 hover:bg-cyan-500/25 active:scale-95 transition-all cursor-pointer"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300 font-bold text-xs flex items-center gap-1.5 hover:bg-sky-500/25 active:scale-95 transition-all cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />
               <span>Nuevo Pedido</span>
@@ -245,24 +348,51 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
               const Icon = s.icon;
               const isCurrent = currentStep === s.step;
               const isDone = currentStep > s.step;
+              const isBlocked =
+                (s.step === 2 && isStep2Blocked) || (s.step === 3 && isStep3Blocked);
+              const isStep3Highlighted = s.step === 3 && isStep3Ready;
 
               return (
                 <button
                   key={s.step}
                   data-testid={s.testId}
                   type="button"
-                  disabled={s.step === 2 && !selectedCliente}
+                  disabled={s.step === 2 && isStep2Blocked}
+                  aria-disabled={s.step === 3 ? isStep3Blocked : undefined}
                   onClick={() => {
-                    if (s.step === 1) setCurrentStep(1);
-                    if (s.step === 2 && selectedCliente) setCurrentStep(2);
-                    if (s.step === 3 && selectedCliente && cartItems.length > 0) setCurrentStep(3);
+                    if (s.step === 1) {
+                      setCurrentStep(1);
+                      return;
+                    }
+                    if (s.step === 2) {
+                      if (selectedCliente) setCurrentStep(2);
+                      return;
+                    }
+                    if (s.step === 3) {
+                      if (isStep3Blocked) {
+                        Swal.fire({
+                          toast: true,
+                          position: 'top-end',
+                          icon: 'warning',
+                          title: 'Agregue al menos un producto para continuar',
+                          showConfirmButton: false,
+                          timer: 2500,
+                        });
+                        return;
+                      }
+                      setCurrentStep(3);
+                    }
                   }}
-                  className={`min-h-[48px] p-2.5 md:p-3 rounded-xl border font-bold text-xs md:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  className={`min-h-[48px] p-2.5 md:p-3 rounded-xl border font-bold text-xs md:text-sm flex items-center justify-center gap-2 transition-all ${
                     isCurrent
-                      ? 'border-cyan-500/80 bg-cyan-950/40 text-cyan-200 shadow-md shadow-cyan-900/20'
+                      ? 'border-sky-500/80 bg-sky-950/40 text-sky-200 shadow-md shadow-sky-900/20 cursor-pointer'
                       : isDone
-                      ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
-                      : 'border-white/10 bg-slate-900/40 text-slate-500 hover:text-slate-300'
+                      ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300 cursor-pointer'
+                      : isStep3Highlighted
+                      ? 'border-sky-500/60 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25 cursor-pointer'
+                      : isBlocked
+                      ? 'border-white/10 bg-slate-900/40 text-slate-500 opacity-60 cursor-not-allowed'
+                      : 'border-white/10 bg-slate-900/40 text-slate-400 hover:text-slate-200 cursor-pointer'
                   }`}
                 >
                   <Icon className="w-4 h-4 shrink-0" />
@@ -277,11 +407,11 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
           {currentStep === 1 && (
             <B2BClientSelectorStep
               selectedCliente={selectedCliente}
-              onSelectCliente={(c) => setSelectedCliente(c)}
+              onSelectCliente={handleSelectCliente}
               formaPago={formaPago}
               onChangeFormaPago={setFormaPago}
               onNext={() => setCurrentStep(2)}
-              clientesList={initialClientes}
+              clientesList={filteredInitialClientes}
             />
           )}
 
@@ -293,7 +423,7 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
               onRemoveItem={handleRemoveItem}
               onNext={() => setCurrentStep(3)}
               onBack={() => setCurrentStep(1)}
-              productsList={initialProducts}
+              productsList={filteredInitialProducts}
               stockMap={initialStock}
             />
           )}
@@ -317,6 +447,54 @@ export const B2BExternalSalesView: React.FC<B2BExternalSalesViewProps> = ({
           )}
         </>
       )}
+
+      {/* Modal Portalizado de Confirmación de Cancelación (TASK-067-32) */}
+      {showCancelModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            data-testid="b2b-modal-cancel-order"
+            className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="bg-[#111827] border border-white/15 rounded-2xl max-w-md w-full p-5 md:p-6 shadow-2xl text-slate-100 flex flex-col gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-black text-white">¿Cancelar Pedido en Curso?</h3>
+                  <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                    Se descartará el cliente seleccionado, los productos del carrito y las
+                    observaciones actuales, regresando al Paso 1.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <button
+                  type="button"
+                  data-testid="b2b-btn-keep-order"
+                  onClick={() => setShowCancelModal(false)}
+                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl border border-white/15 bg-slate-900 hover:bg-slate-800 text-slate-200 font-bold text-sm cursor-pointer"
+                >
+                  Seguir Editando
+                </button>
+                <button
+                  type="button"
+                  data-testid="b2b-btn-confirm-cancel-order"
+                  onClick={() => {
+                    handleResetForNewOrder();
+                    setShowCancelModal(false);
+                  }}
+                  className="flex-1 min-h-[44px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-sm cursor-pointer"
+                >
+                  Sí, Cancelar Pedido
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

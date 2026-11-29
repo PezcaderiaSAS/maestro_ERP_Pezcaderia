@@ -368,7 +368,7 @@ describe('CHALLENGER ADVERSARIAL AUDIT: Validación Programática de Casos de Pr
     const content = fs.readFileSync(sopPath, 'utf8');
 
     const requiredTestIdsInSop = [
-      'topbar-btn-toggle-demo-tenant',
+      'topbar-btn-tenant-selector',
       'btn-emitir-preventa-mostrador',
       'topbar-btn-comandas-kanban',
       'btn-iniciar-cobro-',
@@ -385,8 +385,10 @@ describe('CHALLENGER ADVERSARIAL AUDIT: Validación Programática de Casos de Pr
 
     // Ahora verificar que esos mismos testids existan físicamente en los componentes React
     const topbarContent = fs.readFileSync(path.resolve(process.cwd(), 'src/components/layout/EnterpriseTopbar.tsx'), 'utf8');
-    expect(topbarContent).toContain('topbar-btn-toggle-demo-tenant');
     expect(topbarContent).toContain('topbar-btn-comandas-kanban');
+
+    const sidebarContent = fs.readFileSync(path.resolve(process.cwd(), 'src/components/layout/EnterpriseSidebar.tsx'), 'utf8');
+    expect(sidebarContent).toContain('sidebar-btn-tenant-selector');
 
     const cartPanelContent = fs.readFileSync(path.resolve(process.cwd(), 'src/views/pos/components/CartPanel.tsx'), 'utf8');
     expect(cartPanelContent).toContain('btn-emitir-preventa-mostrador');

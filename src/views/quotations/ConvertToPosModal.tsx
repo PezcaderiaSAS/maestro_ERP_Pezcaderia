@@ -1,7 +1,7 @@
 // src/views/quotations/ConvertToPosModal.tsx
 // Modal de Conversión Atómica de Cotización B2B a Preventa POS con Reserva Hard-Hold (SPEC-040)
 
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   X,
   ShoppingBag,
@@ -18,6 +18,8 @@ import type { B2BQuotation, QuotationToPosConversion } from '../../types/b2bQuot
 import type { Prefactura } from '../../types/prefactura.types';
 import { b2bQuotationService } from '../../services/b2bQuotationService';
 import { useAuthStore } from '../../store/useAuthStore';
+import { useWarehouseStore } from '../../store/useWarehouseStore';
+import { getTenantConfig } from '../../config/tenantConfig';
 import { PriceTierBadge } from '../pos/components/PriceTierBadge';
 
 interface ConvertToPosModalProps {
@@ -35,15 +37,60 @@ export const ConvertToPosModal: React.FC<ConvertToPosModalProps> = ({
 }) => {
   const activeTenant = useAuthStore((s) => s.activeTenant);
   const currentUser = useAuthStore((s) => s.currentUser);
+  const bodegas = useWarehouseStore((s) => s.bodegas);
 
-  const [bodegaId, setBodegaId] = useState('bodega-principal');
+  const tenantId = activeTenant?.id || cotizacion?.tenantId || 'tenant-01';
+  const tenantConfig = getTenantConfig(tenantId, (activeTenant as any)?.rubro);
+  const isHardware = tenantConfig.vertical === 'hardware';
+
+  const bodegaOptions = useMemo(() => {
+    const activeBodegas = (bodegas || []).filter((b) => {
+      if (b.activa === false) return false;
+      if (!isHardware) {
+        const nombre = (b.nombre || '').toLowerCase();
+        if (
+          nombre.includes('ferreter') ||
+          nombre.includes('materiales pesados') ||
+          nombre.includes('torniller') ||
+          b.metadata?.rubro === 'FERRETERIA'
+        ) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    if (activeBodegas.length > 0) {
+      return activeBodegas.map((b) => ({ id: b.id, nombre: b.nombre }));
+    }
+
+    if (isHardware) {
+      return [
+        { id: 'bodega-principal', nombre: 'Bodega Central Ferretería' },
+        { id: 'bodega-patio', nombre: 'Patio de Materiales Pesados' },
+        { id: 'bodega-almacen-2', nombre: 'Almacén Auxiliar de Tornillería' },
+      ];
+    }
+
+    return [
+      { id: '1', nombre: 'Bodega Principal' },
+      { id: 'cf-1', nombre: 'Cuarto Frío Principal' },
+    ];
+  }, [bodegas, isHardware]);
+
+  const [bodegaId, setBodegaId] = useState(bodegaOptions[0]?.id || '1');
   const [terminalId, setTerminalId] = useState('TERM-01');
   const [tipoPreventa, setTipoPreventa] = useState<QuotationToPosConversion['tipoPreventa']>('MOSTRADOR_B2B');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    if (bodegaOptions.length > 0 && !bodegaOptions.some((b) => b.id === bodegaId)) {
+      setBodegaId(bodegaOptions[0].id);
+    }
+  }, [bodegaOptions, bodegaId]);
+
   if (!isOpen || !cotizacion) return null;
 
-  const tenantId = activeTenant?.id || cotizacion.tenantId;
   const vendedorId = currentUser?.id || cotizacion.asesorUsuarioId || 'usr-vendedor-b2b';
   const vendedorNombre = currentUser?.nombre || 'Asesor B2B';
 
@@ -199,9 +246,11 @@ export const ConvertToPosModal: React.FC<ConvertToPosModalProps> = ({
                 onChange={(e) => setBodegaId(e.target.value)}
                 className="w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-purple-500"
               >
-                <option value="bodega-principal">Bodega Central Ferretería</option>
-                <option value="bodega-patio">Patio de Materiales Pesados</option>
-                <option value="bodega-almacen-2">Almacén Auxiliar de Tornillería</option>
+                {bodegaOptions.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.nombre}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -227,7 +276,10 @@ export const ConvertToPosModal: React.FC<ConvertToPosModalProps> = ({
                 Modalidad de Preventa
               </label>
               <div className="grid grid-cols-3 gap-2">
-                {(['MOSTRADOR_B2B', 'CONTRATISTA', 'DESPACHO_PROGRAMADO'] as const).map((tipo) => (
+                {(isHardware
+                  ? (['MOSTRADOR_B2B', 'CONTRATISTA', 'DESPACHO_PROGRAMADO'] as const)
+                  : (['MOSTRADOR_B2B', 'HORECA_RESTAURANTE', 'DESPACHO_CAVA'] as const)
+                ).map((tipo) => (
                   <button
                     key={tipo}
                     type="button"
@@ -238,7 +290,7 @@ export const ConvertToPosModal: React.FC<ConvertToPosModalProps> = ({
                         : 'bg-slate-800/40 border-white/5 text-slate-400 hover:border-white/10'
                     }`}
                   >
-                    {tipo.replace('_', ' ')}
+                    {tipo.replace(/_/g, ' ')}
                   </button>
                 ))}
               </div>

@@ -75,7 +75,7 @@ describe('SPEC-055: Legibilidad, Contraste y Ergonomía del Catálogo de Product
         cliente={null}
         getProductPrice={mockGetProductPrice}
         getProductStock={mockGetProductStock}
-        onAddProduct={() => {}}
+        onAddProduct={() => { }}
       />
     );
 
@@ -83,8 +83,8 @@ describe('SPEC-055: Legibilidad, Contraste y Ergonomía del Catálogo de Product
     expect(nameElements.length).toBe(3);
 
     nameElements.forEach((el) => {
-      // Debe aplicar line-clamp-1 según decisión explícita de usuario
-      expect(el.className).toContain('line-clamp-1');
+      // SPEC-066 TASK-066-05 permite 2-3 líneas legibles sin truncamiento destructivo
+      expect(el.className).toMatch(/line-clamp-(1|2|3)/);
       // Debe aplicar color blanco de alto contraste
       expect(el.className).toMatch(/text-white|text-slate-100/);
     });
@@ -98,7 +98,7 @@ describe('SPEC-055: Legibilidad, Contraste y Ergonomía del Catálogo de Product
         cliente={null}
         getProductPrice={mockGetProductPrice}
         getProductStock={mockGetProductStock}
-        onAddProduct={() => {}}
+        onAddProduct={() => { }}
       />
     );
 
@@ -119,7 +119,7 @@ describe('SPEC-055: Legibilidad, Contraste y Ergonomía del Catálogo de Product
         cliente={null}
         getProductPrice={mockGetProductPrice}
         getProductStock={mockGetProductStock}
-        onAddProduct={() => {}}
+        onAddProduct={() => { }}
       />
     );
 

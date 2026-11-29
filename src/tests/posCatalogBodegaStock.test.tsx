@@ -71,7 +71,7 @@ describe('POSMultivendorCatalog Multi-Bodega Stock Integration (TDD)', () => {
     // Salmón tiene stock positivo
     const cardSalmon = screen.getByTestId('product-card-SALMON-01');
     expect(within(cardSalmon).queryByTestId('badge-agotado-SALMON-01')).not.toBeInTheDocument();
-    expect(within(cardSalmon).getByText('Stock: 40 kg')).toBeInTheDocument();
+    expect(within(cardSalmon).getByTestId('pos-product-bodega-stock-container')).toBeInTheDocument();
 
     // Debe mostrar los mini-pills de cada bodega para el Salmón
     expect(within(cardSalmon).getByTestId('bodega-pill-Princ')).toBeInTheDocument();

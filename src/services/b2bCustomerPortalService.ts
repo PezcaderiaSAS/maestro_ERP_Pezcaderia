@@ -6,7 +6,16 @@
  * de cupo de crédito, pedidos con Catch Weight y motor de compras recurrentes.
  */
 
-import { load, save } from './localDb';
+import { load, loadForTenant, saveForTenant } from './localDb';
+import { useAuthStore } from '../store/useAuthStore';
+import { useInventoryStore } from '../store/useInventoryStore';
+import { getTenantConfig } from '../config/tenantConfig';
+import {
+  filterClientsForTenant,
+  filterProductsForTenant,
+  getAvailableStockNeto,
+  resolveNominalPieceWeightKg,
+} from './b2bPricingHelper';
 import {
   CreateB2BOrderInputSchema,
   B2BRecurringTemplateSchema,
@@ -206,23 +215,44 @@ const DEFAULT_PRODUCTS_CATALOG = [
   },
 ];
 
+function resolvePortalTenantId(explicitTenantId?: string): string {
+  if (explicitTenantId && explicitTenantId.trim()) return explicitTenantId.trim();
+  return useAuthStore.getState().activeTenant?.id || 'tenant-01';
+}
+
 export const b2bCustomerPortalService = {
   /**
-   * Obtiene la lista de todos los clientes HORECA habilitados en el ERP.
+   * Obtiene la lista de todos los clientes HORECA habilitados en el ERP para el tenant activo.
    */
-  obtenerClientesHoreca(): B2BCustomerProfile[] {
-    const guardados = load<B2BCustomerProfile[]>('clientes', []);
-    if (guardados && guardados.length > 0) {
-      // Filtrar clientes comerciales o mapear con perfil HORECA
-      return guardados.map((c: any) => ({
+  obtenerClientesHoreca(tenantId?: string): B2BCustomerProfile[] {
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
+    const activeTenant = useAuthStore.getState().activeTenant;
+    const tenantRubro =
+      resolvedTenantId === activeTenant?.id ? (activeTenant as any)?.rubro : undefined;
+    const tenantConfig = getTenantConfig(resolvedTenantId, tenantRubro);
+
+    const tenantGuardados = loadForTenant<any[]>('clientes', resolvedTenantId, []);
+    const globalGuardados = tenantGuardados.length > 0 ? [] : load<any[]>('clientes', []);
+    const rawClientes = tenantGuardados.length > 0 ? tenantGuardados : globalGuardados;
+
+    const filtrados = filterClientsForTenant(
+      rawClientes || [],
+      resolvedTenantId,
+      tenantRubro,
+      tenantConfig.vertical
+    );
+
+    if (filtrados.length > 0) {
+      return filtrados.map((c: any) => ({
         id: c.id,
         razonSocial: c.nombre || c.razonSocial,
         nombreComercial: c.nombreComercial || c.nombre,
         nit: c.identificacion || c.nit || '900000000-1',
         tipoPrecio: c.tipoPrecio || 'RESTAURANTE',
         cupoCreditoCop: c.cupoCredito ?? 3000000,
-        saldoCarteraPendienteCop: c.saldoCarteraPendienteCop ?? 0,
-        cupoDisponibleCop: (c.cupoCredito ?? 3000000) - (c.saldoCarteraPendienteCop ?? 0),
+        saldoCarteraPendienteCop: c.saldoCarteraPendienteCop ?? c.cupoCreditoUsado ?? 0,
+        cupoDisponibleCop:
+          (c.cupoCredito ?? 3000000) - (c.saldoCarteraPendienteCop ?? c.cupoCreditoUsado ?? 0),
         plazoDiasPago: c.plazoDiasPago ?? 15,
         direccionPrincipal: c.direccion || 'Dirección Principal',
         sucursales: c.sucursales || [
@@ -236,30 +266,116 @@ export const b2bCustomerPortalService = {
         activo: c.activo !== false,
       }));
     }
+
+    if (tenantConfig.vertical === 'hardware') {
+      return [];
+    }
+
     return DEFAULT_HORECA_CLIENTS;
   },
 
   /**
    * Obtiene el perfil de un cliente HORECA por su ID.
    */
-  obtenerPerfilCliente(clienteId: string): B2BCustomerProfile | null {
-    const clientes = this.obtenerClientesHoreca();
+  obtenerPerfilCliente(clienteId: string, tenantId?: string): B2BCustomerProfile | null {
+    const clientes = this.obtenerClientesHoreca(tenantId);
     return clientes.find((c) => c.id === clienteId) || null;
   },
 
   /**
-   * Obtiene el catálogo de productos con precios preferenciales calculados
-   * según el tipo de cliente (RESTAURANTE: -8%, MAYORISTA: -15%, ESPECIAL: -20%).
+   * Obtiene el catálogo de productos sincronizado con useInventoryStore.products (o respaldo base)
+   * y precios preferenciales según el tipo de cliente.
    */
-  obtenerCatalogoCliente(clienteId: string): B2BCatalogProductItem[] {
-    const cliente = this.obtenerPerfilCliente(clienteId);
+  obtenerCatalogoCliente(clienteId: string, tenantId?: string): B2BCatalogProductItem[] {
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
+    const activeTenant = useAuthStore.getState().activeTenant;
+    const tenantRubro =
+      resolvedTenantId === activeTenant?.id ? (activeTenant as any)?.rubro : undefined;
+    const tenantConfig = getTenantConfig(resolvedTenantId, tenantRubro);
+
+    const cliente = this.obtenerPerfilCliente(clienteId, resolvedTenantId);
     const tipoPrecio = cliente?.tipoPrecio || 'RESTAURANTE';
 
-    // Factor de descuento según tipo de precio
+    // Factor de descuento según tipo de precio (para respaldo)
     let factorPrecio = 1.0;
     if (tipoPrecio === 'RESTAURANTE') factorPrecio = 0.92;
     else if (tipoPrecio === 'MAYORISTA') factorPrecio = 0.85;
     else if (tipoPrecio === 'ESPECIAL') factorPrecio = 0.80;
+
+    const invState = useInventoryStore.getState();
+    const liveProducts = filterProductsForTenant(
+      invState.products || [],
+      resolvedTenantId,
+      tenantRubro,
+      tenantConfig.vertical
+    ).filter((p) => p.activo !== false);
+
+    if (liveProducts.length > 0) {
+      return liveProducts.map((p: any) => {
+        const defaultMatch = DEFAULT_PRODUCTS_CATALOG.find(
+          (d) => d.sku === p.sku || d.productoId === p.id
+        );
+        const precioBase =
+          Number(p.precio_venta_pos || p.precio_venta_restaurante || p.precio_venta_mayorista || 0);
+
+        let precioPactado = precioBase;
+        if (tipoPrecio === 'RESTAURANTE') {
+          precioPactado =
+            Number(p.precio_venta_restaurante) > 0
+              ? Number(p.precio_venta_restaurante)
+              : Math.round(precioBase * 0.92);
+        } else if (tipoPrecio === 'MAYORISTA') {
+          precioPactado =
+            Number(p.precio_venta_mayorista) > 0
+              ? Number(p.precio_venta_mayorista)
+              : Math.round(precioBase * 0.85);
+        } else if (tipoPrecio === 'ESPECIAL') {
+          precioPactado =
+            Number(p.precio_venta_especial) > 0
+              ? Number(p.precio_venta_especial)
+              : Math.round(precioBase * 0.80);
+        }
+
+        const hasStockEntry =
+          invState.stock?.['Bodega Principal']?.[p.sku] !== undefined ||
+          invState.stock?.['1']?.[p.sku] !== undefined;
+        const stockNeto = hasStockEntry
+          ? getAvailableStockNeto(p.sku, invState.stock, invState.stockReserved)
+          : Number(p.stock_available ?? p.stock_total ?? defaultMatch?.stockDisponibleKg ?? 50);
+
+        const pesoNominalPiezaKg = resolveNominalPieceWeightKg(p, 0.45);
+
+        return {
+          productoId: p.id,
+          sku: p.sku,
+          nombre: p.nombre,
+          especie: p.metadata?.especie || defaultMatch?.especie || p.categoria || 'Producto del Mar',
+          categoria: p.categoria || defaultMatch?.categoria || 'Pescados',
+          precioBaseCop: precioBase,
+          precioPactadoCop: Math.round(precioPactado),
+          modalidadVentaDefault:
+            p.unidadMedida === 'und' || p.metadata?.modalidadDefault === 'PIEZAS_FIJAS'
+              ? ('PIEZAS_FIJAS' as const)
+              : defaultMatch?.modalidadVentaDefault || ('KILOGRAMOS_ESTIMADOS' as const),
+          cortesDisponibles:
+            defaultMatch?.cortesDisponibles ||
+            (['ENTERO_EVISCERADO', 'FILETE_CON_PIEL', 'FILETE_SIN_PIEL'] as B2BProductCut[]),
+          empaquesDisponibles:
+            defaultMatch?.empaquesDisponibles ||
+            (['CAJA_TERMICA_HIELO', 'BOLSA_VACIO'] as B2BPackaging[]),
+          stockDisponibleKg: stockNeto,
+          stockDisponiblePiezas:
+            p.unidadMedida === 'und' ? stockNeto : defaultMatch?.stockDisponiblePiezas,
+          origen: p.metadata?.origen || defaultMatch?.origen || 'Colombia',
+          pesoNominalPiezaKg,
+          metadata: p.metadata,
+        };
+      });
+    }
+
+    if (tenantConfig.vertical === 'hardware') {
+      return [];
+    }
 
     return DEFAULT_PRODUCTS_CATALOG.map((p) => {
       const precioPactado = Math.round(p.precioBaseCop * factorPrecio);
@@ -273,8 +389,8 @@ export const b2bCustomerPortalService = {
   /**
    * Obtiene el balance financiero y estado de cupo de crédito del cliente.
    */
-  obtenerEstadoCartera(clienteId: string): B2BCreditStatus {
-    const cliente = this.obtenerPerfilCliente(clienteId);
+  obtenerEstadoCartera(clienteId: string, tenantId?: string): B2BCreditStatus {
+    const cliente = this.obtenerPerfilCliente(clienteId, tenantId);
     const cupoTotal = cliente?.cupoCreditoCop || 0;
     const saldoPendiente = cliente?.saldoCarteraPendienteCop || 0;
     const cupoDisponible = Math.max(0, cupoTotal - saldoPendiente);
@@ -303,8 +419,11 @@ export const b2bCustomerPortalService = {
    * Si cumple cupo -> 'CREADO' (inyección directa a Kanban de Alistamiento).
    */
   crearPedidoB2B(
-    input: CreateB2BOrderInput
+    input: CreateB2BOrderInput,
+    tenantId?: string
   ): { success: boolean; data?: B2BOrderRecord; error?: string } {
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
+
     // 1. Validación de esquema con Zod
     const validacion = CreateB2BOrderInputSchema.safeParse(input);
     if (!validacion.success) {
@@ -313,25 +432,33 @@ export const b2bCustomerPortalService = {
     }
 
     const data = validacion.data;
+    const liveProducts = useInventoryStore.getState().products || [];
 
-    // 2. Cálculo de subtotales por línea y total estimado
+    // 2. Cálculo de subtotales por línea y peso nominal dinámico por SKU
     const lineasCalculadas: B2BCartItem[] = data.lineas.map((l) => {
       const subtotal = Math.round(l.cantidadSolicitada * l.precioPactadoCop);
-      const pesoEstimado = l.modalidadVenta === 'KILOGRAMOS_ESTIMADOS'
-        ? l.cantidadSolicitada
-        : (l.piezasEstimadas ? l.piezasEstimadas * 0.45 : l.cantidadSolicitada * 0.45);
+      const matchedProduct = liveProducts.find(
+        (p) => p.sku === l.sku || p.id === l.productoId
+      );
+      const nominalPieceWeight = resolveNominalPieceWeightKg(matchedProduct || l, 0.45);
+      const pesoEstimado =
+        l.modalidadVenta === 'KILOGRAMOS_ESTIMADOS'
+          ? l.cantidadSolicitada
+          : l.piezasEstimadas
+          ? l.piezasEstimadas * nominalPieceWeight
+          : l.cantidadSolicitada * nominalPieceWeight;
 
       return {
         ...l,
         subtotalCop: subtotal,
-        pesoEstimadoTotalKg: Math.round(pesoEstimado * 10) / 10,
+        pesoEstimadoTotalKg: Math.round(pesoEstimado * 1000) / 1000,
       };
     });
 
     const totalEstimado = lineasCalculadas.reduce((acc, l) => acc + l.subtotalCop, 0);
 
     // 3. Validación de cartera y crédito
-    const cartera = this.obtenerEstadoCartera(data.clienteId);
+    const cartera = this.obtenerEstadoCartera(data.clienteId, resolvedTenantId);
     let estadoInicial: B2BOrderRecord['estado'] = 'CREADO';
 
     if (data.formaPago === 'CREDITO_B2B' && totalEstimado > cartera.cupoDisponibleCop) {
@@ -362,15 +489,16 @@ export const b2bCustomerPortalService = {
       instruccionesCocina: data.instruccionesCocina,
     };
 
-    // 5. Persistencia en historial de órdenes B2B
-    const ordenesExistentes = load<B2BOrderRecord[]>('b2b_orders', []);
-    save('b2b_orders', [nuevoPedido, ...ordenesExistentes]);
+    // 5. Persistencia en historial de órdenes B2B namespaced por tenant
+    const ordenesExistentes = loadForTenant<B2BOrderRecord[]>('b2b_orders', resolvedTenantId, []);
+    saveForTenant('b2b_orders', resolvedTenantId, [nuevoPedido, ...ordenesExistentes]);
 
-    // 6. Inyección en el Tablero Kanban de Bodega (pezcaderia_quotations) si está aprobado
+    // 6. Inyección en el Tablero Kanban de Bodega namespaced por tenant si está aprobado
     if (estadoInicial === 'CREADO') {
-      const quotations = load<any[]>('quotations', []);
+      const quotations = loadForTenant<any[]>('quotations', resolvedTenantId, []);
       const quotationFormat = {
         id: nuevoPedido.id,
+        tenantId: resolvedTenantId,
         numeroPedido: nuevoPedido.numeroPedido,
         clienteId: nuevoPedido.clienteId,
         cliente: nuevoPedido.clienteNombre,
@@ -394,7 +522,7 @@ export const b2bCustomerPortalService = {
           empaque: l.empaque,
         })),
       };
-      save('quotations', [quotationFormat, ...quotations]);
+      saveForTenant('quotations', resolvedTenantId, [quotationFormat, ...quotations]);
     }
 
     return { success: true, data: nuevoPedido };
@@ -403,16 +531,22 @@ export const b2bCustomerPortalService = {
   /**
    * Obtiene el historial de pedidos de un cliente HORECA.
    */
-  obtenerHistorialPedidos(clienteId: string): B2BOrderRecord[] {
-    const ordenes = load<B2BOrderRecord[]>('b2b_orders', []);
+  obtenerHistorialPedidos(clienteId: string, tenantId?: string): B2BOrderRecord[] {
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
+    const ordenes = loadForTenant<B2BOrderRecord[]>('b2b_orders', resolvedTenantId, []);
     return ordenes.filter((o) => o.clienteId === clienteId);
   },
 
   /**
    * Obtiene las plantillas de pedidos recurrentes configuradas para el cliente.
    */
-  obtenerPlantillasRecurrentes(clienteId: string): B2BRecurringTemplate[] {
-    const templates = load<B2BRecurringTemplate[]>('b2b_recurring_templates', []);
+  obtenerPlantillasRecurrentes(clienteId: string, tenantId?: string): B2BRecurringTemplate[] {
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
+    const templates = loadForTenant<B2BRecurringTemplate[]>(
+      'b2b_recurring_templates',
+      resolvedTenantId,
+      []
+    );
     const delCliente = templates.filter((t) => t.clienteId === clienteId);
 
     if (delCliente.length > 0) return delCliente;
@@ -451,7 +585,7 @@ export const b2bCustomerPortalService = {
       ],
     };
 
-    save('b2b_recurring_templates', [plantillaSemilla]);
+    saveForTenant('b2b_recurring_templates', resolvedTenantId, [plantillaSemilla]);
     return [plantillaSemilla];
   },
 
@@ -459,8 +593,10 @@ export const b2bCustomerPortalService = {
    * Guarda o actualiza una plantilla de compra recurrente.
    */
   guardarPlantillaRecurrente(
-    template: B2BRecurringTemplate
+    template: B2BRecurringTemplate,
+    tenantId?: string
   ): { success: boolean; data?: B2BRecurringTemplate; error?: string } {
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
     const validacion = B2BRecurringTemplateSchema.safeParse(template);
     if (!validacion.success) {
       return { success: false, error: validacion.error.errors.map((e) => e.message).join(', ') };
@@ -470,9 +606,13 @@ export const b2bCustomerPortalService = {
     const id = data.id || `tmpl-${Date.now()}`;
     const plantillaCompleta: B2BRecurringTemplate = { ...data, id };
 
-    const existentes = load<B2BRecurringTemplate[]>('b2b_recurring_templates', []);
+    const existentes = loadForTenant<B2BRecurringTemplate[]>(
+      'b2b_recurring_templates',
+      resolvedTenantId,
+      []
+    );
     const filtradas = existentes.filter((t) => t.id !== id);
-    save('b2b_recurring_templates', [plantillaCompleta, ...filtradas]);
+    saveForTenant('b2b_recurring_templates', resolvedTenantId, [plantillaCompleta, ...filtradas]);
 
     return { success: true, data: plantillaCompleta };
   },
@@ -483,16 +623,22 @@ export const b2bCustomerPortalService = {
   reordenarDesdePlantilla(
     plantillaId: string,
     fechaEntrega?: string,
-    jornada?: B2BDeliverySchedule
+    jornada?: B2BDeliverySchedule,
+    tenantId?: string
   ): { success: boolean; data?: B2BOrderRecord; error?: string } {
-    const templates = load<B2BRecurringTemplate[]>('b2b_recurring_templates', []);
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
+    const templates = loadForTenant<B2BRecurringTemplate[]>(
+      'b2b_recurring_templates',
+      resolvedTenantId,
+      []
+    );
     const plantilla = templates.find((t) => t.id === plantillaId);
 
     if (!plantilla) {
       return { success: false, error: 'Plantilla de compra no encontrada' };
     }
 
-    const cliente = this.obtenerPerfilCliente(plantilla.clienteId);
+    const cliente = this.obtenerPerfilCliente(plantilla.clienteId, resolvedTenantId);
     if (!cliente) {
       return { success: false, error: 'Cliente asociado a la plantilla no encontrado' };
     }
@@ -500,26 +646,30 @@ export const b2bCustomerPortalService = {
     const fechaRequerida = fechaEntrega || new Date().toISOString().split('T')[0];
     const sucursal = cliente.sucursales[0];
 
-    return this.crearPedidoB2B({
-      clienteId: cliente.id,
-      clienteNombre: cliente.razonSocial,
-      nit: cliente.nit,
-      sucursalEntrega: sucursal?.nombre || 'Sede Principal',
-      direccionEntrega: sucursal?.direccion || cliente.direccionPrincipal,
-      telefonoContacto: sucursal?.telefono,
-      fechaRequeridaEntrega: fechaRequerida,
-      jornadaRequerida: jornada || (plantilla.jornadaEntrega as any) || 'MANANA',
-      formaPago: 'CREDITO_B2B',
-      instruccionesCocina: `Generado automáticamente desde plantilla: ${plantilla.nombrePlantilla}`,
-      lineas: plantilla.lineas,
-    });
+    return this.crearPedidoB2B(
+      {
+        clienteId: cliente.id,
+        clienteNombre: cliente.razonSocial,
+        nit: cliente.nit,
+        sucursalEntrega: sucursal?.nombre || 'Sede Principal',
+        direccionEntrega: sucursal?.direccion || cliente.direccionPrincipal,
+        telefonoContacto: sucursal?.telefono,
+        fechaRequeridaEntrega: fechaRequerida,
+        jornadaRequerida: jornada || (plantilla.jornadaEntrega as any) || 'MANANA',
+        formaPago: 'CREDITO_B2B',
+        instruccionesCocina: `Generado automáticamente desde plantilla: ${plantilla.nombrePlantilla}`,
+        lineas: plantilla.lineas,
+      },
+      resolvedTenantId
+    );
   },
 
   /**
    * Obtiene la trazabilidad detallada de un pedido, incluyendo su estado WMS y remisión.
    */
-  obtenerTrazabilidadPedido(pedidoId: string): B2BOrderRecord | undefined {
-    const ordenes = load<B2BOrderRecord[]>('b2b_orders', []);
+  obtenerTrazabilidadPedido(pedidoId: string, tenantId?: string): B2BOrderRecord | undefined {
+    const resolvedTenantId = resolvePortalTenantId(tenantId);
+    const ordenes = loadForTenant<B2BOrderRecord[]>('b2b_orders', resolvedTenantId, []);
     return ordenes.find((o) => o.id === pedidoId);
   },
 };

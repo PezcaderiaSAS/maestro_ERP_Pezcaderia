@@ -212,8 +212,8 @@ describe('CHALLENGER M1: Adversarial Verification & Stress Testing Suite', () =>
         />
       );
 
-      // Localizar el span de breadcrumb con clases de truncamiento
-      const breadcrumbSpan = container.querySelector('span.truncate');
+      // Localizar el span de breadcrumb actual con clases de truncamiento
+      const breadcrumbSpan = container.querySelector('[data-testid="topbar-breadcrumb-current"]');
       expect(breadcrumbSpan).not.toBeNull();
       expect(breadcrumbSpan?.className).toContain('max-w-[100px]');
       expect(breadcrumbSpan?.className).toContain('truncate');
@@ -225,43 +225,7 @@ describe('CHALLENGER M1: Adversarial Verification & Stress Testing Suite', () =>
       unmount();
     });
 
-    it('debe truncar nombres de tenant / empresa multi-tenant extremadamente largos (>100 caracteres)', () => {
-      const longTenantName =
-        'Cooperativa Multiactiva de Pescadores Artesanales de Buenaventura y Tumaco del Litoral Pacífico SAS BIC Sucursal Número 99';
-
-      useAuthStore.setState({
-        activeTenant: {
-          id: 'tenant-999',
-          razonSocial: longTenantName,
-          nombre: longTenantName,
-        } as any,
-      });
-
-      const { container, unmount } = render(
-        <EnterpriseTopbar
-          currentView="pos"
-          onNavigateHome={() => {}}
-          onNavigatePOS={() => {}}
-          onToggleSidebar={() => {}}
-          theme="pezcaderia-light"
-          onToggleTheme={() => {}}
-        />
-      );
-
-      const tenantBtn = container.querySelector('#topbar-btn-tenant-selector');
-      expect(tenantBtn).not.toBeNull();
-      expect(tenantBtn?.className).toContain('shrink-0');
-
-      const tenantSpan = tenantBtn?.querySelector('span.truncate');
-      expect(tenantSpan).not.toBeNull();
-      expect(tenantSpan?.textContent).toBe(longTenantName);
-      expect(tenantSpan?.className).toContain('max-w-[80px]');
-      expect(tenantSpan?.className).toContain('truncate');
-
-      unmount();
-    });
-
-    it('debe ocultar controles secundarios de escritorio en móvil (< sm) garantizando huella horizontal < 375px', () => {
+    it('debe mantener ocultos en vista móvil (< sm / < md) los controles voluminosos', () => {
       const { container, unmount } = render(
         <EnterpriseTopbar
           currentView="pos"
@@ -274,10 +238,11 @@ describe('CHALLENGER M1: Adversarial Verification & Stress Testing Suite', () =>
         />
       );
 
-      // Omnibox debe estar oculto en móvil: hidden sm:flex
-      const omniboxBtn = screen.getByLabelText('Buscar');
-      expect(omniboxBtn.className).toContain('hidden');
-      expect(omniboxBtn.className).toContain('sm:flex');
+      // Omnibox oculto en móvil vía zona central: hidden md:flex
+      const centerZone = container.querySelector('[data-testid="topbar-zone-center"]');
+      expect(centerZone).not.toBeNull();
+      expect(centerZone?.className).toContain('hidden');
+      expect(centerZone?.className).toContain('md:flex');
 
       // Selector de temas desplegable debe estar oculto en móvil: hidden sm:flex
       const themeSelectorContainer = container.querySelector('.relative.hidden.sm\\:flex');
@@ -309,12 +274,6 @@ describe('CHALLENGER M1: Adversarial Verification & Stress Testing Suite', () =>
       expect(posBtn).not.toBeNull();
       expect(posBtn?.className).toContain('py-1.5');
       expect(posBtn?.className).toContain('px-2.5');
-
-      // Selector de empresa
-      const tenantBtn = container.querySelector('#topbar-btn-tenant-selector');
-      expect(tenantBtn).not.toBeNull();
-      expect(tenantBtn?.className).toContain('py-1.5');
-      expect(tenantBtn?.className).toContain('px-2');
 
       unmount();
     });

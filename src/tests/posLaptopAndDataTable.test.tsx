@@ -186,12 +186,12 @@ describe('GlobalOmniboxModal Component Suite', () => {
 import { EnterpriseSidebar } from '../components/layout/EnterpriseSidebar';
 
 describe('EnterpriseSidebar Bodegas & WMS Navigation Suite', () => {
-  it('debe mostrar visiblemente los accesos a "Bodegas & WMS" y "Gestión de Bodegas"', () => {
+  it('debe consolidar la navegación WMS bajo "Bodegas & WMS" (nav-inventario) y resaltar configuracion_bodegas', () => {
     const onSelectView = vi.fn();
 
     render(
       <EnterpriseSidebar
-        currentView="pos"
+        currentView="configuracion_bodegas"
         onSelectView={onSelectView}
         isOpen={true}
         onToggleOpen={() => {}}
@@ -200,20 +200,13 @@ describe('EnterpriseSidebar Bodegas & WMS Navigation Suite', () => {
       />
     );
 
-    // Los botones de Bodegas & WMS deben ser visibles en el DOM
     const btnBodegasWMS = screen.getByTestId('nav-inventario');
     expect(btnBodegasWMS).toBeInTheDocument();
+    expect(btnBodegasWMS).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText('Bodegas & WMS')).toBeInTheDocument();
+    expect(screen.queryByTestId('nav-config-bodegas')).not.toBeInTheDocument();
 
-    const btnConfigBodegas = screen.getByTestId('nav-config-bodegas');
-    expect(btnConfigBodegas).toBeInTheDocument();
-    expect(screen.getByText('Gestión de Bodegas')).toBeInTheDocument();
-
-    // Al hacer click, deben llamar onSelectView
     fireEvent.click(btnBodegasWMS);
     expect(onSelectView).toHaveBeenCalledWith('inventario');
-
-    fireEvent.click(btnConfigBodegas);
-    expect(onSelectView).toHaveBeenCalledWith('configuracion_bodegas');
   });
 });

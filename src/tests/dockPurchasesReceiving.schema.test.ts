@@ -5,12 +5,13 @@ import {
   LiquidacionCompraMuelleSchema,
   calcularPesajeMuelleNeto,
   evaluarSemaforoTermico,
+  validarCodigoOverrideHaccp,
   calcularLiquidacionTotalMuelle
 } from '../../packages/validation-schemas/src/dockPurchasesReceiving.schema';
 
-describe('TASK-022-01: dockPurchasesReceiving.schema - Validación Zod y Metrología', () => {
+describe('TASK-022-01 & TASK-067-42: dockPurchasesReceiving.schema - Validación Zod y Metrología', () => {
   describe('1. Semáforo Térmico de Inocuidad (HACCP)', () => {
-    it('Evalúa correctamente pescado fresco: Óptimo (<= 4.0°C), Precaución (4.1°C a 7.0°C) y Alerta Crítica (> 7.0°C)', () => {
+    it('Evalúa correctamente pescado fresco: Óptimo (<= 4.0°C) y Hard-Stop Alerta Crítica (> 4.0°C)', () => {
       expect(evaluarSemaforoTermico(2.5, 'FRESCO')).toEqual({
         estado: 'OPTIMO',
         color: 'emerald',
@@ -25,19 +26,90 @@ describe('TASK-022-01: dockPurchasesReceiving.schema - Validación Zod y Metrolo
         mensaje: expect.stringMatching(/óptim/i)
       });
 
+      expect(evaluarSemaforoTermico(4.1, 'FRESCO')).toEqual({
+        estado: 'ALERTA_CRITICA',
+        color: 'rose',
+        permitido: false,
+        requiereOverride: true,
+        mensaje: expect.stringMatching(/Peligro|HACCP|bloqueado/i)
+      });
 
       expect(evaluarSemaforoTermico(5.5, 'FRESCO')).toEqual({
-        estado: 'PRECAUCION',
-        color: 'amber',
-        permitido: true,
-        mensaje: expect.stringContaining('Precaución')
+        estado: 'ALERTA_CRITICA',
+        color: 'rose',
+        permitido: false,
+        requiereOverride: true,
+        mensaje: expect.stringMatching(/Peligro|HACCP|bloqueado/i)
       });
 
       expect(evaluarSemaforoTermico(7.5, 'FRESCO')).toEqual({
         estado: 'ALERTA_CRITICA',
         color: 'rose',
         permitido: false,
-        mensaje: expect.stringContaining('Peligro')
+        requiereOverride: true,
+        mensaje: expect.stringMatching(/Peligro|HACCP|bloqueado/i)
+      });
+
+      expect(evaluarSemaforoTermico(15.0, 'FRESCO', 'SUP-HACCP-2026')).toEqual({
+        estado: 'ALERTA_CRITICA',
+        color: 'rose',
+        permitido: true,
+        requiereOverride: true,
+        mensaje: expect.stringMatching(/autorizada|supervisor/i)
+      });
+
+      expect(evaluarSemaforoTermico(4.5, 'REFRIGERADO')).toMatchObject({
+        estado: 'ALERTA_CRITICA',
+        color: 'rose',
+        permitido: false,
+        requiereOverride: true
+      });
+
+      // PROBE 1A: NaN fail-closed even if an override code is supplied
+      expect(evaluarSemaforoTermico(Number.NaN, 'FRESCO')).toMatchObject({
+        estado: 'ALERTA_CRITICA',
+        color: 'rose',
+        permitido: false,
+        requiereOverride: true
+      });
+      expect(evaluarSemaforoTermico(Number.NaN, 'FRESCO', '7788')).toMatchObject({
+        estado: 'ALERTA_CRITICA',
+        color: 'rose',
+        permitido: false,
+        requiereOverride: true
+      });
+    });
+
+    it('Valida códigos de anulación de supervisor HACCP (validarCodigoOverrideHaccp)', () => {
+      expect(validarCodigoOverrideHaccp(undefined)).toBe(false);
+      expect(validarCodigoOverrideHaccp('')).toBe(false);
+      expect(validarCodigoOverrideHaccp('123')).toBe(false);
+      expect(validarCodigoOverrideHaccp('0000')).toBe(false);
+      expect(validarCodigoOverrideHaccp('1234')).toBe(true);
+      expect(validarCodigoOverrideHaccp('SUP-HACCP-2026')).toBe(true);
+      expect(validarCodigoOverrideHaccp('1234', ['9876'])).toBe(false);
+      expect(validarCodigoOverrideHaccp('9876', ['9876'])).toBe(true);
+
+      // Fail-closed cuando requireConfiguredPins=true aunque validPins sea [] (PROBE 1G)
+      expect(validarCodigoOverrideHaccp('9999', [], true)).toBe(false);
+      expect(validarCodigoOverrideHaccp('9999', ['7788'], true)).toBe(false);
+      expect(validarCodigoOverrideHaccp('7788', ['7788'], true)).toBe(true);
+
+      // evaluarSemaforoTermico respeta validPins y requireConfiguredPins (PROBE 1C / 1G)
+      expect(evaluarSemaforoTermico(15.0, 'FRESCO', '9999', ['7788'], true)).toMatchObject({
+        estado: 'ALERTA_CRITICA',
+        permitido: false,
+        requiereOverride: true
+      });
+      expect(evaluarSemaforoTermico(15.0, 'FRESCO', '9999', [], true)).toMatchObject({
+        estado: 'ALERTA_CRITICA',
+        permitido: false,
+        requiereOverride: true
+      });
+      expect(evaluarSemaforoTermico(15.0, 'FRESCO', '7788', ['7788'], true)).toMatchObject({
+        estado: 'ALERTA_CRITICA',
+        permitido: true,
+        requiereOverride: true
       });
     });
 

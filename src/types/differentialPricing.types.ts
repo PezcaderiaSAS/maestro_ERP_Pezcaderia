@@ -1,7 +1,14 @@
 // src/types/differentialPricing.types.ts
 // Tipos e Interfaces para el Motor de Precios Diferenciales (Detal vs Mayorista)
 
-export type CustomerPricingTier = 'DETAL' | 'MAYORISTA' | 'CONTRATISTA' | 'INSTITUCIONAL';
+export type CustomerPricingTier =
+  | 'DETAL'
+  | 'MAYORISTA'
+  | 'CONTRATISTA'
+  | 'INSTITUCIONAL'
+  | 'RESTAURANTE'
+  | 'ESPECIAL'
+  | 'POS';
 
 export interface DifferentialPricing {
   sku: string;

@@ -46,14 +46,33 @@ export function useProductLineModal({
     if (!currentProductLine.product) return;
 
     const qty = parseFloat(currentProductLine.cantidad as string) || 0;
+    if (qty <= 0) return;
+
     const discount = parseFloat(currentProductLine.descuento as string) || 0;
-    const override = parseFloat(currentProductLine.precioOverride as string) || 0;
+    const rawOverride = currentProductLine.precioOverride;
+    const override = parseFloat(rawOverride as string);
+    const hasExplicitOverride = rawOverride !== '' && Number.isFinite(override);
+    const prod = currentProductLine.product;
+    const fallbackProductPrice = Number(
+      prod.precio_venta_restaurante ||
+        prod.precio_venta_mayorista ||
+        prod.precio_venta_especial ||
+        prod.precio_venta_pos ||
+        0
+    );
+
+    if (!currentProductLine.esDevolucion) {
+      if (hasExplicitOverride && override < 0) return;
+      const effectiveBase = hasExplicitOverride && override > 0 ? override : fallbackProductPrice;
+      const effectiveFinal = Math.round(effectiveBase * (1 - Math.max(0, Math.min(100, discount)) / 100));
+      if (effectiveFinal <= 0) return;
+    }
 
     const newLineItem: QuoteItem = {
       product: currentProductLine.product,
       cantidad: qty,
       descuento: discount,
-      precioOverride: override > 0 ? override : undefined,
+      precioOverride: hasExplicitOverride && override > 0 ? override : undefined,
       detalle: currentProductLine.detalle,
       listo: currentProductLine.listo,
       esDevolucion: currentProductLine.esDevolucion,

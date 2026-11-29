@@ -14,7 +14,66 @@ export interface EvaluacionSemaforoResultado {
   estado: EstadoSemaforoTermico;
   color: 'emerald' | 'amber' | 'rose';
   permitido: boolean;
+  requiereOverride?: boolean;
   mensaje: string;
+}
+
+export type ThermalGateResult = EvaluacionSemaforoResultado;
+
+export type TipoConservacionMuelle = 'FRESCO' | 'CONGELADO' | 'REFRIGERADO';
+
+export interface SupervisorPinEntry {
+  nombre: string;
+  pin: string;
+}
+
+export interface EmpleadoPinCandidate {
+  nombre?: string;
+  estado?: string;
+  rolAcceso?: string;
+  cargo?: string;
+  pinAcceso?: string;
+}
+
+/**
+ * Extrae supervisores activos con PIN válido (>= 4 caracteres, distinto de '0000')
+ */
+export function getActiveSupervisorPinsFromList(
+  empleados: EmpleadoPinCandidate[]
+): SupervisorPinEntry[] {
+  return empleados
+    .filter(
+      (e) =>
+        e.estado === 'ACTIVO' &&
+        (e.rolAcceso === 'ADMINISTRADOR' ||
+          e.rolAcceso === 'GERENTE' ||
+          /supervisor|administrador|gerente|jefe/i.test(e.cargo || ''))
+    )
+    .map((e) => ({ nombre: e.nombre || 'Supervisor', pin: (e.pinAcceso || '').trim() }))
+    .filter((e) => e.pin.length >= 4 && e.pin !== '0000');
+}
+
+/**
+ * Valida código/PIN de anulación de supervisor HACCP.
+ * - Rechaza vacío, < 4 caracteres o '0000'.
+ * - Si requireConfiguredPins=true (existen empleados en tienda), exige coincidencia exacta con validPins (> 0).
+ * - Si requireConfiguredPins=false y validPins tiene elementos, exige coincidencia; si no hay empleados sembrados, acepta tokens >= 4 chars.
+ */
+export function validarCodigoOverrideHaccp(
+  code?: string,
+  validPins?: string[],
+  requireConfiguredPins = false
+): boolean {
+  if (!code) return false;
+  const trimmed = code.trim();
+  if (trimmed.length < 4 || trimmed === '0000') return false;
+  if (requireConfiguredPins) {
+    return Boolean(validPins && validPins.length > 0 && validPins.includes(trimmed));
+  }
+  if (validPins && validPins.length > 0) {
+    return validPins.includes(trimmed);
+  }
+  return true;
 }
 
 /**
@@ -22,9 +81,28 @@ export interface EvaluacionSemaforoResultado {
  */
 export function evaluarSemaforoTermico(
   temperaturaCava: number,
-  tipoProducto: 'FRESCO' | 'CONGELADO' = 'FRESCO'
+  tipoProducto: TipoConservacionMuelle = 'FRESCO',
+  supervisorOverrideCode?: string,
+  validPins?: string[],
+  requireConfiguredPins = false
 ): EvaluacionSemaforoResultado {
-  if (tipoProducto === 'FRESCO') {
+  if (!Number.isFinite(temperaturaCava)) {
+    return {
+      estado: 'ALERTA_CRITICA',
+      color: 'rose',
+      permitido: false,
+      requiereOverride: true,
+      mensaje: 'Ingrese una temperatura válida para evaluar la cadena de frío.'
+    };
+  }
+
+  const overrideAutorizado = validarCodigoOverrideHaccp(
+    supervisorOverrideCode,
+    validPins,
+    requireConfiguredPins
+  );
+
+  if (tipoProducto === 'FRESCO' || tipoProducto === 'REFRIGERADO') {
     if (temperaturaCava <= 4.0) {
       return {
         estado: 'OPTIMO',
@@ -33,19 +111,15 @@ export function evaluarSemaforoTermico(
         mensaje: 'Temperatura Óptima: Cadena de frío preservada correctamente (≤ 4.0°C).'
       };
     }
-    if (temperaturaCava <= 7.0) {
-      return {
-        estado: 'PRECAUCION',
-        color: 'amber',
-        permitido: true,
-        mensaje: 'Precaución: Temperatura límite (4.1°C a 7.0°C). Exige adición inmediata de hielo escama.'
-      };
-    }
+
     return {
       estado: 'ALERTA_CRITICA',
       color: 'rose',
-      permitido: false,
-      mensaje: 'Peligro Sanitario: Temperatura crítica (> 7.0°C). Riesgo de descomposición o rechazo sanitario.'
+      permitido: overrideAutorizado,
+      requiereOverride: true,
+      mensaje: overrideAutorizado
+        ? 'Alerta Crítica HACCP (> 4.0°C) autorizada bajo anulación de supervisor.'
+        : 'Peligro Sanitario HACCP: Temperatura > 4.0°C en pescado fresco bloqueada. Requiere rechazo sanitario o anulación de supervisor.'
     };
   }
 
@@ -69,8 +143,11 @@ export function evaluarSemaforoTermico(
   return {
     estado: 'ALERTA_CRITICA',
     color: 'rose',
-    permitido: false,
-    mensaje: 'Peligro Sanitario: Pérdida crítica de congelación (> -15.0°C).'
+    permitido: overrideAutorizado,
+    requiereOverride: true,
+    mensaje: overrideAutorizado
+      ? 'Alerta Crítica HACCP (> -15.0°C) autorizada bajo anulación de supervisor.'
+      : 'Peligro Sanitario: Pérdida crítica de congelación (> -15.0°C).'
   };
 }
 
@@ -84,8 +161,11 @@ export const DatosFurgonMuelleSchema = z.object({
   conductorNombre: z.string().min(2, 'El nombre del conductor es obligatorio'),
   temperaturaCava: z.number().min(-35, 'Temperatura inverosímil').max(45, 'Temperatura inverosímil'),
   fechaFaena: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato de fecha YYYY-MM-DD inválido'),
-  tipoConservacion: z.enum(['FRESCO', 'CONGELADO']).default('FRESCO'),
-  loteOrigenManual: z.string().optional()
+  tipoConservacion: z.enum(['FRESCO', 'CONGELADO', 'REFRIGERADO']).default('FRESCO'),
+  loteOrigenManual: z.string().optional(),
+  supervisorOverrideCode: z.string().optional(),
+  supervisorOverrideMotivo: z.string().optional(),
+  supervisorOverrideNombre: z.string().optional()
 });
 export type DatosFurgonMuelle = z.infer<typeof DatosFurgonMuelleSchema>;
 

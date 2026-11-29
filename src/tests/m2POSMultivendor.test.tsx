@@ -125,12 +125,12 @@ describe('Milestone M2: POS Multivendedor & Ergonomía (Features F5–F10)', () 
     it('debe renderizar los botones de vendedores de mostrador con min-h-[44px] y padding táctil accesible', () => {
       render(<POSView />);
 
-      const btnVendedor1 = screen.getByText('Diego Díaz').closest('button');
+      const btnVendedor1 = screen.getAllByText('Diego Díaz')[0].closest('button');
       expect(btnVendedor1).not.toBeNull();
       expect(btnVendedor1).toHaveClass('min-h-[44px]');
       expect(btnVendedor1).toHaveClass('px-3.5', 'py-2.5');
 
-      const btnVendedor2 = screen.getByText('Luis Banquez').closest('button');
+      const btnVendedor2 = screen.getAllByText('Luis Banquez')[0].closest('button');
       expect(btnVendedor2).not.toBeNull();
       expect(btnVendedor2).toHaveClass('min-h-[44px]');
     });
@@ -167,9 +167,9 @@ describe('Milestone M2: POS Multivendedor & Ergonomía (Features F5–F10)', () 
           stock={{}}
           bodegaActivaId="bod-01"
           bodegaActivaNombre="Principal"
-          onPagar={() => {}}
-          onGuardarBorrador={() => {}}
-          onLimpiarCarrito={() => {}}
+          onPagar={() => { }}
+          onGuardarBorrador={() => { }}
+          onLimpiarCarrito={() => { }}
           isDisabled={false}
           isTurnoAbierto={true}
         />
@@ -201,7 +201,7 @@ describe('Milestone M2: POS Multivendedor & Ergonomía (Features F5–F10)', () 
           cliente={null}
           getProductPrice={() => 35000}
           getProductStock={() => 10}
-          onAddProduct={() => {}}
+          onAddProduct={() => { }}
         />
       );
 
@@ -226,7 +226,7 @@ describe('Milestone M2: POS Multivendedor & Ergonomía (Features F5–F10)', () 
           cliente={null}
           getProductPrice={() => 35000}
           getProductStock={() => 10}
-          onAddProduct={() => {}}
+          onAddProduct={() => { }}
         />
       );
 
@@ -264,14 +264,14 @@ describe('Milestone M2: POS Multivendedor & Ergonomía (Features F5–F10)', () 
           cliente={null}
           getProductPrice={() => 42000}
           getProductStock={(sku, bodega) => (bodega === 'Bodega Principal' ? 8 : 4)}
-          onAddProduct={() => {}}
+          onAddProduct={() => { }}
         />
       );
 
       // Stock Total consolidado debe estar visible
       const stockTotal = screen.getByTestId('stock-total-SKU-001');
       expect(stockTotal).toBeInTheDocument();
-      expect(stockTotal).toHaveTextContent(/12\s*kg/i);
+      expect(stockTotal).toHaveTextContent(/12\s*(kg|und)/i);
 
       // El desglose detallado de bodegas debe estar oculto por defecto
       expect(screen.queryByTestId('stock-breakdown-SKU-001')).toBeNull();
@@ -304,9 +304,9 @@ describe('Milestone M2: POS Multivendedor & Ergonomía (Features F5–F10)', () 
           activeDraftId={null}
           currentItemsCount={0}
           currentTotal={0}
-          onSelectDraft={() => {}}
-          onDeleteDraft={() => {}}
-          onNewParkedSale={() => {}}
+          onSelectDraft={() => { }}
+          onDeleteDraft={() => { }}
+          onNewParkedSale={() => { }}
         />
       );
 

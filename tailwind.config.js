@@ -1,5 +1,16 @@
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: [
+    'variant',
+    [
+      '&:where(.dark, .dark *)',
+      '&:where([data-theme="pezcaderia-glass"], [data-theme="pezcaderia-glass"] *)',
+      '&:where([data-theme="hyper-cobalt"], [data-theme="hyper-cobalt"] *)',
+      '&:where([data-theme="carbon-teal"], [data-theme="carbon-teal"] *)',
+      '&:where([data-theme="chrome-violet"], [data-theme="chrome-violet"] *)',
+      '&:where([data-theme="obsidian"], [data-theme="obsidian"] *)',
+    ],
+  ],
   content: [
     "./index.html",
     "./src/**/*.{js,ts,jsx,tsx}",
@@ -7,6 +18,16 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Tokens canónicos 60-30-10 (TASK-066-17 / ERP-UX-017)
+        canvas: 'var(--color-canvas)',
+        surface: 'var(--color-surface)',
+        'surface-elevated': 'var(--color-surface-elevated)',
+        'surface-border': 'var(--color-surface-border)',
+        'accent-primary': 'var(--color-accent)',
+        'accent-primary-hover': 'var(--color-accent-hover)',
+        'input-bg': 'var(--input-bg)',
+        'input-border': 'var(--input-border)',
+        // Tokens existentes
         primary: 'var(--primary-color)',
         'primary-hover': 'var(--primary-hover)',
         'primary-light': 'var(--primary-light)',
@@ -25,6 +46,7 @@ export default {
       textColor: {
         primary: 'var(--text-primary)',
         secondary: 'var(--text-secondary)',
+        muted: 'var(--text-muted)',
       },
       boxShadow: {
         sm: 'var(--shadow-sm)',

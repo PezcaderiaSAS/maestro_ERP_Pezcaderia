@@ -156,10 +156,11 @@ describe('CHALLENGER 1: Adversarial Stress Test Harness for Layout (R1) & Topbar
     it('Right actions section must have shrink-0 to prevent compression while left absorbs available width', () => {
       const { container } = render(<EnterpriseTopbar {...defaultProps} currentView="pos" />);
 
-      const tenantBtn = container.querySelector('#topbar-btn-tenant-selector');
-      const rightSection = tenantBtn?.parentElement;
+      const rightSection = screen.getByTestId('topbar-zone-right');
       expect(rightSection).not.toBeNull();
-      expect(rightSection?.className).toContain('shrink-0');
+      expect(rightSection.className).toContain('shrink-0');
+      expect(rightSection.className).toContain('flex-nowrap');
+      expect(container.querySelector('#topbar-btn-tenant-selector')).toBeNull();
     });
 
     it('Breadcrumb truncation handles extreme lengths (50+, 100+, 250+ characters) without blowout', () => {
@@ -190,35 +191,36 @@ describe('CHALLENGER 1: Adversarial Stress Test Harness for Layout (R1) & Topbar
       }
     });
 
-    it('Tenant selector truncates extreme company names (50+, 100+ characters)', () => {
-      const extremeTenantNames = [
+    it('Topbar omits moved tenant selector and truncates extreme user names (50+, 100+ characters)', () => {
+      const extremeUserNames = [
         'Distribuidora Internacional de Pescados y Mariscos del Caribe y Pacífico de Colombia SAS BIC',
-        'Compañía Pesquera '.repeat(6),
+        'Usuario Operativo '.repeat(6),
         'Z'.repeat(120),
       ];
 
-      for (const tenantName of extremeTenantNames) {
-        useAuthStore.setState({
-          activeTenant: {
-            id: 'tenant-test',
-            razonSocial: tenantName,
-            nombre: tenantName,
-          } as any,
+      for (const userName of extremeUserNames) {
+        useAppStore.setState({
+          currentUser: {
+            empleadoId: 'usr-stress',
+            nombre: userName,
+            identificacion: '900123456',
+            cargo: 'CAJERO',
+            rol: 'vendedor',
+            turnoIniciadoAt: new Date().toISOString(),
+          },
         });
 
         const { container, unmount } = render(
           <EnterpriseTopbar {...defaultProps} currentView="pos" />
         );
 
-        const tenantBtn = container.querySelector('#topbar-btn-tenant-selector');
-        expect(tenantBtn).not.toBeNull();
+        expect(container.querySelector('#topbar-btn-tenant-selector')).toBeNull();
 
-        const tenantText = tenantBtn?.querySelector('span.truncate');
-        expect(tenantText).not.toBeNull();
-        expect(tenantText?.textContent).toBe(tenantName);
-        expect(tenantText?.className).toContain('truncate');
-        expect(tenantText?.className).toContain('max-w-[80px]');
-        expect(tenantText?.className).toContain('sm:max-w-[130px]');
+        const userNameEl = screen.getByTestId('topbar-user-name');
+        expect(userNameEl).not.toBeNull();
+        expect(userNameEl.textContent).toBe(userName.split(' ')[0]);
+        expect(userNameEl.className).toContain('truncate');
+        expect(userNameEl.className).toContain('max-w-[76px]');
 
         unmount();
       }
@@ -234,10 +236,9 @@ describe('CHALLENGER 1: Adversarial Stress Test Harness for Layout (R1) & Topbar
       expect(bodegaDiv?.className).toContain('2xl:flex');
       expect(bodegaDiv?.className).not.toContain('lg:flex'); // Was removed
 
-      // 2. Reset DB Button: hidden on viewports < 1280px (hidden xl:flex)
+      // 2. Reset DB Button: ausente del topbar global (SPEC-066 / TASK-066-01)
       const purgeBtn = container.querySelector('#topbar-btn-purge-db');
-      expect(purgeBtn?.className).toContain('hidden');
-      expect(purgeBtn?.className).toContain('xl:flex');
+      expect(purgeBtn).toBeNull();
 
       // 3. User Profile Name and Role: hidden on viewports < 1280px (hidden xl:flex)
       const profileBtn = container.querySelector('button[aria-label^="Perfil de usuario"]');
@@ -280,15 +281,21 @@ describe('CHALLENGER 1: Adversarial Stress Test Harness for Layout (R1) & Topbar
       const header = container.querySelector('header');
       expect(header).not.toBeNull();
       const leftSection = header?.children[0];
-      const rightSection = header?.children[1];
+      const centerSection = header?.children[1];
+      const rightSection = header?.children[2];
 
-      expect(leftSection).not.toBeUndefined();
-      expect(rightSection).not.toBeUndefined();
+      expect(leftSection).toBe(screen.getByTestId('topbar-zone-left'));
+      expect(centerSection).toBe(screen.getByTestId('topbar-zone-center'));
+      expect(rightSection).toBe(screen.getByTestId('topbar-zone-right'));
+
       expect(leftSection?.className).toContain('flex-1');
       expect(leftSection?.className).toContain('min-w-0');
       expect(leftSection?.className).toContain('overflow-hidden');
+      expect(centerSection?.className).toContain('shrink-0');
       expect(rightSection?.className).toContain('shrink-0');
-      expect(leftSection?.nextElementSibling).toBe(rightSection);
+      expect(rightSection?.className).toContain('flex-nowrap');
+      expect(leftSection?.nextElementSibling).toBe(centerSection);
+      expect(centerSection?.nextElementSibling).toBe(rightSection);
     });
   });
 });

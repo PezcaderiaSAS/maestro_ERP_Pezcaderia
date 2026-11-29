@@ -32,3 +32,15 @@ Ante CADA nueva solicitud o requerimiento, es OBLIGATORIO seguir este ciclo secu
    - Garantiza que las integraciones operativas existentes no se rompan.
    - Tras finalizar el código de cada tarea, **DETENTE INMEDIATAMENTE y espera la confirmación explícita del usuario** antes de continuar con la siguiente.
    - Valida con el MCP de Chrome DevTools (0 errores en consola JS y móvil 375 px).
+
+### Directrices Mandatorias de Andrej Karpathy (Karpathy Guidelines)
+1. **Think Before Coding:** Explicitar supuestos y tradeoffs antes de implementar; no asumir tácitamente; preguntar ante la duda (`/grill-me`).
+2. **Simplicity First:** Código mínimo que resuelve el problema; nada especulativo; cero abstracciones innecesarias para código de un solo uso.
+3. **Surgical Changes:** Tocar únicamente lo estrictamente necesario; no reformatear código ajeno; limpiar solo los propios huérfanos generados.
+4. **Goal-Driven Execution:** Definir criterios de éxito verificables; ciclo TDD obligatorio; verificar deterministamente con `tsc --noEmit`, Vitest al 100% y Chrome DevTools en vivo.
+
+
+### C://GHOST Brain v3.0 — Memoria Viva Zero-Trust & Optimización Harness² (Mandatorio)
+- **Protocolo 0:** Leer `STATUS.md` ($\le 100$ líneas) y `MEMORY.md` ($\le 50$ líneas) al arranque para operar con el presupuesto mínimo de contexto de **Harness²**.
+- **Zero-Trust Gate (`npm run cghost:check`):** Bloqueo automático en `session:open`, `session:pull` y `session:close` contra secretos en staging (`.env`, `.secrets/`, llaves SSH/TLS, `credentials*.json`) y desborde de `STATUS.md`.
+- **Atribución:** *Basado en C://GHOST Brain — José Dugarte | Dugui - Metodología C-GHOST*.

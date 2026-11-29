@@ -31,15 +31,87 @@ import type { CustomerPricingTier } from '../../types/differentialPricing.types'
 import { b2bQuotationService } from '../../services/b2bQuotationService';
 import { differentialPricingService } from '../../services/differentialPricingService';
 import { useAuthStore } from '../../store/useAuthStore';
+import { useClientStore } from '../../store/useClientStore';
+import { useInventoryStore } from '../../store/useInventoryStore';
+import { getTenantConfig } from '../../config/tenantConfig';
+import { filterClientsForTenant, filterProductsForTenant } from '../../services/b2bPricingHelper';
 import { PriceTierBadge } from '../pos/components/PriceTierBadge';
 import { ConvertToPosModal } from './ConvertToPosModal';
 
-export const B2BQuotationView: React.FC = () => {
+export interface B2BQuotationViewProps {
+  activeTenantId?: string;
+}
+
+const SEAFOOD_FALLBACK_ITEMS: B2BQuotationItem[] = [
+  {
+    id: 'item-seafood-1',
+    productoSku: 'PES-ENT-001',
+    nombre: 'Pargo Rojo Entero Fresco',
+    cantidad: 10,
+    precioUnitarioPactado: 32000,
+    tarifaAplicada: 'MAYORISTA',
+    descuentoPct: 0,
+    subtotalItem: 320000,
+    modalidadVenta: 'PESO_DIRECTO',
+    pesoEstimado: 10,
+  },
+  {
+    id: 'item-seafood-2',
+    productoSku: 'FIL-LIM-002',
+    nombre: 'Filete de Corvina Limpio',
+    cantidad: 5,
+    precioUnitarioPactado: 42000,
+    tarifaAplicada: 'MAYORISTA',
+    descuentoPct: 0,
+    subtotalItem: 210000,
+    modalidadVenta: 'PESO_DIRECTO',
+    pesoEstimado: 5,
+  },
+];
+
+const HARDWARE_FALLBACK_ITEMS: B2BQuotationItem[] = [
+  {
+    id: 'item-hw-1',
+    productoSku: 'HERR-TALADRO-750W',
+    nombre: 'Taladro Percutor 1/2 Pulgada 750W Industrial',
+    cantidad: 12,
+    precioUnitarioPactado: 185000,
+    tarifaAplicada: 'MAYORISTA',
+    descuentoPct: 0,
+    subtotalItem: 2220000,
+  },
+  {
+    id: 'item-hw-2',
+    productoSku: 'ABRA-DISCO-45',
+    nombre: 'Disco Abrasivo de Corte Inox 4 1/2',
+    cantidad: 100,
+    precioUnitarioPactado: 3800,
+    tarifaAplicada: 'MAYORISTA',
+    descuentoPct: 5,
+    subtotalItem: 361000,
+  },
+];
+
+export const B2BQuotationView: React.FC<B2BQuotationViewProps> = ({ activeTenantId }) => {
   const activeTenant = useAuthStore((s) => s.activeTenant);
   const currentUser = useAuthStore((s) => s.currentUser);
+  const storeClientes = useClientStore((s) => s.clientes);
+  const storeProducts = useInventoryStore((s) => s.products);
 
-  const tenantId = activeTenant?.id || 'ten-default';
+  const tenantId = activeTenantId || activeTenant?.id || 'tenant-01';
+  const tenantConfig = getTenantConfig(tenantId, (activeTenant as any)?.rubro);
+  const isHardware = tenantConfig.vertical === 'hardware';
   const asesorId = currentUser?.id || 'usr-asesor-01';
+
+  const tenantClientes = useMemo(
+    () => filterClientsForTenant(storeClientes, tenantId, (activeTenant as any)?.rubro, tenantConfig.vertical),
+    [storeClientes, tenantId, activeTenant, tenantConfig.vertical]
+  );
+
+  const tenantProducts = useMemo(
+    () => filterProductsForTenant(storeProducts, tenantId, (activeTenant as any)?.rubro, tenantConfig.vertical),
+    [storeProducts, tenantId, activeTenant, tenantConfig.vertical]
+  );
 
   const [cotizaciones, setCotizaciones] = useState<B2BQuotation[]>([]);
   const [filtroEstado, setFiltroEstado] = useState<string>('TODAS');
@@ -51,53 +123,54 @@ export const B2BQuotationView: React.FC = () => {
   const [cotizacionParaConversion, setCotizacionParaConversion] = useState<B2BQuotation | null>(null);
   const [cotizacionDetalle, setCotizacionDetalle] = useState<B2BQuotation | null>(null);
 
+  const defaultClienteId = useMemo(() => {
+    if (tenantClientes.length > 0) return tenantClientes[0].id;
+    return isHardware ? 'cli-ferreteria-el-martillo' : 'c-1';
+  }, [tenantClientes, isHardware]);
+
+  const defaultItemsEdicion = useMemo<B2BQuotationItem[]>(() => {
+    if (tenantProducts.length > 0) {
+      return tenantProducts.slice(0, 2).map((p, idx) => {
+        const precio = p.precio_venta_mayorista || p.precio_venta_pos || 25000;
+        const cantidad = idx === 0 ? 10 : 5;
+        return {
+          id: `item-init-${p.id}`,
+          productoSku: p.sku,
+          nombre: p.nombre,
+          cantidad,
+          precioUnitarioPactado: precio,
+          tarifaAplicada: 'MAYORISTA',
+          descuentoPct: 0,
+          subtotalItem: Math.round(cantidad * precio),
+          modalidadVenta: p.unidadMedida === 'und' ? 'UNIDADES_FIJAS' : 'PESO_DIRECTO',
+          pesoEstimado: p.unidadMedida === 'und' ? undefined : cantidad,
+        };
+      });
+    }
+    return isHardware ? HARDWARE_FALLBACK_ITEMS : SEAFOOD_FALLBACK_ITEMS;
+  }, [tenantProducts, isHardware]);
+
   // Estados del Formulario de Nueva Cotización
-  const [nuevoClienteId, setNuevoClienteId] = useState<string>('cli-constructora-oriente');
-  const [perfilCliente, setPerfilCliente] = useState<CustomerPricingTier>('MAYORISTA');
+  const [nuevoClienteId, setNuevoClienteId] = useState<string>(defaultClienteId);
+  const [perfilCliente, setPerfilCliente] = useState<CustomerPricingTier>(
+    isHardware ? 'MAYORISTA' : 'RESTAURANTE'
+  );
   const [diasVigencia, setDiasVigencia] = useState<number>(15);
   const [observaciones, setObservaciones] = useState<string>('');
-  const [itemsEnEdicion, setItemsEnEdicion] = useState<B2BQuotationItem[]>([
-    {
-      id: 'item-demo-1',
-      productoSku: 'HERR-TALADRO-750W',
-      nombre: 'Taladro Percutor 1/2 Pulgada 750W Industrial',
-      cantidad: 12,
-      precioUnitarioPactado: 185000,
-      tarifaAplicada: 'MAYORISTA',
-      descuentoPct: 0,
-      subtotalItem: 2220000,
-    },
-    {
-      id: 'item-demo-2',
-      productoSku: 'ABRA-DISCO-45',
-      nombre: 'Disco Abrasivo de Corte Inox 4 1/2',
-      cantidad: 100,
-      precioUnitarioPactado: 3800,
-      tarifaAplicada: 'MAYORISTA',
-      descuentoPct: 5,
-      subtotalItem: 361000,
-    },
-  ]);
+  const [itemsEnEdicion, setItemsEnEdicion] = useState<B2BQuotationItem[]>(defaultItemsEdicion);
 
-  // Carga inicial de cotizaciones
+  useEffect(() => {
+    setNuevoClienteId(defaultClienteId);
+    setItemsEnEdicion(defaultItemsEdicion);
+    setPerfilCliente(isHardware ? 'MAYORISTA' : 'RESTAURANTE');
+  }, [defaultClienteId, defaultItemsEdicion, isHardware]);
+
+  // Carga inicial de cotizaciones (sin autogenerar demos de ferretería en vertical pesquero)
   const recargarCotizaciones = async () => {
     setIsLoading(true);
     try {
       const lista = await b2bQuotationService.listarCotizaciones(tenantId);
-      // Si la lista está vacía en primer arranque, creamos una demo si no hay datos
-      if (lista.length === 0) {
-        const demo = await b2bQuotationService.crearCotizacion({
-          tenantId,
-          clienteId: 'cli-ferreteria-el-martillo',
-          asesorUsuarioId: asesorId,
-          diasVigencia: 20,
-          observaciones: 'Lote inicial de herramientas y discos para contrato de remodelación',
-          items: itemsEnEdicion,
-        });
-        setCotizaciones([demo]);
-      } else {
-        setCotizaciones(lista);
-      }
+      setCotizaciones(lista);
     } catch (err) {
       console.error('Error cargando cotizaciones B2B:', err);
     } finally {
@@ -485,10 +558,21 @@ export const B2BQuotationView: React.FC = () => {
                     onChange={(e) => setPerfilCliente(e.target.value as CustomerPricingTier)}
                     className="w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-purple-500"
                   >
-                    <option value="MAYORISTA">Mayorista Estándar</option>
-                    <option value="CONTRATISTA">Contratista de Obra</option>
-                    <option value="INSTITUCIONAL">Institucional / Gobierno</option>
-                    <option value="DETAL">Detal Mostrador</option>
+                    {isHardware ? (
+                      <>
+                        <option value="MAYORISTA">Mayorista Estándar</option>
+                        <option value="CONTRATISTA">Contratista de Obra</option>
+                        <option value="INSTITUCIONAL">Institucional / Gobierno</option>
+                        <option value="DETAL">Detal Mostrador</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="RESTAURANTE">Restaurante / HORECA</option>
+                        <option value="MAYORISTA">Mayorista / Distribuidor</option>
+                        <option value="ESPECIAL">Cliente Especial</option>
+                        <option value="POS">Mostrador / POS</option>
+                      </>
+                    )}
                   </select>
                 </div>
                 <div>
@@ -515,7 +599,11 @@ export const B2BQuotationView: React.FC = () => {
                   onChange={(e) => setObservaciones(e.target.value)}
                   rows={2}
                   className="w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-purple-500"
-                  placeholder="Condiciones de pago, entrega en obra, etc."
+                  placeholder={
+                    isHardware
+                      ? 'Condiciones de pago, entrega en obra, etc.'
+                      : 'Condiciones de pago, entrega en cava / cuarto frío, etc.'
+                  }
                 />
               </div>
 

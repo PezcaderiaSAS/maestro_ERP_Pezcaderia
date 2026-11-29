@@ -122,3 +122,49 @@ export function removeRaw(keyString: string): void {
     console.error(`Error al eliminar la clave cruda ${keyString} de localStorage:`, error);
   }
 }
+
+/**
+ * Construye una clave namespaced por tenantId (opt-in para aislamiento multi-tenant)
+ */
+export function getTenantDbKey(key: DbKey, tenantId: string): string {
+  const cleanTenant = (tenantId || 'tenant-01').trim() || 'tenant-01';
+  return `${DB_KEYS[key]}::${cleanTenant}`;
+}
+
+/**
+ * Carga datos desde localStorage namespaced por tenantId de manera segura (opt-in)
+ */
+export function loadForTenant<T>(key: DbKey, tenantId: string, fallback: T): T {
+  const tenantKey = getTenantDbKey(key, tenantId);
+  try {
+    const raw = localStorage.getItem(tenantKey);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch (error) {
+    console.warn(`Error al cargar la clave ${tenantKey} de localStorage:`, error);
+    return fallback;
+  }
+}
+
+/**
+ * Guarda datos en localStorage namespaced por tenantId de manera segura (opt-in)
+ */
+export function saveForTenant<T>(key: DbKey, tenantId: string, data: T): void {
+  const tenantKey = getTenantDbKey(key, tenantId);
+  try {
+    localStorage.setItem(tenantKey, JSON.stringify(data));
+  } catch (error) {
+    console.error(`Error al guardar en la clave ${tenantKey} de localStorage:`, error);
+  }
+}
+
+/**
+ * Elimina una clave específica de localStorage namespaced por tenantId (opt-in)
+ */
+export function removeForTenant(key: DbKey, tenantId: string): void {
+  const tenantKey = getTenantDbKey(key, tenantId);
+  try {
+    localStorage.removeItem(tenantKey);
+  } catch (error) {
+    console.error(`Error al eliminar la clave ${tenantKey} de localStorage:`, error);
+  }
+}

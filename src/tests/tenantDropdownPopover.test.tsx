@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { TenantDropdownPopover } from '../components/layout/TenantDropdownPopover';
 import { useAuthStore } from '../store/useAuthStore';
+import { useAppStore } from '../store/useAppStore';
 import { ferreteriaJosaseService } from '../services/ferreteriaJosaseService';
 
 // Mock de servicios
@@ -92,6 +93,34 @@ describe('TASK-065-01: TenantDropdownPopover Component', () => {
 
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(handleClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('TASK-067-04 (ERP-UX-058): omite GOD_MODE/Sparkles incluso con superadmin y redirige compras_muelle -> dashboard al cambiar a tenant-03', async () => {
+    useAuthStore.setState({
+      currentUser: {
+        id: 'usr-super',
+        email: 'pezcaderia.2022@gmail.com',
+        nombre: 'Admin Global',
+        authProvider: 'mock',
+        rol: 'admin',
+        isSuperAdmin: true,
+      },
+    });
+    useAppStore.setState({ currentView: 'compras_muelle' });
+
+    const { container } = render(
+      <TenantDropdownPopover isOpen={true} onClose={vi.fn()} />
+    );
+
+    expect(screen.queryByText(/GOD_MODE/i)).not.toBeInTheDocument();
+    expect(container.querySelector('.lucide-sparkles')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('popover-tenant-btn-tenant-03'));
+
+    await waitFor(() => {
+      expect(useAuthStore.getState().activeTenant?.id).toBe('tenant-03');
+      expect(useAppStore.getState().currentView).toBe('dashboard');
+    });
   });
 });
 

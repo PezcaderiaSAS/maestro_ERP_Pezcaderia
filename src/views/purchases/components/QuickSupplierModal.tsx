@@ -1,13 +1,27 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { UserPlus, X, Save, Building2, Phone, Calendar } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { useSupplierStore, Proveedor } from '../../../store/useSupplierStore';
 
+export type TipoProveedorMuelle = 'Cooperativa' | 'Barco' | 'Pescador' | 'Transportadora';
+
+export interface ProveedorMuelle extends Proveedor {
+  tipo?: TipoProveedorMuelle;
+}
+
 interface Props {
   isOpen: boolean;
   onClose: () => void;
-  onSupplierCreated: (supplierId: string) => void;
+  onSupplierCreated: (supplierId: string, supplier: ProveedorMuelle) => void;
 }
+
+const TIPOS_PROVEEDOR_MUELLE: readonly TipoProveedorMuelle[] = [
+  'Cooperativa',
+  'Barco',
+  'Pescador',
+  'Transportadora'
+];
 
 const PRESETS_CREDITO = [
   { dias: 0, label: 'Contado (0 días)' },
@@ -23,6 +37,7 @@ export const QuickSupplierModal: React.FC<Props> = ({ isOpen, onClose, onSupplie
     nombre: '',
     nit: '',
     tipoIdentificacion: 'NIT' as 'NIT' | 'CC',
+    tipo: 'Cooperativa' as TipoProveedorMuelle,
     telefono: '',
     email: '',
     ciudad: 'Buenaventura',
@@ -45,11 +60,12 @@ export const QuickSupplierModal: React.FC<Props> = ({ isOpen, onClose, onSupplie
     }
 
     const newId = `prov-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 5)}`;
-    const newProveedor: Proveedor = {
+    const newProveedor: ProveedorMuelle = {
       id: newId,
       nombre: form.nombre.trim(),
       nit: form.nit.trim(),
       tipoIdentificacion: form.tipoIdentificacion,
+      tipo: form.tipo,
       direccion: form.direccion.trim() || 'Muelle Principal',
       telefono: form.telefono.trim() || 'N/A',
       email: form.email.trim() || '',
@@ -68,7 +84,7 @@ export const QuickSupplierModal: React.FC<Props> = ({ isOpen, onClose, onSupplie
       showConfirmButton: false
     });
 
-    onSupplierCreated(newId);
+    onSupplierCreated(newId, newProveedor);
     onClose();
 
     // Reset
@@ -76,6 +92,7 @@ export const QuickSupplierModal: React.FC<Props> = ({ isOpen, onClose, onSupplie
       nombre: '',
       nit: '',
       tipoIdentificacion: 'NIT',
+      tipo: 'Cooperativa',
       telefono: '',
       email: '',
       ciudad: 'Buenaventura',
@@ -84,7 +101,7 @@ export const QuickSupplierModal: React.FC<Props> = ({ isOpen, onClose, onSupplie
     });
   };
 
-  return (
+  const modalContent = (
     <div
       data-testid="quick-supplier-modal"
       className="fixed inset-0 bg-slate-950/70 backdrop-blur-xs isolate z-50 flex items-center justify-center p-4 animate-fade-in"
@@ -153,6 +170,22 @@ export const QuickSupplierModal: React.FC<Props> = ({ isOpen, onClose, onSupplie
             </div>
           </div>
 
+          <div>
+            <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">Tipo de Proveedor *</label>
+            <select
+              data-testid="select-supplier-type"
+              className="w-full min-h-[48px] h-12 px-3 border-2 border-slate-200 rounded-xl text-sm font-bold text-slate-900 bg-slate-50 focus:border-emerald-500 focus:bg-white focus:ring-0"
+              value={form.tipo}
+              onChange={(e) => setForm({ ...form, tipo: e.target.value as TipoProveedorMuelle })}
+            >
+              {TIPOS_PROVEEDOR_MUELLE.map((tipo) => (
+                <option key={tipo} value={tipo}>
+                  {tipo}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">Teléfono / WhatsApp</label>
@@ -219,4 +252,9 @@ export const QuickSupplierModal: React.FC<Props> = ({ isOpen, onClose, onSupplie
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 };

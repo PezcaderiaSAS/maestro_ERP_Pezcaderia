@@ -33,12 +33,16 @@ const initialTheme: ThemeMode = validThemes.includes(rawSavedTheme as ThemeMode)
   ? (rawSavedTheme as ThemeMode)
   : 'pezcaderia-glass';
 
+export function getInitialSidebarOpen(): boolean {
+  return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
+}
+
 export const useAppStore = create<AppState>()(
   zustandConsoleMiddleware((set) => ({
   userRole: initialRole,
   currentUser: initialUser,
   currentView: 'dashboard',
-  sidebarOpen: false,
+  sidebarOpen: getInitialSidebarOpen(),
   theme: initialTheme,
 
   setUserRole: (role) => {
@@ -64,7 +68,12 @@ export const useAppStore = create<AppState>()(
     set((state) => ({
       currentView: view,
       currentRouteParams: params,
-      sidebarOpen: typeof window !== 'undefined' && window.innerWidth < 1024 ? false : state.sidebarOpen,
+      sidebarOpen:
+        view === 'pos'
+          ? false
+          : typeof window !== 'undefined' && window.innerWidth < 1024
+          ? false
+          : state.sidebarOpen,
     })),
 
   setSidebarOpen: (open) => set({ sidebarOpen: open }),

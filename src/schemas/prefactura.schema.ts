@@ -28,6 +28,12 @@ export const itemPrefacturaZodSchema = z.object({
   supervisorPinAutorizado: z.boolean().optional(),
   supervisorId: z.string().optional(),
   loteId: z.string().optional(),
+  sku: z.string().optional(),
+  modalidadVenta: z.enum(['PESO_DIRECTO', 'CATCH_WEIGHT_PIEZAS', 'UNIDADES_FIJAS']).optional(),
+  pesoEstimado: z.number().nonnegative().optional(),
+  calibreMinGramos: z.number().nonnegative().optional(),
+  calibreMaxGramos: z.number().nonnegative().optional(),
+  corte: z.string().optional(),
 });
 
 /**
@@ -50,8 +56,8 @@ export function validarItemPrefactura(
     };
   }
 
-  const { cantidad, precioLista, descuentoPct = 0, supervisorPinAutorizado, supervisorId } =
-    parseResult.data;
+  const { cantidad, precioLista, descuentoPct = 0, supervisorPinAutorizado, modalidadVenta, pesoEstimado } = parseResult.data;
+
 
   const excedeLimite = descuentoPct > limiteDescuentoPct;
   const requiereSupervisor = excedeLimite;
@@ -59,7 +65,13 @@ export function validarItemPrefactura(
 
   // Si requiere supervisor y no está autorizado, se reporta el estado
   const precioFinal = Math.round(precioLista * (1 - descuentoPct / 100));
-  const subtotal = Math.round(precioFinal * cantidad);
+  const cantidadFacturable =
+    (modalidadVenta === 'CATCH_WEIGHT_PIEZAS' || modalidadVenta === 'PESO_DIRECTO') &&
+    typeof pesoEstimado === 'number' &&
+    pesoEstimado > 0
+      ? pesoEstimado
+      : cantidad;
+  const subtotal = Math.round(precioFinal * cantidadFacturable);
 
   const itemProcesado: ItemPrefactura = {
     productoId: parseResult.data.productoId,
@@ -70,6 +82,12 @@ export function validarItemPrefactura(
     precioFinal,
     subtotal,
     loteId: parseResult.data.loteId,
+    sku: parseResult.data.sku,
+    modalidadVenta: parseResult.data.modalidadVenta,
+    pesoEstimado: parseResult.data.pesoEstimado,
+    calibreMinGramos: parseResult.data.calibreMinGramos,
+    calibreMaxGramos: parseResult.data.calibreMaxGramos,
+    corte: parseResult.data.corte,
   };
 
   return {
@@ -121,7 +139,14 @@ export function validarEmitirPrefactura(
       return { success: false, error: validacion.error || 'Error en ítem de preventa' };
     }
     itemsValidados.push(validacion.data);
-    subtotalSinDescuento += validacion.data.precioLista * validacion.data.cantidad;
+    const qtyLista =
+      (validacion.data.modalidadVenta === 'CATCH_WEIGHT_PIEZAS' ||
+        validacion.data.modalidadVenta === 'PESO_DIRECTO') &&
+      typeof validacion.data.pesoEstimado === 'number' &&
+      validacion.data.pesoEstimado > 0
+        ? validacion.data.pesoEstimado
+        : validacion.data.cantidad;
+    subtotalSinDescuento += Math.round(validacion.data.precioLista * qtyLista);
     totalConDescuento += validacion.data.subtotal;
   }
 

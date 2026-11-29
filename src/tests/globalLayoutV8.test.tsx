@@ -70,11 +70,11 @@ describe('Layout Shell Global V8 & Glassmorphism (SPEC-031)', () => {
       const { container } = render(
         <EnterpriseTopbar
           currentView="pos"
-          onNavigateHome={() => {}}
-          onNavigatePOS={() => {}}
-          onToggleSidebar={() => {}}
+          onNavigateHome={() => { }}
+          onNavigatePOS={() => { }}
+          onToggleSidebar={() => { }}
           theme="pezcaderia-glass"
-          onToggleTheme={() => {}}
+          onToggleTheme={() => { }}
         />
       );
 
@@ -91,12 +91,12 @@ describe('Layout Shell Global V8 & Glassmorphism (SPEC-031)', () => {
 
       render(
         <EnterpriseTopbar
-          currentView="inventario"
-          onNavigateHome={() => {}}
+          currentView="dashboard"
+          onNavigateHome={() => { }}
           onNavigatePOS={onNavigatePOS}
-          onToggleSidebar={() => {}}
+          onToggleSidebar={() => { }}
           theme="pezcaderia-glass"
-          onToggleTheme={() => {}}
+          onToggleTheme={() => { }}
           onOpenOmnibox={onOpenOmnibox}
         />
       );

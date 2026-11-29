@@ -26,6 +26,7 @@ export interface PricingCalculationOutput {
   subtotal: number;
   violaMargenMinimo: boolean;
   requierePinSupervisor: boolean;
+  precioBloqueado: boolean;
   margenEstimadoPct?: number;
   alertaMargen?: string;
 }
@@ -47,8 +48,12 @@ export class DifferentialPricingService {
     const precioMayorista = Number(
       producto.precio_venta_mayorista || producto.precioMayorista || 0
     );
+    const precioRestaurante = Number(producto.precio_venta_restaurante || 0);
+    const precioEspecial = Number(producto.precio_venta_especial || 0);
     const minMayoristaQty = Number(producto.cantidadMinimaMayorista || 6);
-    const costoBase = Number(producto.costo_unitario || producto.costoBase || 0);
+    const costoBase = Number(
+      producto.costo_unitario || producto.costoBase || producto.precio_compra || 0
+    );
     const margenMinimoPct = Number(producto.margenMinimoPct || 0);
 
     const tieneTarifaMayoristaValida =
@@ -57,9 +62,18 @@ export class DifferentialPricingService {
     let tarifaAplicada: 'DETAL' | 'MAYORISTA' = 'DETAL';
     let precioBaseAplicado = precioDetal;
 
-    if (tieneTarifaMayoristaValida) {
+    if (perfilCliente === 'ESPECIAL' && precioEspecial > 0) {
+      tarifaAplicada = 'MAYORISTA';
+      precioBaseAplicado = precioEspecial;
+    } else if (perfilCliente === 'RESTAURANTE' && precioRestaurante > 0) {
+      tarifaAplicada = precioRestaurante < precioDetal ? 'MAYORISTA' : 'DETAL';
+      precioBaseAplicado = precioRestaurante;
+    } else if (tieneTarifaMayoristaValida) {
       const esClienteMayorista =
-        perfilCliente === 'MAYORISTA' || perfilCliente === 'CONTRATISTA' || perfilCliente === 'INSTITUCIONAL';
+        perfilCliente === 'MAYORISTA' ||
+        perfilCliente === 'CONTRATISTA' ||
+        perfilCliente === 'INSTITUCIONAL' ||
+        perfilCliente === 'ESPECIAL';
       const superaCantidadMinima = cantidad >= minMayoristaQty;
 
       if (esClienteMayorista || superaCantidadMinima) {
@@ -71,19 +85,24 @@ export class DifferentialPricingService {
     // Aplicar descuento manual
     const factorDescuento = Math.max(0, Math.min(100, descuentoManualPct)) / 100;
     const precioUnitarioFinal = Math.round(precioBaseAplicado * (1 - factorDescuento));
-    const subtotal = precioUnitarioFinal * cantidad;
+    const subtotal = Math.round(precioUnitarioFinal * cantidad);
 
     // Calcular ahorros frente al precio de detal base
     const ahorroUnitario = Math.max(0, precioDetal - precioUnitarioFinal);
-    const ahorroTotal = ahorroUnitario * cantidad;
+    const ahorroTotal = Math.round(ahorroUnitario * cantidad);
 
-    // Validación de margen mínimo frente al costo base
+    // Validación de bloqueo de precio <= 0 y margen mínimo frente al costo base
+    const precioBloqueado = precioUnitarioFinal <= 0;
     let violaMargenMinimo = false;
     let requierePinSupervisor = false;
     let margenEstimadoPct = 0;
     let alertaMargen: string | undefined;
 
-    if (costoBase > 0) {
+    if (precioBloqueado) {
+      violaMargenMinimo = costoBase > 0;
+      requierePinSupervisor = costoBase > 0;
+      alertaMargen = 'Precio unitario inválido ($0 o negativo). No se permite cotizar o facturar en $0.';
+    } else if (costoBase > 0) {
       const margenNeto = precioUnitarioFinal - costoBase;
       margenEstimadoPct = Math.round((margenNeto / costoBase) * 100);
 
@@ -113,6 +132,7 @@ export class DifferentialPricingService {
       subtotal,
       violaMargenMinimo,
       requierePinSupervisor,
+      precioBloqueado,
       margenEstimadoPct,
       alertaMargen,
     };

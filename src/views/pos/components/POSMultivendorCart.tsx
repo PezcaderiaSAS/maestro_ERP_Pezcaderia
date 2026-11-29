@@ -137,9 +137,14 @@ export const POSMultivendorCart: React.FC<POSMultivendorCartProps> = ({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isDiscountOpen) {
         setIsDiscountOpen(false);
-      } else if (e.key === 'F4' && items.length > 0) {
+      } else if (e.key === 'F4') {
         e.preventDefault();
-        handleToggleDiscountPopover();
+        if (typeof e.stopPropagation === 'function') {
+          e.stopPropagation();
+        }
+        if (items.length > 0) {
+          handleToggleDiscountPopover();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -431,8 +436,8 @@ export const POSMultivendorCart: React.FC<POSMultivendorCartProps> = ({
             <span className="text-xs font-black uppercase tracking-wider text-slate-800 block leading-none">
               Carrito de Ventas
             </span>
-            <span className="text-[10px] font-medium text-slate-400">
-              Asesor: <strong className="text-slate-600">Asesor {activeVendorName}</strong>
+            <span className="text-[10px] font-medium text-slate-400" data-testid="cart-active-vendor-label">
+              Asesor: <strong className="text-slate-600">{activeVendorName.replace(/^Asesor\s+/i, '').trim() || 'Mostrador'}</strong>
             </span>
           </div>
         </div>

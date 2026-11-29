@@ -42,13 +42,13 @@ describe('TASK-039-02: ExecutiveTrafficLightWidget - Accesibilidad WCAG 2.2 AAA 
     expect(cardStock.className).not.toContain('bg-rose-950/40');
   });
 
-  it('el conteo numérico principal debe renderizarse en text-white font-mono para garantizar ratio de contraste >= 12:1 (WCAG AAA)', () => {
+  it('el conteo numérico principal debe renderizarse en text-white con tabular-nums para garantizar ratio de contraste >= 12:1 (WCAG AAA)', () => {
     render(<ExecutiveTrafficLightWidget stockCriticoOverride={5} />);
 
     const valorCritico = screen.getByText('5 Productos Bajo Buffer');
     expect(valorCritico).toBeInTheDocument();
     expect(valorCritico.className).toContain('text-white');
-    expect(valorCritico.className).toContain('font-mono');
+    expect(valorCritico.className).toContain('tabular-nums');
     expect(valorCritico.className).not.toContain('text-rose-400');
   });
 

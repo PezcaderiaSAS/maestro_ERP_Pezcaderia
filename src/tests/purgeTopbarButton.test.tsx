@@ -2,6 +2,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { EnterpriseTopbar } from '../components/layout/EnterpriseTopbar';
+import { SuperAdminMasterView } from '../views/admin/SuperAdminMasterView';
 import { databasePurgeService } from '../services/databasePurgeService';
 import Swal from 'sweetalert2';
 
@@ -14,7 +15,7 @@ vi.mock('sweetalert2', () => {
   return { default: SwalMock };
 });
 
-describe('TASK-049-05: Botón de Purga/Reset en EnterpriseTopbar', () => {
+describe('TASK-066-01: Remoción de Purga DB de EnterpriseTopbar y Reubicación en SuperAdmin', () => {
   const defaultProps = {
     currentView: 'pos' as const,
     onNavigateHome: vi.fn(),
@@ -28,52 +29,74 @@ describe('TASK-049-05: Botón de Purga/Reset en EnterpriseTopbar', () => {
     vi.clearAllMocks();
   });
 
-  it('1. Renderiza el botón de purga y reset en la barra superior con su ID canónico', () => {
-    render(<EnterpriseTopbar {...defaultProps} />);
-    const purgeBtn = screen.getByTestId('topbar-btn-purge-db');
-    expect(purgeBtn).toBeDefined();
-    expect(purgeBtn.getAttribute('title')).toContain('Purgar');
+  it('1. Verifica que #topbar-btn-purge-db NO existe en el DOM de EnterpriseTopbar', () => {
+    const { container } = render(<EnterpriseTopbar {...defaultProps} />);
+    const purgeBtn = screen.queryByTestId('topbar-btn-purge-db');
+    expect(purgeBtn).toBeNull();
+
+    const queryById = container.querySelector('#topbar-btn-purge-db');
+    expect(queryById).toBeNull();
   });
 
-  it('2. Al hacer clic en el botón de purga, abre la confirmación modal de SweetAlert2', async () => {
-    (Swal.fire as any).mockResolvedValueOnce({ isConfirmed: false });
+  it('2. Verifica que #topbar-btn-toggle-demo-tenant tampoco existe en EnterpriseTopbar (eliminación de conmutador duplicado)', () => {
+    const { container } = render(<EnterpriseTopbar {...defaultProps} />);
+    const toggleBtn = screen.queryByTestId('topbar-btn-toggle-demo-tenant');
+    expect(toggleBtn).toBeNull();
 
-    render(<EnterpriseTopbar {...defaultProps} />);
-    const purgeBtn = screen.getByTestId('topbar-btn-purge-db');
-    fireEvent.click(purgeBtn);
+    const queryById = container.querySelector('#topbar-btn-toggle-demo-tenant');
+    expect(queryById).toBeNull();
+  });
+
+  it('3. En SuperAdminMasterView, verifica que existe la sección de purga dev y el botón admin-btn-purge-db en entorno no-producción', () => {
+    render(<SuperAdminMasterView />);
+    const adminPurgeBtn = screen.getByTestId('admin-btn-purge-db');
+    expect(adminPurgeBtn).toBeDefined();
+    expect(adminPurgeBtn.textContent).toContain('Purgar y Resembrar DB (Dev)');
+  });
+
+  it('4. En SuperAdminMasterView, al hacer clic en purgar pide confirmación estricta con texto RESET', async () => {
+    (Swal.fire as any).mockResolvedValueOnce({ value: 'OTRA_COSA' }); // No escribe RESET
+    const purgeSpy = vi.spyOn(databasePurgeService, 'purgeAll');
+
+    render(<SuperAdminMasterView />);
+    const adminPurgeBtn = screen.getByTestId('admin-btn-purge-db');
+    fireEvent.click(adminPurgeBtn);
 
     expect(Swal.fire).toHaveBeenCalledWith(
       expect.objectContaining({
-        title: expect.stringContaining('Purgar'),
-        icon: 'warning',
+        title: expect.stringContaining('¿Purgar y Optimizar Base de Datos (Dev)?'),
+        input: 'text',
         showCancelButton: true,
       })
     );
+
+    // Al no escribir RESET, no se invoca la purga
+    expect(purgeSpy).not.toHaveBeenCalled();
   });
 
-  it('3. Si el usuario confirma, invoca databasePurgeService.purgeAll y notifica éxito', async () => {
+  it('5. En SuperAdminMasterView, si el usuario escribe exactamente RESET, invoca databasePurgeService.purgeAll()', async () => {
     (Swal.fire as any)
-      .mockResolvedValueOnce({ isConfirmed: true }) // Confirmación modal
-      .mockResolvedValueOnce({}); // Modal de carga
-    
-    const purgeAllSpy = vi.spyOn(databasePurgeService, 'purgeAll').mockResolvedValueOnce({
+      .mockResolvedValueOnce({ value: 'RESET' }) // Confirmación con RESET
+      .mockResolvedValueOnce({}); // Loading
+
+    const purgeSpy = vi.spyOn(databasePurgeService, 'purgeAll').mockResolvedValueOnce({
       local: {
         success: true,
-        durationMs: 22,
+        durationMs: 30,
         clientesResembrados: 10,
         productosResembrados: 25,
-        tenantId: 'tenant-03',
+        tenantId: 'tenant-01',
         timestamp: new Date().toISOString(),
       },
       remotoSuccess: true,
     });
 
-    render(<EnterpriseTopbar {...defaultProps} />);
-    const purgeBtn = screen.getByTestId('topbar-btn-purge-db');
-    fireEvent.click(purgeBtn);
+    render(<SuperAdminMasterView />);
+    const adminPurgeBtn = screen.getByTestId('admin-btn-purge-db');
+    fireEvent.click(adminPurgeBtn);
 
     await waitFor(() => {
-      expect(purgeAllSpy).toHaveBeenCalledWith(
+      expect(purgeSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           conservarSesionTurno: true,
           limpiarRemotoSupabase: true,

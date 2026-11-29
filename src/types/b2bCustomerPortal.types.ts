@@ -74,6 +74,10 @@ export interface B2BCatalogProductItem {
   stockDisponiblePiezas?: number;
   origen: string;
   imagenAvatarSvg?: string;
+  pesoNominalPiezaKg?: number;
+  calibreMinGramos?: number;
+  calibreMaxGramos?: number;
+  metadata?: Record<string, string>;
 }
 
 export interface B2BCartItem extends B2BOrderLineInput {

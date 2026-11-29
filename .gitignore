@@ -72,3 +72,16 @@ graphify-out/.graphify_*
 .vercel
 .daemon/
 .env*
+
+# C://GHOST Zero-Trust Security Patterns
+.env.*
+!.env.example
+.secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*.json
+*service-account*.json

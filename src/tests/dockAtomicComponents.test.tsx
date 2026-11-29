@@ -22,15 +22,25 @@ describe('TASK-022-04: Componentes Atómicos Táctiles de Muelle (Regla Niño de
       expect(container.querySelectorAll('img')).toHaveLength(0);
     });
 
-    it('Renderiza Precaución Sanitaria para temperaturas entre 4.1°C y 7.0°C', () => {
+    it('Renderiza Alerta Crítica HACCP Hard-Stop para pescado fresco > 4.0°C (5.8°C)', () => {
       render(
         <ThermalTrafficLightBadge temperatura={5.8} tipoProducto="FRESCO" />
       );
 
       const badge = screen.getByTestId('thermal-traffic-light-badge');
+      expect(badge.className).toContain('bg-rose-50');
+      expect(screen.getByText('ALERTA CRÍTICA DE INOCUIDAD')).toBeDefined();
+      expect(screen.getByText('+5.8')).toBeDefined();
+    });
+
+    it('Renderiza Precaución Sanitaria para producto congelado entre -17.9°C y -15.0°C', () => {
+      render(
+        <ThermalTrafficLightBadge temperatura={-16.0} tipoProducto="CONGELADO" />
+      );
+
+      const badge = screen.getByTestId('thermal-traffic-light-badge');
       expect(badge.className).toContain('bg-amber-50');
       expect(screen.getByText('PRECAUCIÓN SANITARIA')).toBeDefined();
-      expect(screen.getByText('+5.8')).toBeDefined();
     });
 
     it('Renderiza Alerta Crítica para temperaturas > 7.0°C', () => {
@@ -41,6 +51,17 @@ describe('TASK-022-04: Componentes Atómicos Táctiles de Muelle (Regla Niño de
       const badge = screen.getByTestId('thermal-traffic-light-badge');
       expect(badge.className).toContain('bg-rose-50');
       expect(screen.getByText('ALERTA CRÍTICA DE INOCUIDAD')).toBeDefined();
+    });
+
+    it('Renderiza estado bloqueado con "--.-" cuando la temperatura es NaN / vacía', () => {
+      render(
+        <ThermalTrafficLightBadge temperatura={Number.NaN} tipoProducto="FRESCO" />
+      );
+
+      const badge = screen.getByTestId('thermal-traffic-light-badge');
+      expect(badge.className).toContain('bg-rose-50');
+      expect(badge.textContent).toContain('--.-');
+      expect(badge.textContent).not.toContain('NaN');
     });
   });
 

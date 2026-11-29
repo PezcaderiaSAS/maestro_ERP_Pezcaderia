@@ -11,8 +11,6 @@ import {
   DollarSign,
   AlertCircle,
   Receipt,
-  User,
-  UserCheck,
   X,
   Layers,
   ArrowRight,
@@ -21,6 +19,13 @@ import {
   Eye,
   LayoutGrid,
   Table,
+  Monitor,
+  ChevronDown,
+  ChevronUp,
+  MoreVertical,
+  Printer,
+  Trash2,
+  List,
 } from 'lucide-react';
 import type { Prefactura, EstadoPrefactura, MetodoPagoPrefactura } from '../../../types/prefactura.types';
 import { useCashierKanbanStore } from '../../../stores/useCashierKanbanStore';
@@ -81,9 +86,12 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
   const detenerSuscripcionRealtime = useCashierKanbanStore((s) => s.detenerSuscripcionRealtime);
   const realtimeStatus = useCashierKanbanStore((s) => s.realtimeStatus);
   const setFiltroAsesor = useCashierKanbanStore((s) => s.setFiltroAsesor);
+  const focusedPrefacturaId = useCashierKanbanStore((s) => s.focusedPrefacturaId);
+  const setFocusedPrefacturaId = useCashierKanbanStore((s) => s.setFocusedPrefacturaId);
   const abrirModalCobro = useCashierKanbanStore((s) => s.abrirModalCobro);
   const cerrarModalCobro = useCashierKanbanStore((s) => s.cerrarModalCobro);
   const moverPreventaAColumna = useCashierKanbanStore((s) => s.moverPreventaAColumna);
+  const anularPreventa = useCashierKanbanStore((s) => s.anularPreventa);
   const procesarCobro = useCashierKanbanStore((s) => s.procesarCobro);
 
   const [metodoSeleccionado, setMetodoSeleccionado] = useState<MetodoPagoPrefactura>('EFECTIVO');
@@ -96,6 +104,150 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
   });
   const [referenciaComprobante, setReferenciaComprobante] = useState<string>('');
   const [draggedCardId, setDraggedCardId] = useState<string | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  // Desglose de ítems expandible por comanda en Columna 1 y Columna 2 (TASK-066-11 / TASK-066-24)
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+
+  const toggleExpandItems = (id: string) => {
+    setExpandedItems((prev) => ({
+      ...prev,
+      [id]: !prev[id],
+    }));
+  };
+
+  useEffect(() => {
+    if (!openMenuId) return;
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-kanban-context-menu="true"]')) return;
+      setOpenMenuId(null);
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [openMenuId]);
+
+  const handleReimprimirComanda = (pref: Prefactura) => {
+    setOpenMenuId(null);
+    const itemsHtml = (pref.items || [])
+      .map(
+        (item) =>
+          `<div class="flex justify-between gap-2 text-xs"><span>${item.cantidad}x ${item.nombre}</span><span class="font-mono">$${(item.subtotal || item.precioFinal * item.cantidad || item.precioLista * item.cantidad).toLocaleString('es-CO')}</span></div>`
+      )
+      .join('');
+    Swal.fire({
+      icon: 'info',
+      title: `Reimpresión Comanda ${pref.codigoPreventa}`,
+      html: `<div class="text-left text-xs space-y-2">
+        <p><strong>Cliente:</strong> ${pref.clienteNombre || 'Consumidor Final'}</p>
+        <p><strong>Asesor:</strong> ${pref.vendedorNombre} · ${pref.terminalId || 'POS'}</p>
+        <div class="border-t border-slate-700 pt-2 space-y-1">${itemsHtml || '<span class="text-slate-400">Sin detalle de ítems</span>'}</div>
+        <p class="border-t border-slate-700 pt-2 font-mono font-bold text-sm">Total: $${pref.total.toLocaleString('es-CO')}</p>
+      </div>`,
+      confirmButtonText: 'Entendido',
+      background: '#0F172A',
+      color: '#F8FAFC',
+    });
+  };
+
+  const handleAnularPreventa = async (pref: Prefactura) => {
+    setOpenMenuId(null);
+    const result = await Swal.fire({
+      icon: 'warning',
+      title: '¿Anular preventa?',
+      text: `Se anulará la comanda ${pref.codigoPreventa} de ${pref.clienteNombre || 'Consumidor Final'} ($${pref.total.toLocaleString('es-CO')}).`,
+      input: 'text',
+      inputPlaceholder: 'Motivo de anulación (opcional)',
+      showCancelButton: true,
+      confirmButtonText: 'Sí, anular',
+      cancelButtonText: 'Cancelar',
+      confirmButtonColor: '#EF4444',
+      background: '#0F172A',
+      color: '#F8FAFC',
+    });
+
+    if (result?.isConfirmed) {
+      const motivo =
+        typeof result.value === 'string' && result.value.trim().length > 0
+          ? result.value.trim()
+          : 'Anulación desde taquilla Kanban';
+      const ok = await anularPreventa(tenantId, pref.id, cajeroId, motivo);
+      if (ok) {
+        Swal.fire({
+          toast: true,
+          position: 'top-end',
+          icon: 'success',
+          title: `Comanda ${pref.codigoPreventa} anulada`,
+          timer: 2000,
+          showConfirmButton: false,
+        });
+      }
+    }
+  };
+
+  const renderContextMenu = (pref: Prefactura) => {
+    if (openMenuId !== pref.id) return null;
+    const isExpanded = !!expandedItems[pref.id];
+    return (
+      <div
+        data-testid={`kanban-context-menu-${pref.id}`}
+        data-kanban-context-menu="true"
+        role="menu"
+        onClick={(e) => e.stopPropagation()}
+        className="absolute right-3 bottom-14 z-30 min-w-[200px] rounded-xl bg-slate-900 border border-slate-700 shadow-2xl p-1.5 space-y-1"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          data-testid={`menu-ver-items-${pref.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            toggleExpandItems(pref.id);
+            setOpenMenuId(null);
+          }}
+          className="w-full min-h-[44px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer transition-colors"
+        >
+          <List size={14} className="text-sky-400 shrink-0" />
+          <span>{isExpanded ? 'Ocultar ítems' : 'Ver ítems'}</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid={`menu-reimprimir-${pref.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleReimprimirComanda(pref);
+          }}
+          className="w-full min-h-[44px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-200 hover:bg-slate-800 flex items-center gap-2 cursor-pointer transition-colors"
+        >
+          <Printer size={14} className="text-emerald-400 shrink-0" />
+          <span>Reimprimir comanda</span>
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid={`menu-anular-${pref.id}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleAnularPreventa(pref);
+          }}
+          className="w-full min-h-[44px] px-3 py-2 rounded-lg text-left text-xs font-semibold text-rose-400 hover:bg-rose-950/60 flex items-center gap-2 cursor-pointer transition-colors"
+        >
+          <Trash2 size={14} className="text-rose-400 shrink-0" />
+          <span>Anular preventa</span>
+        </button>
+      </div>
+    );
+  };
 
   // Estado del Modo Terminal de Supermercado y Cobro Dividido (SPEC-047)
   const [viewMode, setViewMode] = useState<'supermarket' | 'kanban'>(defaultMode);
@@ -146,9 +298,16 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
   const ESTADOS_EN_COBRO = ['EN_COBRO', 'ATENDIENDO', 'EN_VENTANILLA'];
   const ESTADOS_PAGADAS = ['PAGADA', 'PAGADO', 'DESPACHADA'];
 
-  // Clasificación en las 3 columnas canónicas con homologación de sinónimos
+  // Clasificación en las 3 columnas canónicas con homologación de sinónimos y orden FIFO estricto (TASK-066-10 / ERP-UX-010)
   const colEspera = useMemo(
-    () => preventasFiltradas.filter((p) => ESTADOS_ESPERA.includes(p.estado)),
+    () =>
+      preventasFiltradas
+        .filter((p) => ESTADOS_ESPERA.includes(p.estado))
+        .sort((a, b) => {
+          const timeA = new Date(a.createdAt || (a as any).created_at || 0).getTime();
+          const timeB = new Date(b.createdAt || (b as any).created_at || 0).getTime();
+          return timeA - timeB;
+        }),
     [preventasFiltradas]
   );
   const colEnCobro = useMemo(
@@ -159,6 +318,36 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
     () => preventasFiltradas.filter((p) => ESTADOS_PAGADAS.includes(p.estado)),
     [preventasFiltradas]
   );
+
+  // Ticker reactivo para actualizar los cronómetros de espera en vivo cada 30 segundos
+  const [, setTimerTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTimerTick((t) => t + 1);
+    }, 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Cálculo de tiempo de espera y alerta cromática (TASK-066-10 / ERP-UX-010)
+  const getTiempoEspera = (createdAt: string | Date | undefined) => {
+    if (!createdAt) return { text: 'Reciente', minutes: 0, level: 'normal' as const };
+    const created = new Date(createdAt).getTime();
+    if (isNaN(created)) return { text: 'Reciente', minutes: 0, level: 'normal' as const };
+    const diffMs = Math.max(0, Date.now() - created);
+    const minutes = Math.floor(diffMs / 60000);
+
+    if (minutes < 1) {
+      return { text: 'Hace instantes', minutes: 0, level: 'normal' as const };
+    } else if (minutes < 60) {
+      const level: 'normal' | 'warning' | 'critical' =
+        minutes >= 15 ? 'critical' : minutes >= 10 ? 'warning' : 'normal';
+      return { text: `Hace ${minutes} min`, minutes, level };
+    } else {
+      const hours = Math.floor(minutes / 60);
+      const remMins = minutes % 60;
+      return { text: `Hace ${hours}h ${remMins}m`, minutes, level: 'critical' as const };
+    }
+  };
 
   // Manejo de Drag and Drop
   const handleDragStart = (e: React.DragEvent, id: string) => {
@@ -221,14 +410,57 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
     abrirModalCobro(pref);
   };
 
-  // Atajo de teclado F9 para cobro rápido en ventanilla (Solo cajeras y administradores)
+  // Atajo de teclado F9 y navegación ↑/↓ en cola Kanban (TASK-066-09 / ERP-UX-009)
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
+      // Ignorar si el usuario está interactuando con inputs, textareas o selects
+      const targetTag = (e.target as HTMLElement)?.tagName?.toLowerCase();
+      if (targetTag === 'input' || targetTag === 'textarea' || targetTag === 'select') {
+        return;
+      }
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (colEspera.length === 0) return;
+        setFocusedIndex((prev) => {
+          const current = prev !== null ? prev : (focusedPrefacturaId ? colEspera.findIndex((p) => p.id === focusedPrefacturaId) : 0);
+          const next = Math.min(colEspera.length - 1, (current >= 0 ? current : 0) + 1);
+          setFocusedPrefacturaId(colEspera[next]?.id || null);
+          return next;
+        });
+        return;
+      }
+
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (colEspera.length === 0) return;
+        setFocusedIndex((prev) => {
+          const current = prev !== null ? prev : (focusedPrefacturaId ? colEspera.findIndex((p) => p.id === focusedPrefacturaId) : 0);
+          const next = Math.max(0, (current >= 0 ? current : 0) - 1);
+          setFocusedPrefacturaId(colEspera[next]?.id || null);
+          return next;
+        });
+        return;
+      }
+
       if (e.key === 'F9') {
         e.preventDefault();
         if (isVendedor) return;
-        const target = colEnCobro[0] || colEspera[0];
-        if (target && !isModalCobroOpen) {
+        if (isModalCobroOpen) return;
+
+        // Seleccionar comanda activa: enfocada con flechas/clic o primer turno FIFO
+        let target: Prefactura | undefined;
+        if (focusedPrefacturaId) {
+          target = colEspera.find((p) => p.id === focusedPrefacturaId);
+        }
+        if (!target && focusedIndex !== null && colEspera[focusedIndex]) {
+          target = colEspera[focusedIndex];
+        }
+        if (!target) {
+          target = colEnCobro[0] || colEspera[0];
+        }
+
+        if (target) {
           if (target.estado !== 'EN_COBRO') {
             await moverPreventaAColumna(tenantId, target.id, 'EN_COBRO', cajeroId);
           }
@@ -238,7 +470,7 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isVendedor, colEnCobro, colEspera, isModalCobroOpen, tenantId, cajeroId, moverPreventaAColumna]);
+  }, [isVendedor, colEnCobro, colEspera, focusedIndex, focusedPrefacturaId, isModalCobroOpen, tenantId, cajeroId, moverPreventaAColumna, setFocusedPrefacturaId]);
 
   // Confirmar cobro mixto profesional desde QuickPaymentMixedModal (TASK-043-05)
   const handleConfirmarRecaudoMixto = async (payload: MixedPaymentPayload) => {
@@ -450,7 +682,7 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
             onClick={() => setFiltroAsesor('TODOS')}
             className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer flex items-center justify-center ${
               filtroAsesorId === 'TODOS'
-                ? 'bg-red-600 text-white shadow-md shadow-red-600/30'
+                ? 'bg-sky-500 text-white shadow-md shadow-sky-500/25'
                 : 'bg-white/5 text-slate-400 hover:text-white hover:bg-white/10'
             }`}
           >
@@ -477,7 +709,7 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
           ))}
         </div>
 
-        {/* Selector de Modo: Terminal Supermercado [F1-F12] vs Tablero Kanban */}
+        {/* Selector de Modo: Vista Lista Rápida (F1-F12) vs Tablero Kanban */}
         <div className="flex items-center gap-1.5 p-1 bg-white/5 rounded-xl border border-white/10 shrink-0">
           <button
             type="button"
@@ -485,12 +717,21 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
             onClick={() => setViewMode('supermarket')}
             className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'supermarket'
-                ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/30'
-                : 'text-slate-400 hover:text-white hover:bg-white/10'
+                ? 'bg-cyan-500 text-slate-950 border-2 border-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-white hover:bg-white/10 border-2 border-transparent'
             }`}
           >
             <Table size={14} />
-            <span>Terminal Supermercado [F1-F12]</span>
+            <span>Vista Lista Rápida</span>
+            <kbd
+              className={`px-1.5 py-0.5 text-[10px] font-mono rounded border font-bold ${
+                viewMode === 'supermarket'
+                  ? 'bg-black/15 border-black/20 text-slate-950'
+                  : 'bg-white/10 border-white/15 text-slate-300'
+              }`}
+            >
+              F1–F12
+            </kbd>
           </button>
           <button
             type="button"
@@ -498,8 +739,8 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
             onClick={() => setViewMode('kanban')}
             className={`min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
               viewMode === 'kanban'
-                ? 'bg-cyan-500 text-slate-950 shadow-md shadow-cyan-500/30'
-                : 'text-slate-400 hover:text-white hover:bg-white/10'
+                ? 'bg-cyan-500 text-slate-950 border-2 border-cyan-300 shadow-sm'
+                : 'text-slate-400 hover:text-white hover:bg-white/10 border-2 border-transparent'
             }`}
           >
             <LayoutGrid size={14} />
@@ -574,104 +815,189 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
                 <span>Sin clientes en espera</span>
               </div>
             ) : (
-              colEspera.map((pref) => (
-                <div
-                  key={pref.id}
-                  draggable={!isVendedor}
-                  onDragStart={(e) => handleDragStart(e, pref.id)}
-                  className="bg-slate-800/90 hover:bg-slate-800 border border-white/10 rounded-2xl p-3 shadow-lg shadow-black/40 hover:shadow-cyan-500/10 transition-all duration-200 cursor-grab active:cursor-grabbing group relative"
-                >
-                  {/* Pills Superiores: Asesor y Tiempo */}
-                  <div className="flex items-center justify-between gap-1.5 mb-2">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 truncate max-w-[140px]">
-                      {pref.vendedorNombre}
-                    </span>
-                    <span className="flex items-center gap-1 text-[10px] text-slate-400 font-mono">
-                      <Clock size={11} className="text-cyan-400" />
-                      {pref.terminalId}
-                    </span>
-                  </div>
+              colEspera.map((pref, idx) => {
+                const isActive = focusedPrefacturaId
+                  ? pref.id === focusedPrefacturaId
+                  : focusedIndex !== null
+                  ? idx === focusedIndex
+                  : idx === 0;
 
-                  {/* Título Principal (Cliente) y Código Ticket */}
-                  <div className="mb-2">
-                    <h3 className="text-sm font-bold text-white truncate leading-snug">
-                      {pref.clienteNombre || 'Consumidor Final'}
-                    </h3>
-                    <span className="text-[11px] font-mono text-slate-400 font-semibold block">
-                      {pref.codigoPreventa}
-                    </span>
-                  </div>
-
-                  {/* Valor Total Destacado */}
-                  <div className="mb-3 text-lg font-black text-white tracking-tight">
-                    ${pref.total.toLocaleString('es-CO')}
-                  </div>
-
-                  {/* Footer con Metadatos y Avatar Stack */}
-                  <div className="flex items-center justify-between pt-2 border-t border-white/10 text-xs text-slate-400">
-                    <span className="flex items-center gap-1 text-[11px]">
-                      <ShoppingBag size={12} className="text-slate-400" />
-                      {pref.items.length} {pref.items.length === 1 ? 'ítem' : 'ítems'}
-                    </span>
-
-                    {/* Avatar Stack Superpuesto */}
-                    <div
-                      data-testid={`avatar-stack-${pref.id}`}
-                      className="flex items-center -space-x-2"
-                    >
-                      <div
-                        className="w-6 h-6 rounded-full bg-gradient-to-tr from-cyan-600 to-blue-600 text-white font-bold text-[9px] flex items-center justify-center border-2 border-slate-900 shadow"
-                        title={`Asesor: ${pref.vendedorNombre}`}
-                      >
-                        {pref.vendedorNombre.charAt(0)}
+                return (
+                  <div
+                    key={pref.id}
+                    draggable={!isVendedor}
+                    onDragStart={(e) => handleDragStart(e, pref.id)}
+                    onClick={() => {
+                      setFocusedIndex(idx);
+                      setFocusedPrefacturaId(pref.id);
+                    }}
+                    tabIndex={0}
+                    aria-selected={isActive}
+                    aria-label={`Comanda ${pref.codigoPreventa} de ${pref.clienteNombre || 'Consumidor Final'}${isActive ? ' (Seleccionada para cobro F9)' : ''}`}
+                    className={`bg-slate-800/90 hover:bg-slate-800 rounded-2xl p-3 shadow-md transition-all duration-200 cursor-grab active:cursor-grabbing group relative ${
+                      isActive
+                        ? 'border-2 border-sky-500'
+                        : 'border border-white/10'
+                    }`}
+                  >
+                    {/* Pills Superiores: Asesor, Terminal y Cronómetro de Espera (TASK-066-10 / ERP-UX-010) */}
+                    <div className="flex items-center justify-between gap-1.5 mb-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/20 truncate max-w-[120px]">
+                          {pref.vendedorNombre}
+                        </span>
+                        {pref.terminalId && (
+                          <span
+                            data-testid={`terminal-badge-${pref.id}`}
+                            className="px-1.5 py-0.5 rounded-md text-[10px] font-mono text-slate-300 bg-slate-700/50 border border-white/10 hidden sm:inline-flex items-center gap-1"
+                            title={`Terminal de origen: ${pref.terminalId}`}
+                          >
+                            <Monitor size={11} className="text-cyan-400 shrink-0" />
+                            <span>{pref.terminalId}</span>
+                          </span>
+                        )}
                       </div>
+
+                      {/* Cronómetro en vivo con alerta ámbar (>10m) y roja (>15m) */}
+                      {(() => {
+                        const tiempo = getTiempoEspera(pref.createdAt);
+                        return (
+                          <span
+                            data-testid={`waiting-timer-${pref.id}`}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-mono flex items-center gap-1 border transition-colors shrink-0 ${
+                              tiempo.level === 'critical'
+                                ? 'bg-rose-500/20 text-rose-300 border-rose-500/40 font-bold animate-pulse'
+                                : tiempo.level === 'warning'
+                                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 font-bold'
+                                : 'bg-slate-700/50 text-slate-300 border-white/10'
+                            }`}
+                            title={`Emitida a las ${new Date(pref.createdAt).toLocaleTimeString('es-CO')} · Espera: ${tiempo.text}`}
+                          >
+                            {tiempo.level === 'critical' ? (
+                              <AlertCircle size={11} className="text-rose-400 shrink-0" />
+                            ) : (
+                              <Clock size={11} className={tiempo.level === 'warning' ? 'text-amber-400 shrink-0' : 'text-cyan-400 shrink-0'} />
+                            )}
+                            <span>{tiempo.text}</span>
+                          </span>
+                        );
+                      })()}
+                    </div>
+
+                    {/* Título Principal (Cliente) y Código Ticket */}
+                    <div className="mb-2">
+                      <h3 className="text-sm font-bold text-white truncate leading-snug">
+                        {pref.clienteNombre || 'Consumidor Final'}
+                      </h3>
+                      <span className="text-[11px] font-mono text-slate-400 font-semibold block">
+                        {pref.codigoPreventa}
+                      </span>
+                    </div>
+
+                    {/* Valor Total Destacado */}
+                    <div className="mb-3 text-lg font-black text-white tracking-tight">
+                      ${pref.total.toLocaleString('es-CO')}
+                    </div>
+
+                    {/* Footer con Metadatos y Avatar Stack */}
+                    <div className="flex items-center justify-between pt-2 border-t border-white/10 text-xs text-slate-400">
+                      <span className="flex items-center gap-1 text-[11px]">
+                        <ShoppingBag size={12} className="text-slate-400" />
+                        {pref.items.length} {pref.items.length === 1 ? 'ítem' : 'ítems'}
+                      </span>
+
+                      {/* Indicador inicial de Asesor (sin círculos naranjas decorativos genéricos) */}
                       <div
-                        className="w-6 h-6 rounded-full bg-gradient-to-tr from-amber-600 to-orange-600 text-white font-bold text-[9px] flex items-center justify-center border-2 border-slate-900 shadow"
-                        title={`Cliente: ${pref.clienteNombre || 'Final'}`}
+                        data-testid={`avatar-stack-${pref.id}`}
+                        className="flex items-center"
                       >
-                        <User size={10} />
+                        <div
+                          className="w-6 h-6 rounded-full bg-gradient-to-tr from-cyan-600 to-blue-600 text-white font-bold text-[9px] flex items-center justify-center border-2 border-slate-900 shadow"
+                          title={`Asesor: ${pref.vendedorNombre}`}
+                        >
+                          {pref.vendedorNombre.charAt(0)}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Botones de Acción Ergonómicos (Atender en Ventanilla & Pasar a Cobro F9) */}
-                  {!isVendedor ? (
-                    <div className="mt-2.5 flex items-center gap-1.5">
-                      <button
-                        data-testid={`btn-atender-${pref.id}`}
-                        onClick={async () => {
-                          await moverPreventaAColumna(tenantId, pref.id, 'EN_COBRO', cajeroId);
-                        }}
-                        className="flex-1 min-h-[44px] py-2 px-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
-                        title="Llamar y atender ticket en ventanilla de caja"
+                    {/* Desglose Expandible de Ítems en Espera (Menú Contextual - TASK-066-24) */}
+                    {expandedItems[pref.id] && (
+                      <div
+                        data-testid={`item-breakdown-espera-${pref.id}`}
+                        className="mt-2 p-2 bg-slate-900/80 border border-white/10 rounded-xl space-y-1 text-[11px] max-h-32 overflow-y-auto custom-scrollbar"
                       >
-                        <UserCheck size={13} />
-                        <span>Atender en Ventanilla</span>
-                      </button>
-                      <button
-                        data-testid={`btn-iniciar-cobro-${pref.id}`}
-                        onClick={async () => {
-                          await moverPreventaAColumna(tenantId, pref.id, 'EN_COBRO', cajeroId);
-                          iniciarCobro(pref);
-                        }}
-                        className="min-h-[44px] py-2.5 px-4 rounded-xl bg-cyan-600/90 hover:bg-cyan-500 text-white text-[11px] font-bold transition-all flex items-center justify-center gap-1 shadow-md shadow-cyan-600/20 cursor-pointer"
-                        title="Pasar directamente a cobro (F9)"
+                        {pref.items && pref.items.length > 0 ? (
+                          pref.items.map((item, iIdx) => (
+                            <div key={item.id || `${item.productoId}-${iIdx}`} className="flex items-center justify-between text-slate-300">
+                              <span className="truncate max-w-[160px] font-medium text-slate-200" title={item.nombre}>
+                                {item.cantidad}x {item.nombre}
+                              </span>
+                              <span className="font-mono text-slate-400 shrink-0">
+                                ${(item.subtotal || item.precioFinal * item.cantidad || item.precioLista * item.cantidad).toLocaleString('es-CO')}
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <span className="text-slate-500 text-[10px]">Sin desglose disponible</span>
+                        )}
+                      </div>
+                    )}
+
+                    {/* CTA Primario Único + Menú Contextual (TASK-066-24 / ERP-UX-024) */}
+                    {!isVendedor ? (
+                      <>
+                        <div className="mt-2.5 flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`btn-iniciar-cobro-${pref.id}`}
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              setFocusedIndex(idx);
+                              setFocusedPrefacturaId(pref.id);
+                              await moverPreventaAColumna(tenantId, pref.id, 'EN_COBRO', cajeroId);
+                              iniciarCobro(pref);
+                            }}
+                            className={`flex-1 min-h-[44px] py-2.5 px-4 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer ${
+                              isActive
+                                ? 'bg-cyan-600/90 hover:bg-cyan-500 text-white shadow-md shadow-cyan-600/20'
+                                : 'bg-slate-700/80 hover:bg-slate-700 text-slate-200'
+                            }`}
+                            title={isActive ? 'Llamar a ventanilla y cobrar (F9)' : 'Llamar a ventanilla y cobrar'}
+                          >
+                            <span>{isActive ? 'Llamar / Cobrar (F9)' : 'Llamar / Cobrar'}</span>
+                            <ArrowRight size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`btn-kanban-menu-${pref.id}`}
+                            data-kanban-context-menu="true"
+                            aria-label={`Más acciones para ${pref.codigoPreventa}`}
+                            aria-haspopup="menu"
+                            aria-expanded={openMenuId === pref.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuId((prev) => (prev === pref.id ? null : pref.id));
+                            }}
+                            className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-700/70 hover:bg-slate-700 text-slate-200 border border-white/10 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                            title="Más opciones (Ver ítems, Reimprimir, Anular)"
+                          >
+                            <MoreVertical size={16} />
+                          </button>
+                        </div>
+                        {renderContextMenu(pref)}
+                      </>
+                    ) : (
+                      <div
+                        data-testid={`badge-en-espera-${pref.id}`}
+                        className="w-full mt-2.5 min-h-[44px] py-2.5 px-3 rounded-xl bg-cyan-950/40 border border-cyan-500/20 text-cyan-300 text-xs font-semibold flex items-center justify-center gap-2 select-none"
                       >
-                        <span>Pasar a Cobro (F9)</span>
-                        <ArrowRight size={13} />
-                      </button>
-                    </div>
-                  ) : (
-                    <div
-                      data-testid={`badge-en-espera-${pref.id}`}
-                      className="w-full mt-2.5 min-h-[44px] py-2.5 px-3 rounded-xl bg-cyan-950/40 border border-cyan-500/20 text-cyan-300 text-xs font-semibold flex items-center justify-center gap-2 select-none"
-                    >
-                      <Clock size={13} className="text-cyan-400 shrink-0" />
-                      <span>⏳ En Espera de Cobro en Caja</span>
-                    </div>
-                  )}
-                </div>
-              ))
+                        <Clock size={13} className="text-cyan-400 shrink-0" />
+                        <span>⏳ En Espera de Cobro en Caja</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         </div>
@@ -707,44 +1033,146 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
                   key={pref.id}
                   draggable={!isVendedor}
                   onDragStart={(e) => handleDragStart(e, pref.id)}
-                  className="bg-slate-800/90 border-2 border-amber-500/40 rounded-2xl p-3 shadow-xl shadow-amber-500/10 transition-all duration-200"
+                  className="bg-slate-800/90 border-2 border-amber-500/40 rounded-2xl p-3 shadow-xl shadow-amber-500/10 transition-all duration-200 relative"
                 >
+                  {/* Pills Superiores: Asesor, Terminal y Código de Comanda (TASK-066-11 / ERP-UX-011) */}
                   <div className="flex items-center justify-between gap-1.5 mb-2">
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                      En Ventanilla
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400">{pref.codigoPreventa}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30 truncate max-w-[120px]"
+                        title={`Asesor: ${pref.vendedorNombre}`}
+                      >
+                        {pref.vendedorNombre}
+                      </span>
+                      {pref.terminalId && (
+                        <span
+                          data-testid={`terminal-badge-encobro-${pref.id}`}
+                          className="px-1.5 py-0.5 rounded-md text-[10px] font-mono text-slate-300 bg-slate-700/50 border border-white/10 flex items-center gap-1"
+                          title={`Terminal de origen: ${pref.terminalId}`}
+                        >
+                          <Monitor size={11} className="text-amber-400 shrink-0" />
+                          <span>{pref.terminalId}</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/10 text-amber-300 border border-amber-500/20">
+                        En Ventanilla
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-400 font-semibold">{pref.codigoPreventa}</span>
+                    </div>
                   </div>
 
                   <h3 className="text-sm font-bold text-white truncate mb-1">
                     {pref.clienteNombre || 'Consumidor Final'}
                   </h3>
-                  <div className="text-lg font-black text-amber-400 mb-3">
+                  <div className="text-lg font-black text-amber-400 mb-2 tracking-tight">
                     ${pref.total.toLocaleString('es-CO')}
                   </div>
 
-                  {!isVendedor ? (
-                    <div className="mt-2.5 flex items-center gap-1.5">
+                  {/* Detalle de Ítems Expandible & Avatar Stack (TASK-066-11 / ERP-UX-011) */}
+                  <div className="pt-2 border-t border-white/10 text-xs">
+                    <div className="flex items-center justify-between mb-1.5">
                       <button
-                        data-testid={`btn-regresar-${pref.id}`}
-                        onClick={async () => {
-                          await moverPreventaAColumna(tenantId, pref.id, 'PENDIENTE_COBRO', cajeroId);
+                        type="button"
+                        data-testid={`btn-toggle-items-${pref.id}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleExpandItems(pref.id);
                         }}
-                        className="min-h-[44px] py-2 px-2.5 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10 text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
-                        title="Liberar de ventanilla y regresar a cola de espera"
+                        className="flex items-center gap-1.5 text-[11px] font-medium text-slate-300 hover:text-amber-300 transition-colors cursor-pointer py-1 px-1.5 -ml-1.5 rounded-lg hover:bg-white/5"
+                        aria-expanded={!!expandedItems[pref.id]}
+                        title="Mostrar/ocultar desglose de productos"
                       >
-                        <ArrowLeft size={13} />
-                        <span>Regresar</span>
+                        <ShoppingBag size={12} className="text-amber-400 shrink-0" />
+                        <span>
+                          {pref.items?.length || 0} {(pref.items?.length || 0) === 1 ? 'ítem' : 'ítems'}
+                        </span>
+                        {expandedItems[pref.id] ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                       </button>
-                      <button
-                        data-testid={`btn-confirmar-cobro-${pref.id}`}
-                        onClick={() => iniciarCobro(pref)}
-                        className="flex-1 min-h-[44px] py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-amber-600/30 cursor-pointer"
+
+                      {/* Indicador inicial de Asesor (sin círculos naranjas decorativos genéricos) */}
+                      <div
+                        data-testid={`avatar-stack-encobro-${pref.id}`}
+                        className="flex items-center"
                       >
-                        <CreditCard size={13} />
-                        <span>Confirmar Pago</span>
-                      </button>
+                        <div
+                          className="w-6 h-6 rounded-full bg-gradient-to-tr from-cyan-600 to-blue-600 text-white font-bold text-[9px] flex items-center justify-center border-2 border-slate-900 shadow"
+                          title={`Asesor: ${pref.vendedorNombre}`}
+                        >
+                          {pref.vendedorNombre.charAt(0)}
+                        </div>
+                      </div>
                     </div>
+
+                    {/* Desglose Expandible */}
+                    {expandedItems[pref.id] && (
+                      <div
+                        data-testid={`item-breakdown-${pref.id}`}
+                        className="mt-2 mb-2 p-2 bg-slate-900/80 border border-white/10 rounded-xl space-y-1.5 text-[11px] max-h-36 overflow-y-auto custom-scrollbar"
+                      >
+                        {pref.items && pref.items.length > 0 ? (
+                          pref.items.map((item, iIdx) => (
+                            <div key={item.id || `${item.productoId}-${iIdx}`} className="flex items-center justify-between text-slate-300">
+                              <span className="truncate max-w-[160px] font-medium text-slate-200" title={item.nombre}>
+                                {item.cantidad}x {item.nombre}
+                              </span>
+                              <span className="font-mono text-slate-400 shrink-0">
+                                ${(item.subtotal || item.precioFinal * item.cantidad || item.precioLista * item.cantidad).toLocaleString('es-CO')}
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <span className="text-slate-500 text-[10px]">Sin desglose disponible</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {!isVendedor ? (
+                    <>
+                      <div className="mt-2.5 flex items-center gap-1.5">
+                        <button
+                          data-testid={`btn-regresar-${pref.id}`}
+                          onClick={async () => {
+                            await moverPreventaAColumna(tenantId, pref.id, 'PENDIENTE_COBRO', cajeroId);
+                          }}
+                          className="min-h-[44px] py-2 px-2.5 rounded-xl bg-slate-700/60 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10 text-[11px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer"
+                          title="Liberar de ventanilla y regresar a cola de espera"
+                        >
+                          <ArrowLeft size={13} />
+                          <span>Regresar</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`btn-confirmar-cobro-${pref.id}`}
+                          aria-haspopup="dialog"
+                          title="Abrir modal de medios de pago y vueltas antes de emitir factura"
+                          onClick={() => iniciarCobro(pref)}
+                          className="flex-1 min-h-[44px] py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-bold transition-all flex items-center justify-center gap-1.5 shadow-lg shadow-amber-600/30 cursor-pointer"
+                        >
+                          <CreditCard size={13} />
+                          <span>Confirmar Pago</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`btn-kanban-menu-${pref.id}`}
+                          data-kanban-context-menu="true"
+                          aria-label={`Más acciones para ${pref.codigoPreventa}`}
+                          aria-haspopup="menu"
+                          aria-expanded={openMenuId === pref.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenuId((prev) => (prev === pref.id ? null : pref.id));
+                          }}
+                          className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-700/70 hover:bg-slate-700 text-slate-200 border border-white/10 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                          title="Más opciones (Ver ítems, Reimprimir, Anular)"
+                        >
+                          <MoreVertical size={16} />
+                        </button>
+                      </div>
+                      {renderContextMenu(pref)}
+                    </>
                   ) : (
                     <div
                       data-testid={`badge-en-cobro-${pref.id}`}

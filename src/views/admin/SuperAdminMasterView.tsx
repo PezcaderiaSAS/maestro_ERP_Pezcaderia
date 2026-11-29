@@ -16,9 +16,12 @@ import {
   Store,
   Sparkles,
   UserPlus,
+  RotateCcw,
 } from 'lucide-react';
 import { useSuperAdminStore } from '../../store/useSuperAdminStore';
 import { UserCreationModal } from './components/UserCreationModal';
+import { databasePurgeService } from '../../services/databasePurgeService';
+import Swal from 'sweetalert2';
 
 export const SuperAdminMasterView: React.FC = () => {
   const {
@@ -38,6 +41,88 @@ export const SuperAdminMasterView: React.FC = () => {
   const totalUsuarios = users.length;
 
   const selectedTenant = tenants.find((t) => t.id === selectedTenantId) || tenants[0];
+
+  const handleAdminPurgeDatabase = async () => {
+    const res = await Swal.fire({
+      title: '¿Purgar y Optimizar Base de Datos (Dev)?',
+      html: `
+        <div class="text-left text-xs text-slate-300 space-y-2">
+          <p>Esta acción ejecutará una <strong>purga integral de desarrollo</strong> para el tenant <code>${selectedTenant?.nombre || selectedTenantId}</code>.</p>
+          <ul class="list-disc pl-4 space-y-1 text-slate-400">
+            <li>Limpia <strong>IndexedDB</strong> y colas locales del tenant.</li>
+            <li>Elimina cachés pesadas de <strong>LocalStorage</strong> conservando tu turno y sesión.</li>
+            <li>Resiembra de forma atómica el catálogo semilla ligero (<strong>25 productos y 10 clientes canónicos</strong>).</li>
+            <li>Purga transaccional en <strong>Supabase</strong> para el tenant <code>${selectedTenant?.id || selectedTenantId || 'tenant-01'}</code>.</li>
+          </ul>
+          <p class="text-rose-400 font-semibold pt-1">⚠️ Para confirmar, escribe la palabra <strong>RESET</strong> en el campo de texto:</p>
+        </div>
+      `,
+      input: 'text',
+      inputPlaceholder: "Escribe 'RESET'",
+      inputValidator: (value) => {
+        if (value !== 'RESET') {
+          return "Debes escribir exactamente 'RESET' para confirmar la purga";
+        }
+        return null;
+      },
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#e11d48',
+      cancelButtonColor: '#475569',
+      confirmButtonText: 'Sí, Purgar y Resembrar',
+      cancelButtonText: 'Cancelar',
+      background: '#0f172a',
+      color: '#f8fafc',
+    });
+
+    const confirmText = res?.value;
+    if (confirmText !== 'RESET') return;
+
+    Swal.fire({
+      title: 'Purgando datos...',
+      text: 'Vaciando almacenes y resembrando catálogo ligero...',
+      allowOutsideClick: false,
+      didOpen: () => {
+        Swal.showLoading();
+      },
+      background: '#0f172a',
+      color: '#f8fafc',
+    });
+
+    try {
+      const res = await databasePurgeService.purgeAll({
+        tenantId: selectedTenant?.id || selectedTenantId || 'tenant-01',
+        conservarSesionTurno: true,
+        limpiarRemotoSupabase: true,
+        motivo: 'Purga manual de desarrollo desde SuperAdminMasterView',
+      });
+
+      Swal.fire({
+        icon: 'success',
+        title: '¡Base de Datos Optimizada!',
+        html: `
+          <div class="text-sm text-slate-300 space-y-1">
+            <p>Tiempo de purga local: <strong class="text-cyan-400">${res.local.durationMs} ms</strong></p>
+            <p>Clientes canónicos: <strong class="text-emerald-400">${res.local.clientesResembrados}</strong></p>
+            <p>Productos con stock: <strong class="text-emerald-400">${res.local.productosResembrados}</strong></p>
+            <p class="text-xs text-slate-400 pt-1">Purga remota Supabase: ${res.remotoSuccess ? '✅ Sincronizada' : '⚠️ Offline/Controlado'}</p>
+          </div>
+        `,
+        timer: 3000,
+        showConfirmButton: false,
+        background: '#0f172a',
+        color: '#f8fafc',
+      });
+    } catch (err: any) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Error en la purga',
+        text: err?.message || 'Ocurrió un error al purgar los datos.',
+        background: '#0f172a',
+        color: '#f8fafc',
+      });
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#070A10] text-slate-100 p-4 sm:p-6 lg:p-8 space-y-6">
@@ -302,6 +387,44 @@ export const SuperAdminMasterView: React.FC = () => {
           </table>
         </div>
       </section>
+
+      {/* 5. Herramientas de Entorno & Resiembra Dev (TASK-066-01) */}
+      {import.meta.env.MODE !== 'production' && (
+        <section
+          data-testid="section-admin-dev-tools"
+          className="p-6 rounded-3xl bg-slate-900/60 backdrop-blur-2xl border border-rose-500/20 space-y-4"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-400">
+                <RotateCcw size={20} />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <span>Herramientas de Entorno & Resiembra Dev</span>
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                    DEV ONLY
+                  </span>
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Purga integral de desarrollo para el tenant seleccionado ({selectedTenant?.nombre || selectedTenantId}). Requiere confirmación escrita de seguridad ('RESET').
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              id="admin-btn-purge-db"
+              data-testid="admin-btn-purge-db"
+              onClick={handleAdminPurgeDatabase}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 hover:text-white font-bold text-xs shadow-lg transition-all cursor-pointer active:scale-95"
+            >
+              <RotateCcw size={15} className="shrink-0 text-rose-400" />
+              <span>Purgar y Resembrar DB (Dev)</span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Modal de Creación de Usuarios con Matriz de Checkboxes */}
       <UserCreationModal

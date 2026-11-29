@@ -195,16 +195,13 @@ describe('Adversarial Stress Test: Milestone M1 Foundation', () => {
       expect(breadcrumbEl?.className).toContain('max-w-[100px]');
       expect(breadcrumbEl?.className).toContain('truncate');
 
-      const tenantSelectorBtn = container.querySelector('#topbar-btn-tenant-selector');
-      const tenantSpan = tenantSelectorBtn?.querySelector('span.truncate');
-      expect(tenantSpan).not.toBeNull();
-      expect(tenantSpan?.className).toContain('max-w-[80px]');
-      expect(tenantSpan?.className).toContain('truncate');
+      const leftZone = container.querySelector('[data-testid="topbar-zone-left"]');
+      expect(leftZone).not.toBeNull();
 
       unmount();
     });
 
-    it('debe mantener ocultos en vista móvil (< sm) los controles voluminosos', () => {
+    it('debe mantener ocultos en vista móvil (< sm / < md) los controles voluminosos', () => {
       const { container, unmount } = render(
         <EnterpriseTopbar
           currentView="pos"
@@ -217,10 +214,11 @@ describe('Adversarial Stress Test: Milestone M1 Foundation', () => {
         />
       );
 
-      // Buscador Omnibox oculto en móvil
-      const omniboxBtn = screen.getByLabelText('Buscar');
-      expect(omniboxBtn.className).toContain('hidden');
-      expect(omniboxBtn.className).toContain('sm:flex');
+      // Buscador Omnibox oculto en móvil vía zona central
+      const centerZone = container.querySelector('[data-testid="topbar-zone-center"]');
+      expect(centerZone).not.toBeNull();
+      expect(centerZone?.className).toContain('hidden');
+      expect(centerZone?.className).toContain('md:flex');
 
       // Selector de temas oculto en móvil
       const themeWrapper = container.querySelector('.relative.hidden.sm\\:flex');
@@ -253,9 +251,9 @@ describe('Adversarial Stress Test: Milestone M1 Foundation', () => {
       // Sección izquierda máxima: Menu (30px) + gap (8px) + Home (14px) + gap (6px) + Chevron (12px) + gap (6px) + breadcrumb (100px) = 176px
       const leftSectionMaxWidth = 30 + 8 + 14 + 6 + 12 + 6 + 100;
 
-      // Sección derecha: Tenant debe ocultarse en móvil (< sm) mediante hidden sm:flex
+      // Sección derecha: el selector de Tenant fue movido al Sidebar en SPEC-066 (no ocupa espacio en Topbar móvil)
       const tenantBtn = container.querySelector('#topbar-btn-tenant-selector');
-      const isTenantHiddenOnMobile = tenantBtn?.className.includes('hidden sm:flex') || tenantBtn?.className.includes('hidden');
+      const isTenantHiddenOnMobile = !tenantBtn || tenantBtn.className.includes('hidden sm:flex') || tenantBtn.className.includes('hidden');
       const tenantWidth = isTenantHiddenOnMobile ? 0 : 134;
       const tenantGap = isTenantHiddenOnMobile ? 0 : 8;
 

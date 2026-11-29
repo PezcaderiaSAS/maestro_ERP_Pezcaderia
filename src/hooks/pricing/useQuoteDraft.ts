@@ -78,8 +78,12 @@ export function useQuoteDraft({
       }
 
       const randomNo = 'COT-' + Math.floor(100000 + Math.random() * 900000);
+      const normalizedIdent = (clientIdent || '').trim().toLowerCase();
+      const normalizedName = (clientName || '').trim().toLowerCase();
       const clienteRegistrado = clientes.find(
-        (c) => c.identificacion === clientIdent || c.nombre === clientName.toUpperCase()
+        (c) =>
+          (normalizedIdent && (c.identificacion || '').trim().toLowerCase() === normalizedIdent) ||
+          (normalizedName && (c.nombre || '').trim().toLowerCase() === normalizedName)
       );
 
       let estadoCalculado = 'Creado';

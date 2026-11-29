@@ -194,23 +194,23 @@ export function WarehouseConfigManager({
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '24px' }}>
-      
+
       {/* FORMULARIO */}
       <div className="hr-table-card" style={{ padding: '24px', height: 'fit-content' }}>
         <h3 style={{ fontSize: '16px', fontWeight: 800, marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Warehouse size={18} color="var(--primary-color)" />
           {editingWarehouseId ? 'Editar Bodega' : 'Nueva Bodega'}
         </h3>
-        
+
         <form onSubmit={handleSaveWarehouse} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label className="form-label">Código de la Bodega *</label>
-            <input 
-              type="text" 
-              className="form-control" 
-              placeholder="Ej: BMED, BVALLE..." 
-              value={warehouseForm.codigo} 
-              onChange={e => setWarehouseForm({ ...warehouseForm, codigo: e.target.value })} 
+            <input
+              type="text"
+              className="form-control"
+              placeholder="Ej: BMED, BVALLE..."
+              value={warehouseForm.codigo}
+              onChange={e => setWarehouseForm({ ...warehouseForm, codigo: e.target.value })}
               style={{ textTransform: 'uppercase' }}
             />
             <span style={{ fontSize: '11px', color: '#64748B', marginTop: '4px', display: 'block' }}>Código único de identificación.</span>
@@ -218,37 +218,37 @@ export function WarehouseConfigManager({
 
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label className="form-label">Nombre *</label>
-            <input 
-              type="text" 
-              className="form-control" 
-              placeholder="Ej: Bodega Medellín, Bodega Norte..." 
-              value={warehouseForm.nombre} 
-              onChange={e => setWarehouseForm({ ...warehouseForm, nombre: e.target.value })} 
+            <input
+              type="text"
+              className="form-control"
+              placeholder="Ej: Bodega Medellín, Bodega Norte..."
+              value={warehouseForm.nombre}
+              onChange={e => setWarehouseForm({ ...warehouseForm, nombre: e.target.value })}
               disabled={warehouseForm.esencial}
             />
             {warehouseForm.esencial && (
               <span style={{ fontSize: '11px', color: '#EF4444', marginTop: '4px', display: 'block', fontWeight: 600 }}>
-                Las bodegas esenciales no pueden ser renombradas (RN-59).
+                Las bodegas esenciales del sistema no pueden ser renombradas.
               </span>
             )}
           </div>
-          
+
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label className="form-label">Descripción</label>
-            <textarea 
-              className="form-control" 
-              placeholder="Describa el propósito o ubicación de la bodega..." 
-              value={warehouseForm.descripcion} 
+            <textarea
+              className="form-control"
+              placeholder="Describa el propósito o ubicación de la bodega..."
+              value={warehouseForm.descripcion}
               onChange={e => setWarehouseForm({ ...warehouseForm, descripcion: e.target.value })}
               style={{ minHeight: '80px', resize: 'vertical' }}
             />
           </div>
 
           <div className="form-group" style={{ marginBottom: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <input 
-              type="checkbox" 
+            <input
+              type="checkbox"
               id="warehouse-activa"
-              checked={warehouseForm.activa} 
+              checked={warehouseForm.activa}
               onChange={e => setWarehouseForm({ ...warehouseForm, activa: e.target.checked })}
               disabled={warehouseForm.esencial}
             />
@@ -261,10 +261,10 @@ export function WarehouseConfigManager({
               <span>{editingWarehouseId ? 'Guardar Cambios' : 'Registrar Bodega'}</span>
             </button>
             {editingWarehouseId && (
-              <button 
-                type="button" 
+              <button
+                type="button"
                 onClick={resetForm}
-                className="btn-secondary" 
+                className="btn-secondary"
                 style={{ padding: '10px 16px', borderRadius: '8px' }}
               >
                 Cancelar
@@ -301,13 +301,13 @@ export function WarehouseConfigManager({
                   <td style={{ fontWeight: 600, color: '#334155' }}>{b.nombre}</td>
                   <td style={{ color: '#64748B' }}>{b.descripcion || '-'}</td>
                   <td>
-                    <span 
-                      style={{ 
-                        padding: '4px 8px', 
-                        borderRadius: '12px', 
-                        fontSize: '11px', 
+                    <span
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '12px',
+                        fontSize: '11px',
                         fontWeight: 700,
-                        backgroundColor: b.activa ? '#DEF7EC' : '#FDE8E8', 
+                        backgroundColor: b.activa ? '#DEF7EC' : '#FDE8E8',
                         color: b.activa ? '#03543F' : '#9B1C1C',
                         cursor: b.esencial ? 'not-allowed' : 'pointer'
                       }}
@@ -328,7 +328,7 @@ export function WarehouseConfigManager({
                   </td>
                   <td>
                     <div style={{ display: 'flex', gap: '8px' }}>
-                      <button 
+                      <button
                         onClick={() => handleEditClick(b)}
                         style={{ padding: '6px', backgroundColor: '#F1F5F9', border: 'none', borderRadius: '6px', cursor: 'pointer', color: '#334155' }}
                         title="Editar"
@@ -336,7 +336,7 @@ export function WarehouseConfigManager({
                         <Edit2 size={16} />
                       </button>
                       {!b.esencial && (
-                        <button 
+                        <button
                           onClick={() => handleDeleteWarehouse(b.id, b.nombre)}
                           style={{ padding: '6px', backgroundColor: '#FEF2F2', border: 'none', borderRadius: '6px', cursor: 'pointer', color: '#EF4444' }}
                           title="Eliminar"

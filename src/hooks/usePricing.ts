@@ -1,11 +1,14 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useInventoryStore } from '../store/useInventoryStore.ts';
 import { useOrderStore } from '../store/useOrderStore.ts';
 import { useEventStore } from '../store/useEventStore.ts';
 import { useAppStore } from '../store/useAppStore.ts';
+import { useAuthStore } from '../store/useAuthStore.ts';
 import { useClientStore } from '../store/useClientStore.ts';
 import { useDriverStore } from '../store/useDriverStore.ts';
 import { useReturnStore } from '../store/useReturnStore.ts';
+import { getTenantConfig } from '../config/tenantConfig.ts';
+import { filterClientsForTenant, filterProductsForTenant } from '../services/b2bPricingHelper.ts';
 
 import type { PricingTab, QuoteSubTab, ClientPriceType, UsePricingReturn } from './pricing';
 import {
@@ -24,7 +27,7 @@ export * from './pricing';
 export function usePricing(): UsePricingReturn {
   // Stores de persistencia global
   const {
-    products,
+    products: rawProducts,
     setProducts,
     setProductsCatalog,
     productPricings,
@@ -35,9 +38,24 @@ export function usePricing(): UsePricingReturn {
   const { quotations, setQuotations } = useOrderStore();
   const publishEvent = useEventStore((s) => s.publishEvent);
   const userRole = useAppStore((s) => s.userRole);
-  const { clientes, lastClientPrices, loadLastClientPrices, updateLastClientPrice } = useClientStore();
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+  const { clientes: rawClientes, lastClientPrices, loadLastClientPrices, updateLastClientPrice } = useClientStore();
   const conductores = useDriverStore((s) => s.conductores);
   const { devoluciones } = useReturnStore();
+
+  const tenantId = activeTenant?.id || 'tenant-01';
+  const tenantRubro = activeTenant?.rubro;
+  const tenantConfig = getTenantConfig(tenantId, tenantRubro);
+
+  const products = useMemo(
+    () => filterProductsForTenant(rawProducts, tenantId, tenantRubro, tenantConfig.vertical),
+    [rawProducts, tenantId, tenantRubro, tenantConfig.vertical]
+  );
+
+  const clientes = useMemo(
+    () => filterClientsForTenant(rawClientes, tenantId, tenantRubro, tenantConfig.vertical),
+    [rawClientes, tenantId, tenantRubro, tenantConfig.vertical]
+  );
 
   // Carga de precios históricos al montar
   useEffect(() => {

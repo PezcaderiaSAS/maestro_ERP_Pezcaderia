@@ -22,35 +22,46 @@ import {
   PartidaRecepcionInput,
   RecepcionMuelleResult
 } from '../../../services/dockPurchasesReceivingService';
+import {
+  evaluarSemaforoTermico,
+  getActiveSupervisorPinsFromList
+} from '../../../../packages/validation-schemas/src/dockPurchasesReceiving.schema';
+import { useEmployeeStore } from '../../../store/useEmployeeStore';
 
 interface Props {
   onFinished?: (resultado: RecepcionMuelleResult) => void;
   className?: string;
 }
 
-// Función auxiliar para obtener fecha local según la regla local-dates
-const getTodayLocalDate = (): string => {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
+// Función auxiliar para obtener fecha de ayer local (hoy - 1 día) según la regla local-dates
+export const getYesterdayLocalDate = (baseDate: Date = new Date()): string => {
+  const yesterday = new Date(
+    baseDate.getFullYear(),
+    baseDate.getMonth(),
+    baseDate.getDate() - 1
+  );
+  const y = yesterday.getFullYear();
+  const m = String(yesterday.getMonth() + 1).padStart(2, '0');
+  const d = String(yesterday.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 };
 
-const INITIAL_FURGON_DATA: FurgonPaso1Data = {
+const INITIAL_FURGON_DATA: Omit<FurgonPaso1Data, 'fechaFaena'> = {
   proveedorId: '',
   proveedorNombre: '',
   proveedorNit: '',
   placaVehiculo: '',
   conductorNombre: '',
   temperaturaCava: 2.0,
-  tipoConservacion: 'FRESCO',
-  fechaFaena: getTodayLocalDate()
+  tipoConservacion: 'FRESCO'
 };
 
 export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '' }) => {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(1);
-  const [furgonData, setFurgonData] = useState<FurgonPaso1Data>(INITIAL_FURGON_DATA);
+  const [furgonData, setFurgonData] = useState<FurgonPaso1Data>(() => ({
+    ...INITIAL_FURGON_DATA,
+    fechaFaena: getYesterdayLocalDate()
+  }));
   const [partidas, setPartidas] = useState<PartidaRecepcionInput[]>([]);
   const [formaPago, setFormaPago] = useState<'CONTADO' | 'CREDITO' | 'TRANSFERENCIA'>('CONTADO');
   const [diasCredito, setDiasCredito] = useState<number>(15);
@@ -62,9 +73,40 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [resultadoExitoso, setResultadoExitoso] = useState<RecepcionMuelleResult | null>(null);
 
+  const empleados = useEmployeeStore((s) => s.empleados);
+  const hasEmployees = empleados.length > 0;
+  const activeSupervisorPins = getActiveSupervisorPinsFromList(empleados).map((s) => s.pin);
+
+  const thermalGate = evaluarSemaforoTermico(
+    furgonData.temperaturaCava,
+    furgonData.tipoConservacion,
+    furgonData.supervisorOverrideCode,
+    activeSupervisorPins,
+    hasEmployees
+  );
+  const isThermalAllowed = thermalGate.permitido;
+
   // Manipulación de datos del Paso 1
   const handleFurgonChange = (partial: Partial<FurgonPaso1Data>) => {
     setFurgonData((prev) => ({ ...prev, ...partial }));
+  };
+
+  const scrollMuelleToTop = () => {
+    if (typeof window !== 'undefined') {
+      window.scrollTo?.({ top: 0, behavior: 'smooth' });
+    }
+    if (typeof document !== 'undefined') {
+      const mainEl = document.querySelector('main') as HTMLElement | null;
+      if (mainEl) {
+        mainEl.scrollTo?.({ top: 0, behavior: 'smooth' });
+        mainEl.scrollTop = 0;
+      }
+    }
+  };
+
+  const handleGoToStep = (step: 1 | 2 | 3) => {
+    setCurrentStep(step);
+    scrollMuelleToTop();
   };
 
   // Manipulación de partidas del Paso 2
@@ -104,6 +146,9 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
         bodegaDestinoId,
         bodegaDestinoNombre,
         observaciones: observaciones.trim() || undefined,
+        supervisorOverrideCode: furgonData.supervisorOverrideCode,
+        supervisorOverrideNombre: furgonData.supervisorOverrideNombre,
+        supervisorOverrideMotivo: furgonData.supervisorOverrideMotivo,
         partidas
       });
 
@@ -142,7 +187,7 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
 
   // Reiniciar para una nueva recepción
   const handleReset = () => {
-    setFurgonData({ ...INITIAL_FURGON_DATA, fechaFaena: getTodayLocalDate() });
+    setFurgonData({ ...INITIAL_FURGON_DATA, fechaFaena: getYesterdayLocalDate() });
     setPartidas([]);
     setFormaPago('CONTADO');
     setDiasCredito(15);
@@ -224,35 +269,58 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
 
   return (
     <div data-testid="dock-receiving-wizard" className={`space-y-6 ${className}`}>
-      {/* 1. BARRA STEPPER TÁCTIL (3 PASOS) */}
-      <div className="max-w-4xl mx-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+      {/* 1. BARRA STEPPER TÁCTIL (3 PASOS + BARRA DE PROGRESO CONECTORA WCAG AA) */}
+      <div className="max-w-4xl mx-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+        <div className="relative mb-3 px-6">
+          <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+            <div
+              data-testid="wizard-stepper-progress-bar"
+              className="h-full bg-sky-600 transition-all duration-300"
+              style={{
+                width: currentStep === 1 ? '0%' : currentStep === 2 ? '50%' : '100%'
+              }}
+            />
+          </div>
+        </div>
+
         <div className="grid grid-cols-3 gap-2">
           {/* Paso 1 */}
           <button
             type="button"
             data-testid="wizard-step-indicator-1"
-            onClick={() => setCurrentStep(1)}
-            className={`min-h-[48px] px-3 py-2 rounded-xl text-left font-bold text-xs sm:text-sm flex items-center gap-2 transition-all ${
+            aria-current={currentStep === 1 ? 'step' : undefined}
+            onClick={() => handleGoToStep(1)}
+            className={`min-h-[48px] px-3 py-2 rounded-xl text-left font-bold text-xs sm:text-sm flex items-center gap-2.5 transition-all ${
               currentStep === 1
-                ? 'bg-blue-600 text-white shadow-xs'
+                ? 'bg-sky-50 border-2 border-sky-600 text-sky-900 shadow-xs'
                 : currentStep > 1
                 ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
-                : 'bg-slate-50 text-slate-500'
+                : 'bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
             <div
-              className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${
+              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
                 currentStep === 1
-                  ? 'bg-white/20 text-white'
+                  ? 'bg-sky-600 text-white'
                   : currentStep > 1
                   ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-200 text-slate-600'
+                  : 'bg-slate-200 text-slate-700'
               }`}
             >
               {currentStep > 1 ? '✓' : '1'}
             </div>
             <div className="truncate">
-              <span className="block text-[10px] sm:text-xs opacity-75">PASO 1</span>
+              <span
+                className={`block text-[10px] sm:text-xs font-bold tracking-wide ${
+                  currentStep === 1
+                    ? 'text-sky-700'
+                    : currentStep > 1
+                    ? 'text-emerald-800'
+                    : 'text-slate-600'
+                }`}
+              >
+                PASO 1
+              </span>
               <span className="truncate">Furgón & Frío</span>
             </div>
           </button>
@@ -261,32 +329,45 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
           <button
             type="button"
             data-testid="wizard-step-indicator-2"
+            aria-current={currentStep === 2 ? 'step' : undefined}
+            disabled={!isThermalAllowed}
             onClick={() => {
+              if (!isThermalAllowed) return;
               if (furgonData.proveedorId && furgonData.placaVehiculo.trim()) {
-                setCurrentStep(2);
+                handleGoToStep(2);
               }
             }}
-            className={`min-h-[48px] px-3 py-2 rounded-xl text-left font-bold text-xs sm:text-sm flex items-center gap-2 transition-all ${
+            className={`min-h-[48px] px-3 py-2 rounded-xl text-left font-bold text-xs sm:text-sm flex items-center gap-2.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
               currentStep === 2
-                ? 'bg-blue-600 text-white shadow-xs'
+                ? 'bg-sky-50 border-2 border-sky-600 text-sky-900 shadow-xs'
                 : currentStep > 2
                 ? 'bg-emerald-50 text-emerald-900 border border-emerald-300'
-                : 'bg-slate-50 text-slate-500'
+                : 'bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
             <div
-              className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${
+              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
                 currentStep === 2
-                  ? 'bg-white/20 text-white'
+                  ? 'bg-sky-600 text-white'
                   : currentStep > 2
                   ? 'bg-emerald-600 text-white'
-                  : 'bg-slate-200 text-slate-600'
+                  : 'bg-slate-200 text-slate-700'
               }`}
             >
               {currentStep > 2 ? '✓' : '2'}
             </div>
             <div className="truncate">
-              <span className="block text-[10px] sm:text-xs opacity-75">PASO 2</span>
+              <span
+                className={`block text-[10px] sm:text-xs font-bold tracking-wide ${
+                  currentStep === 2
+                    ? 'text-sky-700'
+                    : currentStep > 2
+                    ? 'text-emerald-800'
+                    : 'text-slate-600'
+                }`}
+              >
+                PASO 2
+              </span>
               <span className="truncate">Báscula & Hielo</span>
             </div>
           </button>
@@ -295,26 +376,35 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
           <button
             type="button"
             data-testid="wizard-step-indicator-3"
+            aria-current={currentStep === 3 ? 'step' : undefined}
+            disabled={!isThermalAllowed}
             onClick={() => {
+              if (!isThermalAllowed) return;
               if (furgonData.proveedorId && partidas.length > 0) {
-                setCurrentStep(3);
+                handleGoToStep(3);
               }
             }}
-            className={`min-h-[48px] px-3 py-2 rounded-xl text-left font-bold text-xs sm:text-sm flex items-center gap-2 transition-all ${
+            className={`min-h-[48px] px-3 py-2 rounded-xl text-left font-bold text-xs sm:text-sm flex items-center gap-2.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
               currentStep === 3
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-slate-50 text-slate-500'
+                ? 'bg-sky-50 border-2 border-sky-600 text-sky-900 shadow-xs'
+                : 'bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100'
             }`}
           >
             <div
-              className={`w-7 h-7 rounded-lg flex items-center justify-center text-xs font-black shrink-0 ${
-                currentStep === 3 ? 'bg-white/20 text-white' : 'bg-slate-200 text-slate-600'
+              className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-black shrink-0 ${
+                currentStep === 3 ? 'bg-sky-600 text-white' : 'bg-slate-200 text-slate-700'
               }`}
             >
               3
             </div>
             <div className="truncate">
-              <span className="block text-[10px] sm:text-xs opacity-75">PASO 3</span>
+              <span
+                className={`block text-[10px] sm:text-xs font-bold tracking-wide ${
+                  currentStep === 3 ? 'text-sky-700' : 'text-slate-600'
+                }`}
+              >
+                PASO 3
+              </span>
               <span className="truncate">Liquidación & Frío</span>
             </div>
           </button>
@@ -326,7 +416,7 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
         <Step1FurgonCadenaFrio
           data={furgonData}
           onChange={handleFurgonChange}
-          onNext={() => setCurrentStep(2)}
+          onNext={() => handleGoToStep(2)}
         />
       )}
 
@@ -335,8 +425,8 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
           partidas={partidas}
           onAddPartida={handleAddPartida}
           onRemovePartida={handleRemovePartida}
-          onNext={() => setCurrentStep(3)}
-          onPrev={() => setCurrentStep(1)}
+          onNext={() => handleGoToStep(3)}
+          onPrev={() => handleGoToStep(1)}
         />
       )}
 
@@ -357,7 +447,7 @@ export const DockReceivingWizard: React.FC<Props> = ({ onFinished, className = '
           }}
           onChangeObservaciones={setObservaciones}
           onSubmit={handleFinalSubmit}
-          onPrev={() => setCurrentStep(2)}
+          onPrev={() => handleGoToStep(2)}
           isSubmitting={isSubmitting}
         />
       )}

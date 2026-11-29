@@ -48,6 +48,14 @@ run('node scripts/lifecycle/setup-harness2-env.cjs', 'Setup Interactivo de Harne
 run('node scripts/lifecycle/verify-env-connections.cjs', 'Verificación de Conectividad de Servicios');
 
 // -------------------------------------------------------------
+// ASEGURAMIENTO MANDATORIO: Directrices de Andrej Karpathy & C://GHOST Brain
+// -------------------------------------------------------------
+console.log('🧠 [Mandatorio] Verificando e instalando Karpathy Guidelines (Skill & Regla)...');
+run('node scripts/lifecycle/ensure-karpathy-guidelines.cjs', 'Aseguramiento de Karpathy Guidelines');
+console.log('🛡️ [Mandatorio] Verificando C://GHOST Brain v3.0 (Zero-Trust & Memoria Viva)...');
+run('node scripts/lifecycle/cghost-brain.cjs --ensure', 'Aseguramiento de C://GHOST Brain v3.0');
+
+// -------------------------------------------------------------
 // PASO 3: Diagnóstico y Activación de Agencias de Agentes
 // -------------------------------------------------------------
 console.log('🤖 [Paso 3/7] Diagnosticando agencias de agentes (Swarm, Harness² y ECC)...');

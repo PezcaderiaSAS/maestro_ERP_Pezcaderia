@@ -9,23 +9,16 @@ import {
   Search,
   Palette,
   Check,
-  Building2,
   ChevronDown,
-  RotateCcw,
 } from 'lucide-react';
 import type { ERPViewKey } from './EnterpriseSidebar';
-import { getRouteBreadcrumbs, AppRouteId } from '../../routes/AppRoute';
+import { getRouteBreadcrumbs, AppRouteId, isLogisticsOrWmsRoute } from '../../routes/AppRoute';
 import { NetworkSyncStatusBadge } from './NetworkSyncStatusBadge';
 import { useAppStore } from '../../store/useAppStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getInitials } from '../../utils/roleMapper';
 import { UserSwitchModal } from './UserSwitchModal';
-import { TenantDropdownPopover } from './TenantDropdownPopover';
-import { ferreteriaJosaseService } from '../../services/ferreteriaJosaseService';
-import { databasePurgeService } from '../../services/databasePurgeService';
-import { prefacturaService } from '../../services/prefacturaService';
-import { cashService } from '../../services/cashService';
-import Swal from 'sweetalert2';
+import { useGlobalKeybindings } from '../../hooks/useGlobalKeybindings';
 
 export const THEMES_CONFIG = [
   {
@@ -100,125 +93,39 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
   const [isUserSwitchOpen, setIsUserSwitchOpen] = useState(false);
 
   const currentUser = useAppStore((s) => s.currentUser);
-  const activeTenant = useAuthStore((s) => s.activeTenant);
-  const isTenantSelectorOpen = useAuthStore((s) => s.isTenantSelectorOpen);
-  const setTenantSelectorOpen = useAuthStore((s) => s.setTenantSelectorOpen);
 
   const currentThemeConfig = THEMES_CONFIG.find((t) => t.id === theme) || THEMES_CONFIG[0];
   const breadcrumb = getRouteBreadcrumbs(currentView as AppRouteId);
+  const hidePosShortcuts = isLogisticsOrWmsRoute(currentView);
 
-  // Atajos de teclado ergonómicos: F4 para POS y F7 para Kanban de Ventas (SPEC-043)
-  useEffect(() => {
-    const handleTopbarShortcuts = (e: KeyboardEvent) => {
-      const activeTag = (document.activeElement?.tagName || '').toLowerCase();
-      if (activeTag === 'input' || activeTag === 'textarea') return;
+  const isPosActive = currentView === 'pos' || (currentView as string) === (AppRouteId.MOSTRADOR as string);
+  const isKanbanActive =
+    (currentView as string) === 'comandas_kanban' ||
+    (currentView as string) === (AppRouteId.CASHIER_KANBAN as string);
 
-      if (e.key === 'F4') {
-        e.preventDefault();
-        onNavigatePOS();
-      } else if (e.key === 'F7') {
-        e.preventDefault();
-        if (onNavigateKanban) {
-          onNavigateKanban();
-        } else {
-          onNavigatePOS();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleTopbarShortcuts);
-    return () => window.removeEventListener('keydown', handleTopbarShortcuts);
-  }, [onNavigatePOS, onNavigateKanban]);
-
-  const handlePurgeDatabase = async () => {
-    const isJosase = activeTenant?.id === 'tenant-03' || activeTenant?.razonSocial?.toLowerCase().includes('josase');
-    const tenantTarget = isJosase ? 'tenant-03' : (activeTenant?.id || 'tenant-01');
-
-    const confirm = await Swal.fire({
-      title: '¿Purgar y Optimizar Base de Datos?',
-      html: `
-        <div class="text-left text-xs text-slate-300 space-y-2">
-          <p>Esta acción ejecutará una <strong>purga integral de desarrollo</strong>:</p>
-          <ul class="list-disc pl-4 space-y-1 text-slate-400">
-            <li>Limpia <strong>IndexedDB</strong> y colas locales del tenant actual.</li>
-            <li>Elimina cachés pesadas de <strong>LocalStorage</strong> conservando tu turno y sesión.</li>
-            <li>Resiembra de forma atómica el catálogo semilla ligero (<strong>25 productos y 10 clientes canónicos</strong>).</li>
-            <li>Purga transaccional en <strong>Supabase</strong> para el tenant <code>${tenantTarget}</code>.</li>
-          </ul>
-          <p class="text-emerald-400 font-semibold pt-1">⚡ El ERP arrancará en &lt;50ms a 120 FPS sin bloqueos.</p>
-        </div>
-      `,
-      icon: 'warning',
-      showCancelButton: true,
-      confirmButtonColor: '#e11d48',
-      cancelButtonColor: '#475569',
-      confirmButtonText: 'Sí, Purgar y Resembrar',
-      cancelButtonText: 'Cancelar',
-      background: '#0f172a',
-      color: '#f8fafc',
-    });
-
-    if (!confirm.isConfirmed) return;
-
-    Swal.fire({
-      title: 'Purgando datos...',
-      text: 'Vaciando almacenes y resembrando catálogo ligero...',
-      allowOutsideClick: false,
-      didOpen: () => {
-        Swal.showLoading();
-      },
-      background: '#0f172a',
-      color: '#f8fafc',
-    });
-
-    try {
-      const res = await databasePurgeService.purgeAll({
-        tenantId: tenantTarget,
-        conservarSesionTurno: true,
-        limpiarRemotoSupabase: true,
-        motivo: 'Purga manual solicitada desde EnterpriseTopbar',
-      });
-
-      Swal.fire({
-        icon: 'success',
-        title: '¡Base de Datos Optimizada!',
-        html: `
-          <div class="text-sm text-slate-300 space-y-1">
-            <p>Tiempo de purga local: <strong class="text-cyan-400">${res.local.durationMs} ms</strong></p>
-            <p>Clientes canónicos: <strong class="text-emerald-400">${res.local.clientesResembrados}</strong></p>
-            <p>Productos con stock: <strong class="text-emerald-400">${res.local.productosResembrados}</strong></p>
-            <p class="text-xs text-slate-400 pt-1">Purga remota Supabase: ${res.remotoSuccess ? '✅ Sincronizada' : '⚠️ Offline/Controlado'}</p>
-          </div>
-        `,
-        timer: 3000,
-        showConfirmButton: false,
-        background: '#0f172a',
-        color: '#f8fafc',
-      });
-    } catch (err: any) {
-      Swal.fire({
-        icon: 'error',
-        title: 'Error en la purga',
-        text: err?.message || 'Ocurrió un error al purgar los datos.',
-        background: '#0f172a',
-        color: '#f8fafc',
-      });
-    }
-  };
+  // Atajos de teclado ergonómicos centralizados: F4 (POS fuera de ruta) y F7 (Kanban) (SPEC-066 / ERP-UX-007)
+  useGlobalKeybindings({
+    currentView,
+    onNavigatePOS,
+    onNavigateKanban,
+    onOpenOmnibox,
+  });
 
   return (
     <header
+      data-testid="enterprise-topbar"
       style={{
         transform: 'translateZ(0)',
         boxShadow:
           '0 20px 40px rgba(0, 0, 0, 0.4), inset 0 1px 0 0 rgba(255, 255, 255, 0.15)',
       }}
-      className="h-12 mx-2.5 mt-1.5 mb-1 flex items-center justify-between px-2.5 sm:px-3.5 lg:px-5 rounded-2xl bg-slate-900/85 backdrop-blur-2xl border border-white/12 text-slate-200 select-none z-30 sticky top-1.5 shadow-xl transition-all duration-200"
+      className="h-14 shrink-0 mx-2.5 mt-1.5 mb-1 flex items-center justify-between gap-2 sm:gap-3 flex-nowrap px-2.5 sm:px-3.5 lg:px-4 rounded-2xl bg-slate-900/85 backdrop-blur-2xl border border-white/12 text-slate-200 select-none z-30 sticky top-1.5 shadow-xl transition-all duration-200"
     >
-      {/* Sección Izquierda: Toggle + Breadcrumb Flotante */}
-      <div 
-        style={{ minWidth: '44px', flexShrink: 0 }}
-        className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 overflow-hidden"
+      {/* Zona Izquierda: Toggle + Breadcrumb de 2 Niveles */}
+      <div
+        data-testid="topbar-zone-left"
+        style={{ minWidth: '44px' }}
+        className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0 overflow-hidden"
       >
         <button
           onClick={onToggleSidebar}
@@ -229,20 +136,31 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
           <Menu size={18} />
         </button>
 
-        {/* Breadcrumb estilo Glassmorphism V8 */}
-        <div className="flex items-center gap-1.5 text-xs min-w-0 overflow-hidden">
+        {/* Breadcrumb de 2 Niveles: Sección / Vista Actual */}
+        <div
+          data-testid="topbar-breadcrumb"
+          className="flex items-center gap-1.5 text-xs min-w-0 overflow-hidden whitespace-nowrap"
+        >
           <button
             onClick={onNavigateHome}
             className="text-slate-400 hover:text-white transition-colors flex items-center gap-1 font-semibold shrink-0"
+            aria-label="Inicio"
           >
             <Home size={14} />
-            <span className="hidden sm:inline">ERP</span>
+            <span className="hidden 2xl:inline">ERP</span>
           </button>
-          <ChevronRight size={12} className="text-slate-500 shrink-0" />
-          <span className="text-slate-400 hidden xl:inline font-semibold">{breadcrumb.domain}</span>
-          <ChevronRight size={12} className="text-slate-500 hidden xl:inline shrink-0" />
-          <span 
-            className="text-white font-black truncate max-w-[100px] sm:max-w-[180px] md:max-w-[220px] lg:max-w-[260px] xl:max-w-[320px]"
+          <ChevronRight size={12} className="text-slate-500 hidden 2xl:inline shrink-0" />
+          <span
+            data-testid="topbar-breadcrumb-domain"
+            className="text-slate-400 hidden xl:inline whitespace-nowrap truncate max-w-[168px] 2xl:max-w-none shrink font-semibold"
+            title={breadcrumb.domain}
+          >
+            {breadcrumb.domain}
+          </span>
+          <span aria-hidden="true" className="text-slate-500 hidden xl:inline shrink-0">/</span>
+          <span
+            data-testid="topbar-breadcrumb-current"
+            className="text-white font-black whitespace-nowrap truncate max-w-[100px] sm:max-w-[180px] md:max-w-[220px] lg:max-w-[260px] xl:max-w-[320px] min-w-0"
             title={breadcrumb.sub}
           >
             {breadcrumb.sub}
@@ -250,161 +168,90 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
         </div>
       </div>
 
-      {/* Sección Derecha: Selector de Empresa, Omnibox, Selector de Bodega, Botón POS, Tema y Perfil */}
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto">
-        {/* Selector y Badge de Empresa / Multi-Tenant V8 (Popover Ergonómico Flotante) */}
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            id="topbar-btn-tenant-selector"
-            data-testid="topbar-btn-tenant-selector"
-            onClick={() => setTenantSelectorOpen(!isTenantSelectorOpen)}
-            className="hidden sm:flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 border border-cyan-500/30 text-xs text-cyan-300 hover:text-white transition-all cursor-pointer font-bold shadow-xs active:scale-95 group shrink-0"
-            title={`Empresa activa: ${activeTenant?.razonSocial || activeTenant?.nombre || 'La Pezcaderia SAS'}. Clic para conmutar empresa.`}
-            aria-label="Conmutador de Empresa Activa"
-            aria-expanded={isTenantSelectorOpen}
-          >
-            <Building2 size={14} className="text-cyan-400 shrink-0 group-hover:scale-110 transition-transform" />
-            <span className="truncate max-w-[80px] sm:max-w-[130px] font-semibold">
-              {activeTenant?.razonSocial || activeTenant?.nombre || 'La Pezcaderia SAS'}
-            </span>
-            <ChevronDown size={12} className={`text-cyan-400/70 shrink-0 transition-transform ${isTenantSelectorOpen ? 'rotate-180' : ''}`} />
-          </button>
-
-          {/* Menú Desplegable Popover Flotante Ergonómico */}
-          <TenantDropdownPopover
-            isOpen={isTenantSelectorOpen}
-            onClose={() => setTenantSelectorOpen(false)}
-          />
-        </div>
-
-        {/* Buscador Rápido Omnibox (F8 / Ctrl+K) */}
+      {/* Zona Centro: Buscador Global Omnibox (⌘K) */}
+      <div
+        data-testid="topbar-zone-center"
+        className="hidden md:flex items-center justify-center shrink-0"
+      >
         <button
+          type="button"
+          data-testid="topbar-global-search-btn"
           onClick={onOpenOmnibox}
-          className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 hover:text-white transition-all cursor-pointer shadow-xs font-medium"
+          className="flex items-center justify-between gap-2 w-[144px] 2xl:w-[260px] px-2.5 2xl:px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 hover:text-white transition-all cursor-pointer shadow-xs font-medium whitespace-nowrap"
           title="Buscador Universal Omnibox (F8 / Ctrl+K)"
           aria-label="Buscar"
         >
-          <Search size={14} className="text-cyan-400" />
-          <span className="hidden md:inline font-medium">Buscar...</span>
-          <kbd className="hidden sm:inline-block px-1.5 py-0.5 text-[9px] font-mono bg-white/10 rounded border border-white/10 text-slate-300 font-bold">
-            Ctrl+K
+          <span className="flex items-center gap-2 min-w-0">
+            <Search size={14} className="text-cyan-400 shrink-0" />
+            <span className="truncate font-medium">Buscar...</span>
+          </span>
+          <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-white/10 rounded border border-white/10 text-slate-300 font-bold shrink-0">
+            ⌘K
           </kbd>
         </button>
+      </div>
 
+      {/* Zona Derecha: Red, Bodega, Accesos Rápidos, Tema y Perfil Único */}
+      <div
+        data-testid="topbar-zone-right"
+        className="flex items-center gap-2 sm:gap-3 shrink-0 flex-nowrap"
+      >
         {/* Selector de Bodega / Sucursal Activa */}
-        <div className="hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300">
-          <Store size={14} className="text-cyan-400" />
+        <div className="hidden 2xl:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs text-slate-300 whitespace-nowrap shrink-0">
+          <Store size={14} className="text-cyan-400 shrink-0" />
           <span className="font-bold text-white">{activeBodega}</span>
         </div>
 
-        {/* Indicador de Conectividad Outbox / Red */}
-        <NetworkSyncStatusBadge className="hidden sm:inline-flex" />
+        {/* Indicador único de Conectividad Outbox / Red (8px en estado normal) */}
+        <NetworkSyncStatusBadge className="inline-flex shrink-0" />
 
-        {/* Conmutador Rápido Josase / Pezcadería 1-Clic */}
-        <button
-          type="button"
-          id="topbar-btn-toggle-demo-tenant"
-          data-testid="topbar-btn-toggle-demo-tenant"
-          onClick={async () => {
-            const isJosase = activeTenant?.id === 'tenant-03' || activeTenant?.razonSocial?.toLowerCase().includes('josase');
-            if (isJosase) {
-              useAuthStore.getState().switchTenant({
-                id: 'tenant-01',
-                razonSocial: 'La Pezcadería del Mar S.A.S.',
-                nit: '901.888.777-4',
-                ciudad: 'Bucaramanga',
-              }, { syncStores: true });
-              await ferreteriaJosaseService.restorePezcaderiaStores();
-              Swal.fire({
-                toast: true,
-                position: 'top-end',
-                icon: 'info',
-                title: 'Empresa: La Pezcadería',
-                timer: 2000,
-                showConfirmButton: false,
-              });
-            } else {
-              useAuthStore.getState().switchTenant({
-                id: 'tenant-03',
-                razonSocial: 'Ferretería & Eléctricos Josase S.A.S.',
-                nit: '900.543.210-9',
-                ciudad: 'Bucaramanga',
-              }, { syncStores: true });
-              await ferreteriaJosaseService.applyToStores();
-              prefacturaService.asegurarPreventasSemillaDemo('tenant-03');
-              const t = cashService.getTurnoActivo('CAJA-1');
-              if (!t) {
-                cashService.abrirTurno('CAJA-1', 'user-josase-01', 100000, undefined, 'Apertura Demo Josase');
-              }
-              Swal.fire({
-                toast: true,
-                position: 'top-end',
-                icon: 'success',
-                title: 'Empresa: Ferretería Josase',
-                text: 'Catálogo y caja única activados.',
-                timer: 2500,
-                showConfirmButton: false,
-              });
-            }
-          }}
-          className="hidden xl:flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer active:scale-95 shrink-0 bg-white/5 hover:bg-white/10 text-cyan-300 border-cyan-400/30"
-          title="Alternar en 1 clic entre Ferretería Josase y La Pezcadería"
-        >
-          <span>{(activeTenant?.id === 'tenant-03' || activeTenant?.razonSocial?.toLowerCase().includes('josase')) ? '🔨 Josase' : '🐟 Pezcadería'}</span>
-          <span className="text-[10px] opacity-70">⇄</span>
-        </button>
+        {/* Acceso Directo Kanban Preventas Caja Única & Facturar POS (Ocultos en rutas logísticas/WMS TASK-067-11) */}
+        {!hidePosShortcuts && (
+          <>
+            <button
+              type="button"
+              id="topbar-btn-comandas-kanban"
+              data-testid="topbar-btn-comandas-kanban"
+              onClick={() => onNavigateKanban ? onNavigateKanban() : onNavigatePOS()}
+              aria-current={isKanbanActive ? 'page' : undefined}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer active:scale-95 shrink-0 whitespace-nowrap ${isKanbanActive
+                ? 'bg-cyan-500 text-slate-950 ring-2 ring-cyan-300/50 shadow-cyan-500/30'
+                : 'bg-cyan-600/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40'
+                }`}
+              title={isKanbanActive ? 'Tablero Kanban de Preventas (Vista Activa)' : 'Ver Tablero Kanban de Comandas & Preventas (Atajo: F7)'}
+            >
+              <Layers size={14} className={`shrink-0 ${isKanbanActive ? 'text-slate-950' : 'text-cyan-400'}`} />
+              <span className="hidden md:inline">Kanban Caja</span>
+              <kbd className={`hidden 2xl:inline-block px-1 py-0.2 text-[9px] font-mono rounded font-bold ml-0.5 ${isKanbanActive
+                ? 'bg-black/20 border border-black/20 text-slate-900'
+                : 'bg-cyan-500/20 border border-cyan-500/30 text-cyan-300'
+                }`}>
+                F7
+              </kbd>
+            </button>
 
-        {/* Botón Purga y Resiembra Rápida Dev (Reset 1-Clic) */}
-        <button
-          type="button"
-          id="topbar-btn-purge-db"
-          data-testid="topbar-btn-purge-db"
-          onClick={handlePurgeDatabase}
-          className="hidden xl:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer active:scale-95 shrink-0 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border-rose-500/30 shadow-xs"
-          title="Purgar datos masivos y resembrar catálogo ligero (Reset 1-Clic)"
-        >
-          <RotateCcw size={13} className="shrink-0 text-rose-400" />
-          <span className="hidden xl:inline">Reset DB</span>
-        </button>
-
-        {/* Acceso Directo Kanban Preventas Caja Única */}
-        <button
-          type="button"
-          id="topbar-btn-comandas-kanban"
-          data-testid="topbar-btn-comandas-kanban"
-          onClick={() => onNavigateKanban ? onNavigateKanban() : onNavigatePOS()}
-          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer active:scale-95 shrink-0 bg-cyan-600/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40"
-          title="Ver Tablero Kanban de Comandas & Preventas (Atajo: F7)"
-        >
-          <Layers size={14} className="shrink-0 text-cyan-400" />
-          <span className="hidden md:inline">Kanban Caja</span>
-          <kbd className="hidden lg:inline-block px-1 py-0.2 text-[9px] font-mono bg-cyan-500/20 border border-cyan-500/30 rounded text-cyan-300 font-bold ml-0.5">
-            F7
-          </kbd>
-        </button>
-
-        {/* Botón Facturar POS Armónico Rico UI */}
-        <button
-          id="topbar-btn-facturar-pos"
-          data-testid="topbar-btn-facturar-pos"
-          onClick={onNavigatePOS}
-          className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer active:scale-95 shrink-0 ${
-            currentView === 'pos'
-              ? 'bg-cyan-400 text-slate-950 ring-2 ring-cyan-300/50 shadow-cyan-400/30'
-              : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/20'
-          }`}
-          title="Abrir Punto de Venta (Atajo: F4)"
-        >
-          <ShoppingCart size={14} className="shrink-0" />
-          <span className="hidden sm:inline">Facturar POS</span>
-          <kbd className="hidden lg:inline-block px-1 py-0.2 text-[9px] font-mono bg-black/20 border border-black/20 rounded text-slate-900 font-bold ml-0.5">
-            F4
-          </kbd>
-        </button>
+            <button
+              id="topbar-btn-facturar-pos"
+              data-testid="topbar-btn-facturar-pos"
+              onClick={onNavigatePOS}
+              aria-current={isPosActive ? 'page' : undefined}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer active:scale-95 shrink-0 whitespace-nowrap ${isPosActive
+                ? 'bg-cyan-400 text-slate-950 ring-2 ring-cyan-300/50 shadow-cyan-400/30'
+                : 'bg-cyan-500 hover:bg-cyan-400 text-slate-950 shadow-cyan-500/20'
+                }`}
+              title={isPosActive ? 'Punto de Venta (Vista Activa)' : 'Abrir Punto de Venta (Atajo: F4)'}
+            >
+              <ShoppingCart size={14} className="shrink-0" />
+              <span className="hidden sm:inline">Facturar POS</span>
+              <kbd className="hidden 2xl:inline-block px-1 py-0.2 text-[9px] font-mono bg-black/20 border border-black/20 rounded text-slate-900 font-bold ml-0.5">
+                F4
+              </kbd>
+            </button>
+          </>
+        )}
 
         {/* Selector y Alternador Multi-Tema Glass */}
-        <div className="relative hidden sm:flex">
+        <div className="relative hidden sm:flex shrink-0">
           <button
             onClick={() => setIsThemeMenuOpen(!isThemeMenuOpen)}
             className="flex items-center gap-1.5 p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 border border-white/10 transition-colors cursor-pointer"
@@ -440,11 +287,10 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
                       }
                       setIsThemeMenuOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-all cursor-pointer ${
-                      isActive
-                        ? 'bg-red-600 text-white font-bold shadow-md shadow-red-600/20'
-                        : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                    }`}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-all cursor-pointer ${isActive
+                      ? 'bg-red-600 text-white font-bold shadow-md shadow-red-600/20'
+                      : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                      }`}
                   >
                     <div className="flex items-center gap-2">
                       <span
@@ -461,26 +307,33 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
           )}
         </div>
 
-        {/* Botón Perfil de Usuario y Cambio Rápido de Sesión */}
+        {/* Botón Perfil de Usuario y Cambio Rápido de Sesión (TASK-066-31: Identidad Unificada) */}
         <button
           type="button"
+          data-testid="topbar-user-profile"
           aria-label={`Perfil de usuario: ${currentUser?.nombre || 'Usuario'}`}
           onClick={() => setIsUserSwitchOpen(true)}
-          className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 transition-all cursor-pointer shadow-xs active:scale-95 group"
+          className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 transition-all cursor-pointer shadow-xs active:scale-95 group shrink-0 whitespace-nowrap"
           title={`Usuario activo: ${currentUser?.nombre || 'Desconocido'} (${currentUser?.rol || 'Sin Rol'}). Clic para cambiar de usuario.`}
         >
           <div
-            className={`w-7 h-7 rounded-full bg-gradient-to-tr ${
-              currentUser?.avatarColor || 'from-indigo-600 to-blue-700'
-            } text-white font-bold text-xs flex items-center justify-center ring-2 ring-white/20 shrink-0 shadow-sm group-hover:scale-105 transition-transform`}
+            data-testid="topbar-user-avatar"
+            className={`w-7 h-7 rounded-full bg-gradient-to-tr ${currentUser?.avatarColor || 'from-indigo-600 to-blue-700'
+              } text-white font-bold text-xs flex items-center justify-center ring-2 ring-white/20 shrink-0 shadow-sm group-hover:scale-105 transition-transform`}
           >
             {getInitials(currentUser?.nombre || 'US')}
           </div>
           <div className="hidden xl:flex flex-col text-left leading-none pr-1">
-            <span className="text-xs font-bold text-white truncate max-w-[100px]">
+            <span
+              data-testid="topbar-user-name"
+              className="text-xs font-bold text-white truncate max-w-[76px]"
+            >
               {currentUser?.nombre ? currentUser.nombre.split(' ')[0] : 'Usuario'}
             </span>
-            <span className="text-[10px] font-mono text-cyan-400 font-bold uppercase mt-0.5">
+            <span
+              data-testid="topbar-user-role"
+              className="text-[10px] font-mono text-cyan-400 font-bold uppercase mt-0.5"
+            >
               {currentUser?.rol || 'vendedor'}
             </span>
           </div>

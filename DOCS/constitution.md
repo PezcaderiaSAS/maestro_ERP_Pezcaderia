@@ -26,3 +26,10 @@
 - **Modularidad:** Todo el código debe ser modular. Prohibida la lógica pesada en las vistas de UI.
 - **Análisis de Impacto:** TIENES PROHIBIDO leer los archivos fuente directamente de forma masiva para entender arquitecturas complejas. Usa las herramientas especializadas (Graphify o Gitnexus).
 - **Fuente de Verdad:** Tu fuente principal para contexto estructural son las salidas de Graphify (`graphify query`) o el grafo local `npx gitnexus`.
+
+## 5. Directrices Mandatorias de Andrej Karpathy (Karpathy Guidelines)
+El código de producción de La Pezcadería ERP se rige innegociablemente por las directrices de Andrej Karpathy:
+1. **Think Before Coding:** Explicitar supuestos y tradeoffs antes de implementar; no asumir tácitamente; preguntar ante la duda (`/grill-me`).
+2. **Simplicity First:** Código mínimo que resuelve el problema; nada especulativo; cero abstracciones innecesarias para código de un solo uso.
+3. **Surgical Changes:** Tocar únicamente lo estrictamente necesario; no reformatear código ajeno; limpiar solo los propios huérfanos generados.
+4. **Goal-Driven Execution:** Definir criterios de éxito verificables; ciclo TDD obligatorio; verificar deterministamente con `tsc --noEmit`, Vitest al 100% y Chrome DevTools en vivo.

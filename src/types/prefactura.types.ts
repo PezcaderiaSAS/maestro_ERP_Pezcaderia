@@ -25,6 +25,11 @@ export interface ItemPrefacturaInput {
   precioFinal?: number;
   subtotal?: number;
   notaItem?: string;
+  modalidadVenta?: 'PESO_DIRECTO' | 'CATCH_WEIGHT_PIEZAS' | 'UNIDADES_FIJAS';
+  pesoEstimado?: number;
+  calibreMinGramos?: number;
+  calibreMaxGramos?: number;
+  corte?: string;
 }
 
 export interface ItemPrefactura {
@@ -40,6 +45,11 @@ export interface ItemPrefactura {
   loteId?: string;
   sku?: string;
   notaItem?: string;
+  modalidadVenta?: 'PESO_DIRECTO' | 'CATCH_WEIGHT_PIEZAS' | 'UNIDADES_FIJAS';
+  pesoEstimado?: number;
+  calibreMinGramos?: number;
+  calibreMaxGramos?: number;
+  corte?: string;
 }
 
 export interface EmitirPrefacturaInput {

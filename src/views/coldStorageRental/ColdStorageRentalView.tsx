@@ -758,7 +758,7 @@ export const ColdStorageRentalView: React.FC = () => {
             <p>📋 Partidas Pesadas: <b>${res.partidasGuardadas} ítems</b></p>
             <p>📦 Total Bultos: <b>${res.totales.totalBultos}</b></p>
             <p>⚖️ Tara Descontada: <b>${res.totales.totalTaraTotalKg} Kg</b></p>
-            <p class="text-lg text-emerald-700 font-black">✨ Peso Neto Consolidado: ${res.totales.totalPesoNetoKg} Kg</p>
+            <p class="text-lg text-emerald-700 font-black">Peso Neto Consolidado: ${res.totales.totalPesoNetoKg} Kg</p>
           </div>
         `,
         confirmButtonText: 'Descargar Acta PDF',

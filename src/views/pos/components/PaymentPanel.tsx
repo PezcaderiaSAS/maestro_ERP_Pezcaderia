@@ -18,6 +18,7 @@ import { NumericFormat } from 'react-number-format';
 import { Button } from '../../../components/ui/Button';
 import Swal from 'sweetalert2';
 import { usePOSPrinter } from '../../../hooks/usePOSPrinter';
+import { focusPosSearchInput } from '../../../services/productSearchService';
 import type { LineaVenta } from '../../../types/pos.types';
 import type { ClientePOS } from '../../../hooks/usePOSCart';
 import {
@@ -337,10 +338,7 @@ export const PaymentPanel: React.FC<PaymentPanelProps> = ({
         }
 
         // Regla del Niño de 12 Años: Retorno inmediato de foco al buscador para la siguiente venta
-        const searchInput = document.getElementById('pos-product-search-input');
-        if (searchInput) {
-          searchInput.focus();
-        }
+        focusPosSearchInput();
       }
     } catch (err) {
       console.error('Error durante el cobro:', err);

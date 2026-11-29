@@ -7,13 +7,14 @@ import {
   ShieldCheck,
   CheckCircle,
   Clock,
-  Sparkles,
 } from 'lucide-react';
 import { useAppStore } from '../../../store/useAppStore';
 import { useOrderStore } from '../../../store/useOrderStore';
 import { useInventoryStore } from '../../../store/useInventoryStore';
-import { cashService } from '../../../services/cashService';
+import { cashService, calcularResumenContableTurno } from '../../../services/cashService';
 import { AppRouteId } from '../../../routes/AppRoute';
+import { useAuthStore } from '../../../store/useAuthStore';
+import { getTenantConfig } from '../../../config/tenantConfig';
 
 export interface ExecutiveTrafficLightWidgetProps {
   cajaDisponibleOverride?: number;
@@ -21,6 +22,11 @@ export interface ExecutiveTrafficLightWidgetProps {
   pedidosEnRutaOverride?: number;
   stockCriticoOverride?: number;
   onNavigate?: (route: AppRouteId) => void;
+}
+
+function formatMontoCOP(valor: number): string {
+  const limpio = Math.abs(valor) < 0.005 ? 0 : Math.round(valor);
+  return `$${limpio.toLocaleString('es-CO')}`;
 }
 
 export function ExecutiveTrafficLightWidget({
@@ -31,9 +37,12 @@ export function ExecutiveTrafficLightWidget({
   onNavigate,
 }: ExecutiveTrafficLightWidgetProps) {
   const setCurrentView = useAppStore((s) => s.setCurrentView);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
   const quotations = useOrderStore((s) => s.quotations);
   const products = useInventoryStore((s) => s.products);
   const stock = useInventoryStore((s) => s.stock);
+
+  const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
 
   const handleNavigate = (route: AppRouteId) => {
     if (onNavigate) {
@@ -43,21 +52,55 @@ export function ExecutiveTrafficLightWidget({
     }
   };
 
-  // 1. Cálculo de Caja Disponible
-  const cajaDisponible = useMemo(() => {
-    if (cajaDisponibleOverride !== undefined) {
-      return cajaDisponibleOverride;
-    }
+  // 1. Cálculo y Conciliación de Caja Disponible (Base + Ventas - Egresos)
+  const { cajaDisponible, baseInicial, ventasTurno, egresosTurno } = useMemo(() => {
     try {
       const turnos = cashService.getTurnos();
       const turnoActivo = turnos.find((t) => t.estado === 'ABIERTO');
       if (turnoActivo) {
-        return turnoActivo.saldoTeoricoGlobal || turnoActivo.totalEfectivo || turnoActivo.baseInicial || 0;
+        const movimientos =
+          typeof cashService.getMovimientos === 'function'
+            ? cashService.getMovimientos(turnoActivo.id)
+            : [];
+        const resumen = calcularResumenContableTurno(turnoActivo, movimientos);
+        const saldoTurno =
+          turnoActivo.saldoTeoricoGlobal ||
+          turnoActivo.totalEfectivo ||
+          turnoActivo.baseInicial ||
+          resumen.saldoTeoricoEsperado ||
+          0;
+
+        if (movimientos.length > 0) {
+          return {
+            cajaDisponible: cajaDisponibleOverride !== undefined ? cajaDisponibleOverride : saldoTurno,
+            baseInicial: resumen.baseInicial,
+            ventasTurno: resumen.totalIngresos,
+            egresosTurno: resumen.totalEgresos,
+          };
+        }
+
+        const baseFallback = turnoActivo.baseInicial ?? 0;
+        const egresosFallback = 0;
+        const ventasFallback = Math.max(0, saldoTurno - baseFallback);
+
+        return {
+          cajaDisponible: cajaDisponibleOverride !== undefined ? cajaDisponibleOverride : saldoTurno,
+          baseInicial: baseFallback,
+          ventasTurno: ventasFallback,
+          egresosTurno: egresosFallback,
+        };
       }
     } catch {
       // Fallback seguro
     }
-    return 0;
+
+    const totalFallback = cajaDisponibleOverride !== undefined ? cajaDisponibleOverride : 0;
+    return {
+      cajaDisponible: totalFallback,
+      baseInicial: 0,
+      ventasTurno: totalFallback,
+      egresosTurno: 0,
+    };
   }, [cajaDisponibleOverride]);
 
   // 2. Cálculo de Pedidos Listos y En Ruta
@@ -110,24 +153,17 @@ export function ExecutiveTrafficLightWidget({
       {/* Cabecera del Semáforo */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 border-b border-white/10 pb-2">
         <div className="flex items-center gap-2">
-          <div className="p-1.5 bg-white/5 text-amber-400 rounded-lg border border-white/10 shadow-xs">
-            <Sparkles className="w-4 h-4 text-amber-400" />
+          <div className="p-1.5 bg-cyan-500/10 text-cyan-400 rounded-lg border border-cyan-500/20 shadow-xs">
+            <ShieldCheck className="w-4 h-4 text-cyan-400" />
           </div>
           <div>
             <h3 className="text-sm md:text-base font-black text-white tracking-tight m-0">
               Semáforo Operativo Ejecutivo
             </h3>
             <p className="text-[11px] text-slate-400 font-medium m-0">
-              Toma de decisiones en 1-toque bajo la Regla del Niño de 12 Años.
+              Monitoreo ejecutivo de caja, despachos e inventario en tiempo real.
             </p>
           </div>
-        </div>
-
-        <div className="flex items-center gap-2 self-start sm:self-center">
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            En Vivo
-          </span>
         </div>
       </div>
 
@@ -174,22 +210,27 @@ export function ExecutiveTrafficLightWidget({
                 </span>
               </div>
             </div>
-
-            <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
           </div>
 
           <div className="my-2">
-            <div className="text-xl sm:text-2xl font-black font-mono text-white tracking-tight">
-              ${cajaDisponible.toLocaleString('es-CO')}
+            <div className="text-xl sm:text-2xl font-black font-sans tabular-nums text-white tracking-tight">
+              {formatMontoCOP(cajaDisponible)}
             </div>
-            <span className="text-[11px] text-slate-400 font-medium block">
-              Efectivo y bancos en turno activo
+            <span
+              data-testid="caja-disponible-desglose"
+              className="text-[11px] text-slate-400 font-medium font-sans tabular-nums block truncate"
+              title={`Base: ${formatMontoCOP(baseInicial)} · Ventas: ${formatMontoCOP(ventasTurno)} · Egresos: ${formatMontoCOP(egresosTurno)}`}
+            >
+              Base: {formatMontoCOP(baseInicial)} · Ventas: {formatMontoCOP(ventasTurno)} · Egresos: {formatMontoCOP(egresosTurno)}
             </span>
           </div>
 
-          <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-bold text-slate-300">
+          <div
+            data-testid="traffic-light-caja-cta"
+            className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-bold text-emerald-400 group-hover:underline"
+          >
             <span>Abrir Arqueo & Caja</span>
-            <span className="text-emerald-400 group-hover:underline">Ir a Caja ➔</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform shrink-0" />
           </div>
         </button>
 
@@ -234,22 +275,23 @@ export function ExecutiveTrafficLightWidget({
                 </span>
               </div>
             </div>
-
-            <ArrowRight className="w-4 h-4 text-slate-500 group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
           </div>
 
           <div className="my-2">
-            <div className="text-xl sm:text-2xl font-black font-mono text-white tracking-tight">
+            <div className="text-xl sm:text-2xl font-black font-sans tabular-nums text-white tracking-tight">
               {totalTransito} Pedidos
             </div>
-            <span className="text-[11px] text-slate-400 font-medium block">
-              {pedidosListos} listos en cava · {pedidosEnRuta} en furgón
+            <span className="text-[11px] text-slate-400 font-medium font-sans tabular-nums block">
+              {tenantCfg.labels.transitSummary(pedidosListos, pedidosEnRuta)}
             </span>
           </div>
 
-          <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-bold text-slate-300">
-            <span>Ver Tablero Táctil (3 Pasos)</span>
-            <span className="text-indigo-400 group-hover:underline">Ir a Despachos ➔</span>
+          <div
+            data-testid="traffic-light-despachos-cta"
+            className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-bold text-indigo-400 group-hover:underline"
+          >
+            <span>Ir a Despachos</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform shrink-0" />
           </div>
         </button>
 
@@ -281,7 +323,7 @@ export function ExecutiveTrafficLightWidget({
               </div>
               <div>
                 <span className="text-[11px] font-black uppercase tracking-wider text-slate-300 block">
-                  3. Stock en Cuarto Frío
+                  3. Stock en {tenantCfg.vertical === 'seafood' ? 'Cuarto Frío' : 'Bodega'}
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded ${
@@ -302,30 +344,29 @@ export function ExecutiveTrafficLightWidget({
                 </span>
               </div>
             </div>
-
-            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-white group-hover:translate-x-1 transition-all shrink-0" />
           </div>
 
           <div className="my-2">
-            <div className="text-xl sm:text-2xl font-black font-mono tracking-tight text-white">
+            <div className="text-xl sm:text-2xl font-black font-sans tabular-nums tracking-tight text-white">
               {stockCriticoCount > 0
                 ? `${stockCriticoCount} Productos Bajo Buffer`
                 : 'Sin Quiebres de Stock'}
             </div>
-            <span className="text-[11px] text-slate-300 font-medium block">
+            <span className="text-[11px] text-slate-300 font-medium font-sans block">
               {stockCriticoCount > 0
                 ? 'Requieren compra o traslado urgente'
                 : 'Inventario suficiente para operación'}
             </span>
           </div>
 
-          <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-bold text-slate-200">
-            <span>Inspeccionar Cuarto Frío</span>
-            <span
-              className={stockCriticoCount > 0 ? 'text-rose-300 group-hover:underline' : 'text-emerald-400 group-hover:underline'}
-            >
-              Ir a Inventario ➔
-            </span>
+          <div
+            data-testid="traffic-light-stock-cta"
+            className={`pt-2 border-t border-white/10 flex items-center justify-between text-[11px] font-bold group-hover:underline ${
+              stockCriticoCount > 0 ? 'text-rose-300' : 'text-emerald-400'
+            }`}
+          >
+            <span>Inspeccionar {tenantCfg.vertical === 'seafood' ? 'Cuarto Frío' : 'Bodega'}</span>
+            <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform shrink-0" />
           </div>
         </button>
       </div>

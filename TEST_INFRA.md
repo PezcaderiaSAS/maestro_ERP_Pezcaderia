@@ -82,3 +82,38 @@ npx playwright test tests/e2e/tier4-resilience.spec.ts
 # Execute Google Harness² Demo Suite
 python tools/harness2/run_harness2.py --demo
 ```
+
+---
+
+## 6. `SPEC-067` E2E Infrastructure (`ERP-UX-055` .. `ERP-UX-105`)
+
+**Updated**: 2026-11-28  
+**Coverage**: 21 Playwright E2E Tests across 4 specification files (`TASK-067-52` .. `TASK-067-55`) + Central Fixture Module
+
+### 6.1 `SPEC-067` Fixture Module (`tests/e2e/fixtures/spec067Fixtures.ts`)
+- **`bootAppWithSeed(page, options)`**: Pre-seeds `localStorage` deterministically via `addInitScript` guarded by `sessionStorage.__SPEC067_INIT_APPLIED__` (preserving in-session live mutations such as quick supplier creation, tenant switching, and order cancellation), sets target desktop (`1366x768`, `1280x720`) or mobile (`375x812`) viewport, navigates to `hashRoute`, and waits up to `75,000ms` for the SPA shell (`main, header, aside, #enterprise-sidebar, [data-testid="rbac-403-view"]`).
+- **`consoleErrorMonitor` (Scoped Network/Console Gate)**: Captures `console.error`, `pageerror`, and any `http://localhost:3000` HTTP `>= 400` response (`page.on('response')`). Does **not** globally suppress `Failed to load resource`—ignores only known external/optional offline resources (`sentry`, `logrocket`, `favicon.ico`, `fonts.googleapis.com`, `fonts.gstatic.com`, `supabase.co`).
+- **`buildLargeSeafoodCatalog(extraCount = 5500)`**: Generates `5,519` seafood SKUs (`19` `INITIAL_PRODUCTS` + `VIRT-SEA-0001..5500`) to test virtualized DOM windowing without truncation.
+- **`assertNoHorizontalOverflow(page, tolerance = 2)`**: Enforces `scrollWidth <= clientWidth + tolerance` on desktop and mobile `375x812`.
+
+### 6.2 `SPEC-067` Specification Files & Tiers 1–4 Mapping
+
+| Task ID | Specification File | Tests | Tiers Covered | Verified Scope |
+| :--- | :--- | :---: | :---: | :--- |
+| **TASK-067-52** | `tests/e2e/spec067-sidebar-shell.spec.ts` | **8** | Tiers 1–4 | Expanded desktop (`w-64`), rail collapse (`w-16`), `Ctrl+B`, tooltip opacity `> 0.9` + `boundingBox()`, 6-domain exclusive accordion (`pl-5`, no truncation), `#0EA5E9` `4px` active border + translucent `rgba(...)` bg, `stroke-width="1.5"`, `1280x720` sticky footer + `navScroll` overflow, `cajero` RBAC 403 (`#/nomina`, `#/finanzas/nomina`, `#/ventas_b2b`, `#/compras_muelle`), `tenant-01 -> tenant-03` switch (`Ferretería Josase`, `0` `.lucide-sparkles`, no `GOD_MODE`), Topbar `Compras & Logística` / `Operaciones & WMS` breadcrumbs & `0` POS buttons on 6 logistics/WMS routes, full keyboard nav (`Tab`, `Space`, `ArrowDown`, `ArrowUp`, `Home`, `End`, `Enter`), and `375x812` mobile drawer + backdrop + `0` overflow. |
+| **TASK-067-53** | `tests/e2e/spec067-b2b-deadends.spec.ts` | **6** | Tiers 1–4 | Multi-tenant isolation (`cli-josase-*` / `HERR-TALADRO-750W` / `CEMENTO-ARGOS-50K` / `CONTRATISTA` / `entrega en obra`) across `#/ventas_b2b` (Steps 1–2) AND `#/precios` (`QuoteWizardStep1` `<select><option>`, `Catálogo`, `Gestor de Precios`, `Mesa B2B POS (SPEC-040)` + modal inputs/options/placeholder, `Simulador Multicanal`), 3 Catch Weight modes (`47.500` COP subtotal verification), repricing across `RESTAURANTE` / `MAYORISTA` / `POS` / `ESPECIAL`, `position: sticky` footer, `createPortal` (`document.body` parent), Dark Glass (`0` `.bg-white`, `0` `$$`, `tabular-nums`), Step 3 blocked Toast + `cursor-not-allowed`, `5,519`-SKU virtualization (`scrollHeight >= 300,000`, `<= 30` DOM cards, SKU scroll delta, `VIRT-SEA-5500` search `< 1500ms`), `[Cancelar Pedido]` modal + unmount cleanup, `0` / `501` / `500` oversell boundary validation against `stock neto 500 kg` (`stockReserved = 0`; non-zero `stockReserved` deduction verified in Vitest `b2bPricingAndCatchWeight.test.ts`), and `375x812` mobile 3-step flow (`0` overflow). |
+| **TASK-067-54** | `tests/e2e/spec067-muelle-haccp.spec.ts` | **4** | Tiers 1–4 | Initial KPIs (`Pendiente`, `0,00 kg` `tabular-nums`), clean Topbar (`Compras & Logística`, `0` POS buttons), `hoy - 1` local date, supplier `(NIT: ...)` select + `readOnly` input, Stepper progress bar (`0% -> 50% -> 100%`) & WCAG AA contrast (`>= 4.5:1`), exact HACCP boundaries (`FRESCO` `4.0°C` vs `4.1°C`, `CONGELADO` `-18°C` vs `0°C`), supervisor PIN override (`0000` rejected vs `1234` + motivo), truck rejection (`btn-haccp-reject-truck`), `[+ Nuevo Proveedor]` preserving `2.5°C`, Step 2 `scrollTop === 0`, Step 3 liquidation updating KPIs (`$...`, non-zero kg), and `375x812` mobile (`0` overflow). |
+| **TASK-067-55** | `tests/e2e/spec067-alistamiento-despachos.spec.ts` | **3** | Tiers 1–4 | `Compras & Logística` breadcrumb, `0` POS buttons, `EmptyState` (`h3` title, `p` subtitle, `opacity: 0.5` icon, `>= 44px` CTAs) across Alistamiento and all 4 Despachos tabs, `bg-slate-600` neutral `0` badges (including when `Rutas en Curso` / `Rutas Liquidadas` are active at `0`), header button hierarchy (`>= 44px`, transparent outline `App Conductor PWA` vs solid `bg-sky-500` `+ Nueva Hoja de Ruta` without `bg-gradient-`), positive-data (`count > 0` with `bg-sky-500` active badge, hidden `EmptyState`, rendered order/manifest cards, Sidebar `activeRoutesCount = 1`), and `375x812` mobile (`0` overflow across Alistamiento and all 4 Despachos tabs). |
+
+### 6.3 `SPEC-067` Execution Commands & Pre-Warming Guidance
+- **Pre-warm Vite dev server (`localhost:3000`, `reuseExistingServer: true` in `playwright.config.ts`)** before running Playwright so cold ESM compilation (~439 modules + `src/index.css`) does not contend with parallel workers.
+- **Pass explicit spec filenames** on Windows PowerShell (PowerShell does not expand `spec067-*.spec.ts` for Playwright's regex filter):
+
+```powershell
+# Type-check gate
+npx tsc --noEmit
+
+# Full SPEC-067 Playwright E2E suite (21 tests across 4 files)
+npx playwright test spec067-sidebar-shell.spec.ts spec067-b2b-deadends.spec.ts spec067-muelle-haccp.spec.ts spec067-alistamiento-despachos.spec.ts --reporter=list
+```
+

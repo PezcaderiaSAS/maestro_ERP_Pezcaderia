@@ -19,10 +19,11 @@ import {
 import { superAdminService } from '../services/superAdminService';
 import { ferreteriaJosaseService } from '../services/ferreteriaJosaseService';
 import { useSuperAdminStore } from './useSuperAdminStore';
-import { useInventoryStore } from './useInventoryStore';
 import * as localDb from '../services/localDb';
 import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
 import { getSupabaseClient } from '../lib/supabase';
+import { assertAdminClientPermission } from '../utils/clientRbacGuard';
+import { getTenantConfig } from '../config/tenantConfig';
 
 /**
  * Traduce el rol RBAC granular de SPEC-035 al UserRole operativo canónico de useAppStore
@@ -53,11 +54,8 @@ export interface AuthState {
   error: string | null;
   tenantInvitations: TenantInvitation[];
   isTenantSelectorOpen: boolean;
-  isSwitchingCatalog: boolean;
-  targetCatalogName: string | null;
 
   // Acciones
-  setSwitchingCatalog: (isSwitching: boolean, targetName?: string | null) => void;
   setSession: (session: {
     status: AuthStateStatus;
     user?: AuthUserProfile | null;
@@ -147,10 +145,6 @@ export const useAuthStore = create<AuthState>()(
     error: null,
     tenantInvitations: [],
     isTenantSelectorOpen: false,
-    isSwitchingCatalog: false,
-    targetCatalogName: null,
-    setSwitchingCatalog: (isSwitching: boolean, targetName: string | null = null) =>
-      set({ isSwitchingCatalog: isSwitching, targetCatalogName: targetName }),
 
     setSession: (session) => {
       const user = session.user || session.currentUser || null;
@@ -598,6 +592,17 @@ export const useAuthStore = create<AuthState>()(
     },
 
     switchTenant: (tenantInput, options?: { syncStores?: boolean }) => {
+      const perm = assertAdminClientPermission(
+        'SWITCH_TENANT',
+        useAppStore.getState().userRole,
+        get().currentUser?.rol
+      );
+      if (!perm.allowed) {
+        set({ error: perm.error || 'HTTP 403 Forbidden', isTenantSelectorOpen: false });
+        return;
+      }
+
+      const tenantRubro = (tenantInput as any).rubro;
       const normTenant: TenantData = {
         id: tenantInput.id,
         razonSocial: tenantInput.razonSocial || (tenantInput as any).nombre || 'Empresa',
@@ -606,6 +611,7 @@ export const useAuthStore = create<AuthState>()(
         direccion: tenantInput.direccion,
         telefono: tenantInput.telefono || '',
         regimenTributario: tenantInput.regimenTributario || 'COMUN',
+        rubro: tenantRubro,
         activo: tenantInput.activo ?? true,
         createdAt: tenantInput.createdAt || new Date().toISOString(),
       };
@@ -625,49 +631,25 @@ export const useAuthStore = create<AuthState>()(
       };
       localDb.save(STORAGE_KEY, sessionData);
 
-      const isSwitchingToJosase =
-        normTenant.id === 'tenant-03' ||
-        normTenant.razonSocial?.toLowerCase().includes('josase') ||
-        (normTenant as any).nombre?.toLowerCase().includes('josase');
-      const targetName = isSwitchingToJosase
-        ? 'Ferretería & Eléctricos Josase S.A.S.'
-        : 'La Pezcadería del Mar S.A.S.';
-
-      const currentTenant = get().activeTenant;
-      const isDifferentTenant = currentTenant ? currentTenant.id !== normTenant.id : true;
-      const shouldSyncStores = Boolean(options?.syncStores && isDifferentTenant);
-
-      // Desmontaje inmediato de productos al cambiar de empresa con sincronización activa (R1)
-      if (shouldSyncStores) {
-        useInventoryStore.setState({
-          isSwitchingCatalog: true,
-          targetCatalogName: targetName,
-          products: [],
-          productsCatalog: [],
-        });
-      }
-
       set({
         activeTenant: normTenant,
         currentUser: updatedUser,
         isTenantSelectorOpen: false,
-        ...(shouldSyncStores
-          ? {
-              isSwitchingCatalog: true,
-              targetCatalogName: targetName,
-            }
-          : {}),
       });
 
       useSuperAdminStore.getState().selectTenant(normTenant.id);
 
-      if (shouldSyncStores) {
-        if (normTenant.id === 'tenant-03') {
+      if (options?.syncStores) {
+        const tenantCfg = getTenantConfig(normTenant.id, tenantRubro);
+        if (tenantCfg.vertical === 'hardware') {
           ferreteriaJosaseService.applyToStores().catch((err) => {
             console.error('Error sincronizando stores de Ferretería Josase:', err);
           });
-        } else if (normTenant.id === 'tenant-01') {
-          ferreteriaJosaseService.restorePezcaderiaStores().catch((err) => {
+        } else if (
+          tenantCfg.vertical === 'seafood' ||
+          normTenant.id.toLowerCase().includes('seafood')
+        ) {
+          ferreteriaJosaseService.restorePezcaderiaStores('admin', normTenant.id).catch((err) => {
             console.error('Error restaurando stores de La Pezcadería:', err);
           });
         }

@@ -2,6 +2,7 @@ import React from 'react';
 import { X, Search, Check } from 'lucide-react';
 import Swal from 'sweetalert2';
 import type { Product } from '../../../types/erp.types';
+import { differentialPricingService } from '../../../services/differentialPricingService';
 
 export interface ProductLineState {
   product: Product | null;
@@ -50,9 +51,9 @@ export const ProductLineModal: React.FC<ProductLineModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!currentProductLine.product) {
-      Swal.fire({
+      await Swal.fire({
         icon: 'warning',
         title: 'Producto Requerido',
         text: 'Debe seleccionar un producto.',
@@ -61,11 +62,69 @@ export const ProductLineModal: React.FC<ProductLineModalProps> = ({
       return;
     }
 
+    const qty = Number(currentProductLine.cantidad) || 0;
+    if (qty <= 0) {
+      await Swal.fire({
+        icon: 'error',
+        title: 'Cantidad Inválida',
+        text: 'La cantidad debe ser mayor a 0.',
+        confirmButtonColor: 'var(--primary-color)',
+      });
+      return;
+    }
+
+    const discount = Number(currentProductLine.descuento) || 0;
+    const rawOverride = currentProductLine.precioOverride;
+    const parsedOverride = Number(rawOverride);
+    const hasExplicitOverride = rawOverride !== '' && Number.isFinite(parsedOverride);
+    const effectiveBasePrice = hasExplicitOverride
+      ? parsedOverride
+      : getProductPriceByClientType(currentProductLine.product);
+
+    const calc = differentialPricingService.calcularPrecioItem({
+      producto: {
+        ...currentProductLine.product,
+        precio_venta_pos: effectiveBasePrice,
+        precioDetal: effectiveBasePrice,
+        precio_venta_mayorista: 0,
+        precioMayorista: 0,
+      },
+      cantidad: qty,
+      descuentoManualPct: discount,
+    });
+
+    if (!currentProductLine.esDevolucion && (calc.precioBloqueado || calc.precioUnitarioFinal <= 0)) {
+      await Swal.fire({
+        icon: 'error',
+        title: 'Precio Bloqueado ($0)',
+        text: 'No se permite agregar líneas con precio unitario menor o igual a $0.',
+        confirmButtonColor: 'var(--primary-color)',
+      });
+      return;
+    }
+
+    if (!currentProductLine.esDevolucion && calc.violaMargenMinimo) {
+      const confirmMargin = await Swal.fire({
+        icon: 'warning',
+        title: 'Alerta de Margen Mínimo',
+        text:
+          calc.alertaMargen ||
+          'El precio configurado está por debajo del margen mínimo permitido. ¿Desea autorizar esta línea?',
+        showCancelButton: true,
+        confirmButtonText: 'Autorizar y Continuar',
+        cancelButtonText: 'Corregir Precio',
+        confirmButtonColor: '#F59E0B',
+      });
+      if (!confirmMargin.isConfirmed) {
+        return;
+      }
+    }
+
     onSaveLine({
       product: currentProductLine.product,
-      cantidad: Number(currentProductLine.cantidad) || 0,
-      descuento: Number(currentProductLine.descuento) || 0,
-      precioOverride: Number(currentProductLine.precioOverride) || 0,
+      cantidad: qty,
+      descuento: discount,
+      precioOverride: parsedOverride || 0,
       detalle: currentProductLine.detalle,
       listo: currentProductLine.listo,
       esDevolucion: currentProductLine.esDevolucion,

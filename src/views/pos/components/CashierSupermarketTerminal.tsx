@@ -163,7 +163,7 @@ export const CashierSupermarketTerminal: React.FC<CashierSupermarketTerminalProp
           <input
             ref={searchInputRef}
             type="text"
-            placeholder="Buscar comanda por turno, cliente o vendedor... [F6]"
+            placeholder="Buscar comanda por turno, cliente o vendedor... (F6)"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-9 pr-8 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/60 text-sm text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-400"
@@ -191,7 +191,9 @@ export const CashierSupermarketTerminal: React.FC<CashierSupermarketTerminalProp
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700/60 transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">[F5]</span>
+              <kbd className="hidden sm:inline-block px-1 py-0.5 text-[10px] font-mono bg-white/10 border border-white/15 rounded text-slate-300 font-bold">
+                F5
+              </kbd>
             </button>
           )}
         </div>
@@ -301,30 +303,35 @@ export const CashierSupermarketTerminal: React.FC<CashierSupermarketTerminalProp
       {/* Pie de Página con Leyenda de Atajos de Teclado F1-F12 */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-slate-950/80 border-t border-slate-800 text-[11px] text-slate-400 select-none">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 font-mono text-slate-300 font-semibold">
-            F1 Ayuda
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-slate-300 font-semibold">
+            <kbd className="font-mono font-bold text-white">F1</kbd> Ayuda
           </span>
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 font-mono text-slate-300 font-semibold">
-            F2 Efectivo
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-slate-300 font-semibold">
+            <kbd className="font-mono font-bold text-white">F2</kbd> Efectivo
           </span>
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 font-mono text-slate-300 font-semibold">
-            F3 Datáfono
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-slate-300 font-semibold">
+            <kbd className="font-mono font-bold text-white">F3</kbd> Datáfono
           </span>
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 font-mono text-slate-300 font-semibold">
-            F4 QR
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-slate-300 font-semibold">
+            <kbd className="font-mono font-bold text-white">F4</kbd> QR
           </span>
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 font-mono text-slate-300 font-semibold">
-            F5 Refrescar
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-slate-300 font-semibold">
+            <kbd className="font-mono font-bold text-white">F5</kbd> Refrescar
           </span>
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 font-mono text-cyan-300 font-semibold">
-            F9 Dividido
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-cyan-300 font-semibold">
+            <kbd className="font-mono font-bold text-cyan-200">F9</kbd> Dividido
           </span>
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 font-mono text-emerald-300 font-bold">
-            F12 Cobrar
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/70 border border-emerald-700/60 text-emerald-300 font-bold">
+            <kbd className="font-mono font-bold text-emerald-200">F12</kbd> Cobrar
           </span>
         </div>
-        <div className="text-[11px] text-slate-500 font-mono hidden md:inline">
-          [↑ / ↓] Navegar | [Enter] Abrir
+        <div className="text-[11px] text-slate-500 hidden md:flex items-center gap-1">
+          <kbd className="px-1 py-0.5 font-mono rounded bg-slate-800 border border-slate-700 text-slate-300">↑</kbd>
+          <kbd className="px-1 py-0.5 font-mono rounded bg-slate-800 border border-slate-700 text-slate-300">↓</kbd>
+          <span>Navegar</span>
+          <span className="mx-1">·</span>
+          <kbd className="px-1 py-0.5 font-mono rounded bg-slate-800 border border-slate-700 text-slate-300">Enter</kbd>
+          <span>Abrir</span>
         </div>
       </div>
     </div>

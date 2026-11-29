@@ -1,14 +1,18 @@
 import React, { useState } from 'react';
 import { PackageSearch, Clock, ChevronRight, AlertTriangle } from 'lucide-react';
 import { useOrderStore } from '../../store/useOrderStore';
+import { useAppStore } from '../../store/useAppStore';
 import { Pedido } from '../../types/orders.types';
 import { FulfillmentChecklist } from './components/FulfillmentChecklist';
 import { useClientStore } from '../../store/useClientStore';
+import { EmptyState } from '../../components/ui/EmptyState';
 
 export const AlistamientoBodegaView: React.FC = () => {
   const { ventas } = useOrderStore();
+  const { setCurrentView } = useAppStore();
   const { getClienteById } = useClientStore();
   const [selectedOrder, setSelectedOrder] = useState<Pedido | null>(null);
+  const [, setRefreshTick] = useState(0);
 
   // Solo mostrar pedidos que necesitan alistamiento
   const pedidosPendientes = ventas.filter(
@@ -40,13 +44,28 @@ export const AlistamientoBodegaView: React.FC = () => {
       </div>
 
       {pedidosPendientes.length === 0 ? (
-        <div className="bg-slate-800/50 border border-slate-700 rounded-2xl p-12 text-center">
-          <div className="w-20 h-20 bg-slate-800 rounded-full flex items-center justify-center mx-auto mb-4 border border-slate-700">
-            <PackageSearch className="w-10 h-10 text-slate-500" />
-          </div>
-          <h3 className="text-xl font-bold text-white mb-2">No hay pedidos pendientes</h3>
-          <p className="text-slate-400">Todos los pedidos han sido alistados o no hay nuevos pedidos creados.</p>
-        </div>
+        <EmptyState
+          testId="alistamiento-empty-state"
+          icon={<PackageSearch className="w-8 h-8 text-slate-400" />}
+          title="No hay pedidos pendientes"
+          subtitle="Todos los pedidos han sido alistados o no hay nuevos pedidos creados."
+          primaryAction={{
+            label: 'Recargar',
+            testId: 'alistamiento-empty-reload-btn',
+            onClick: () => {
+              setRefreshTick((t) => t + 1);
+              window.dispatchEvent(new CustomEvent('orders-refresh-requested'));
+            },
+          }}
+          secondaryAction={{
+            label: 'Ver Despachos',
+            testId: 'alistamiento-empty-dispatches-btn',
+            onClick: () => {
+              setCurrentView('despachos');
+              window.location.hash = '#/despachos';
+            },
+          }}
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6">
           {pedidosPendientes.map(pedido => {

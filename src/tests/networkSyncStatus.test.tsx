@@ -35,9 +35,12 @@ describe('NetworkSyncStatusBadge Component', () => {
     useEventStore.setState({ syncQueue: [] });
   });
 
-  it('renderiza correctamente el badge en estado ONLINE', () => {
+  it('renderiza correctamente el micro-indicador sutil de 8px en estado ONLINE', () => {
     render(<NetworkSyncStatusBadge />);
-    expect(screen.getByText('ONLINE')).toBeInTheDocument();
+    const dot = screen.getByTestId('network-status-dot');
+    expect(dot).toBeInTheDocument();
+    expect(dot).toHaveClass('w-2', 'h-2', 'rounded-full', 'bg-emerald-500');
+    expect(screen.queryByText(/^\s*ONLINE\s*$/i)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Estado de sincronización: ONLINE/i)).toBeInTheDocument();
   });
 
@@ -61,7 +64,8 @@ describe('NetworkSyncStatusBadge Component', () => {
     // Disparar evento offline
     fireEvent(window, new Event('offline'));
 
-    expect(screen.getByText(/OFFLINE \(1\)/i)).toBeInTheDocument();
+    expect(screen.getByTestId('network-offline-pill')).toBeInTheDocument();
+    expect(screen.getByText(/Modo Offline \(1\)/i)).toBeInTheDocument();
   });
 
   it('abre el diálogo con detalles de conexión al hacer clic en el badge', async () => {

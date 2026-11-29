@@ -99,6 +99,13 @@ export interface DeliveryRouteRecord {
 }
 
 const STORAGE_KEY = 'delivery_route_manifests';
+export const DELIVERY_ROUTES_UPDATED_EVENT = 'delivery-routes-updated';
+
+function emitDeliveryRoutesUpdated() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(DELIVERY_ROUTES_UPDATED_EVENT));
+  }
+}
 
 export const deliveryRouteService = {
   /**
@@ -107,6 +114,15 @@ export const deliveryRouteService = {
   obtenerManifiestos(): DeliveryRouteRecord[] {
     const list = load<DeliveryRouteRecord[]>(STORAGE_KEY, []);
     return list.sort((a, b) => new Date(b.creadoEn).getTime() - new Date(a.creadoEn).getTime());
+  },
+
+  /**
+   * Cuenta manifiestos activos (PLANIFICADA o EN_RUTA) para el badge del Sidebar
+   */
+  obtenerConteoRutasActivas(): number {
+    return this.obtenerManifiestos().filter(
+      (m) => m.estado === 'PLANIFICADA' || m.estado === 'EN_RUTA'
+    ).length;
   },
 
   /**
@@ -200,6 +216,7 @@ export const deliveryRouteService = {
 
       manifiestos.unshift(nuevoManifiesto);
       save(STORAGE_KEY, manifiestos);
+      emitDeliveryRoutesUpdated();
 
       return { success: true, data: nuevoManifiesto };
     } catch (err: any) {
@@ -243,6 +260,7 @@ export const deliveryRouteService = {
       }
 
       save(STORAGE_KEY, manifiestos);
+      emitDeliveryRoutesUpdated();
       return { success: true, data: manifiesto };
     } catch (err: any) {
       return { success: false, error: err.message || 'Error al confirmar check-in de carga' };
@@ -261,6 +279,7 @@ export const deliveryRouteService = {
     manifiestos[idx].cargaVerificadaEnBodega = true;
     manifiestos[idx].salidaEn = new Date().toISOString();
     save(STORAGE_KEY, manifiestos);
+    emitDeliveryRoutesUpdated();
     return { success: true };
   },
 
@@ -293,6 +312,7 @@ export const deliveryRouteService = {
       }
 
       save(STORAGE_KEY, manifiestos);
+      emitDeliveryRoutesUpdated();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message || 'Error al registrar llegada en sitio' };
@@ -330,6 +350,7 @@ export const deliveryRouteService = {
       }
 
       save(STORAGE_KEY, manifiestos);
+      emitDeliveryRoutesUpdated();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message || 'Error al registrar incidencia' };
@@ -401,6 +422,7 @@ export const deliveryRouteService = {
       }
 
       save(STORAGE_KEY, manifiestos);
+      emitDeliveryRoutesUpdated();
       return { success: true };
     } catch (err: any) {
       return { success: false, error: err.message || 'Error al registrar entrega' };
@@ -426,6 +448,7 @@ export const deliveryRouteService = {
     manifiestos[idx].gastos.push(nuevoGasto);
     manifiestos[idx].totalGastosRuta += gasto.monto;
     save(STORAGE_KEY, manifiestos);
+    emitDeliveryRoutesUpdated();
     return { success: true };
   },
 
@@ -478,6 +501,7 @@ export const deliveryRouteService = {
       manifiesto.estado = 'EN_LIQUIDACION';
 
       save(STORAGE_KEY, manifiestos);
+      emitDeliveryRoutesUpdated();
       return { success: true, data: manifiesto };
     } catch (err: any) {
       return { success: false, error: err.message || 'Error al finalizar recorrido' };
@@ -624,6 +648,7 @@ export const deliveryRouteService = {
       }
 
       save(STORAGE_KEY, manifiestos);
+      emitDeliveryRoutesUpdated();
 
       // Sincronizar en Supabase si está disponible (resiliente ante falta de credenciales en tests/offline)
       try {

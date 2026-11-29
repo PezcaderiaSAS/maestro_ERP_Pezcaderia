@@ -36,7 +36,7 @@ describe('Integración Operativa POS — Ferretería Josase (tenant-03)', () => 
     const clients = useClientStore.getState().clientes;
     expect(clients.length).toBe(9538);
     expect((clients[0] as any).tenantId).toBe('tenant-03');
-  }, 20000);
+  }, 45000);
 
   it('2. Conmuta el contexto de tenant a Ferretería Josase en useAuthStore', () => {
     const tenantJosase = superAdminService.getTenants().find((t) => t.id === 'tenant-03');

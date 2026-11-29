@@ -15,6 +15,7 @@ interface CashierKanbanState {
   preventas: Prefactura[];
   filtroAsesorId: string | 'TODOS';
   preventaSeleccionada: Prefactura | null;
+  focusedPrefacturaId: string | null;
   isModalCobroOpen: boolean;
   isLoading: boolean;
   error: string | null;
@@ -28,6 +29,7 @@ interface CashierKanbanState {
   onRealtimeDelete: (event: RealtimePreventaEvent) => void;
 
   setFiltroAsesor: (asesorId: string | 'TODOS') => void;
+  setFocusedPrefacturaId: (id: string | null) => void;
   abrirModalCobro: (pref: Prefactura) => void;
   cerrarModalCobro: () => void;
   moverPreventaAColumna: (
@@ -35,6 +37,12 @@ interface CashierKanbanState {
     prefacturaId: string,
     nuevoEstado: EstadoPrefactura,
     cajeroId?: string
+  ) => Promise<boolean>;
+  anularPreventa: (
+    tenantId: string,
+    prefacturaId: string,
+    usuarioId: string,
+    motivo: string
   ) => Promise<boolean>;
   procesarCobro: (input: CobrarPrefacturaInput) => Promise<boolean>;
 }
@@ -48,6 +56,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
     preventas: [],
     filtroAsesorId: 'TODOS',
     preventaSeleccionada: null,
+    focusedPrefacturaId: null,
     isModalCobroOpen: false,
     isLoading: false,
     error: null,
@@ -192,6 +201,10 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
       set({ filtroAsesorId: asesorId });
     },
 
+    setFocusedPrefacturaId: (id: string | null) => {
+      set({ focusedPrefacturaId: id });
+    },
+
     abrirModalCobro: (pref: Prefactura) => {
       set({ preventaSeleccionada: pref, isModalCobroOpen: true });
     },
@@ -265,6 +278,46 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
       if (res.error) {
         set({ error: res.error });
       }
+      return false;
+    },
+
+    anularPreventa: async (
+      tenantId: string,
+      prefacturaId: string,
+      usuarioId: string,
+      motivo: string
+    ) => {
+      const res = await prefacturaService.cancelarPrefactura({
+        tenantId,
+        prefacturaId,
+        supervisorId: usuarioId,
+        motivo,
+      });
+
+      if (res.ok) {
+        const updated = res.prefactura;
+        if (updated) {
+          await supabaseRealtimePreventasService.broadcastEvent({
+            eventType: 'UPDATE_ESTADO_PREVENTA',
+            tenantId,
+            prefacturaId: updated.id,
+            codigoPreventa: updated.codigoPreventa,
+            vendedorId: updated.vendedorId,
+            vendedorNombre: updated.vendedorNombre,
+            terminalId: updated.terminalId,
+            cajeroId: updated.cajeroId,
+            cajeroNombre: updated.cajeroNombre,
+            estado: 'ANULADA',
+            total: updated.total,
+            itemsCount: updated.items.length,
+            timestamp: updated.updatedAt,
+          });
+        }
+        await get().cargarPreventas(tenantId);
+        return true;
+      }
+
+      set({ error: res.error || 'Error al anular preventa' });
       return false;
     },
 

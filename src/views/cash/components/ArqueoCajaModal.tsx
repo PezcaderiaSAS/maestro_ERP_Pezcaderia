@@ -7,6 +7,7 @@ import { evaluarDescuadreArqueo } from '../../../../packages/validation-schemas/
 import { useCashStore } from '../../../store/useCashStore';
 import { useInventoryStore } from '../../../store/useInventoryStore';
 import { useAppStore } from '../../../store/useAppStore';
+import { useAuthStore } from '../../../store/useAuthStore';
 import {
   Lock,
   Unlock,
@@ -40,8 +41,19 @@ interface ArqueoCajaModalProps {
 export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuccess, esAdmin: esAdminProp }: ArqueoCajaModalProps) {
   const { products } = useInventoryStore();
   const { isLoading } = useCashStore();
+  const currentUser = useAuthStore((s) => s.currentUser);
+  const currentAppRole = useAppStore((s) => s.userRole);
 
-  const esAdmin = esAdminProp ?? (usuarioId === 'admin' || usuarioId.toLowerCase().includes('admin') || usuarioId.toLowerCase().includes('gerente'));
+  const esAdmin = esAdminProp ?? (
+    usuarioId === 'admin' ||
+    usuarioId.toLowerCase().includes('admin') ||
+    usuarioId.toLowerCase().includes('gerente') ||
+    usuarioId.toLowerCase().includes('supervisor') ||
+    currentAppRole?.toLowerCase() === 'admin' ||
+    currentAppRole?.toLowerCase() === 'supervisor' ||
+    currentUser?.rol?.toLowerCase() === 'admin' ||
+    currentUser?.rol?.toLowerCase() === 'supervisor'
+  );
   // Por defecto, cajeros tienen arqueo ciego activado
   const [esModoArqueoCiego, setEsModoArqueoCiego] = useState<boolean>(!esAdmin);
 
@@ -533,39 +545,55 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
                 </div>
               </div>
 
-              {/* Semáforo de Tolerancia y Descuadre */}
-              <div
-                className={`p-4 rounded-2xl border-2 flex items-center justify-between ${
-                  esCuadreValido
-                    ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                    : 'bg-rose-50 border-rose-300 text-rose-900'
-                }`}
-              >
-                <div className="flex items-center gap-3">
-                  {esCuadreValido ? (
-                    <ShieldCheck size={28} className="text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertTriangle size={28} className="text-rose-600 shrink-0" />
-                  )}
+              {/* Semáforo de Tolerancia y Descuadre (Solo Supervisión/Admin) vs Banner Arqueo Ciego (Cajero) */}
+              {esModoArqueoCiego ? (
+                <div
+                  data-testid="banner-arqueo-ciego-info"
+                  className="p-4 rounded-2xl border-2 bg-amber-50 border-amber-300 text-amber-900 flex items-center gap-3"
+                >
+                  <EyeOff size={28} className="text-amber-600 shrink-0" />
                   <div>
                     <span className="text-sm font-black uppercase tracking-wide block">
-                      {esCuadreValido
-                        ? '✓ Cuadre Válido (Dentro de Tolerancia de $5.000 COP)'
-                        : '⚠ Descuadre Detectado Fuera de Tolerancia'}
+                      Arqueo Ciego Activo (Custodia y Auditoría)
                     </span>
                     <p className="text-xs font-medium opacity-80 mt-0.5 m-0">
-                      {esCuadreValido
-                        ? 'El cierre se encuentra cuadrado o con diferencia mínima de redondeo.'
-                        : 'El valor físico declarado difiere del saldo esperado. Se requiere justificación de auditoría.'}
+                      El total físico declarado ha sido registrado. La conciliación contra el saldo del sistema será realizada por Supervisión / Auditoría.
                     </p>
                   </div>
                 </div>
-                {!esModoArqueoCiego && (
+              ) : (
+                <div
+                  data-testid="semaforo-descuadre-admin"
+                  className={`p-4 rounded-2xl border-2 flex items-center justify-between ${
+                    esCuadreValido
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                      : 'bg-rose-50 border-rose-300 text-rose-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    {esCuadreValido ? (
+                      <ShieldCheck size={28} className="text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertTriangle size={28} className="text-rose-600 shrink-0" />
+                    )}
+                    <div>
+                      <span className="text-sm font-black uppercase tracking-wide block">
+                        {esCuadreValido
+                          ? '✓ Cuadre Válido (Dentro de Tolerancia de $5.000 COP)'
+                          : '⚠ Descuadre Detectado Fuera de Tolerancia'}
+                      </span>
+                      <p className="text-xs font-medium opacity-80 mt-0.5 m-0">
+                        {esCuadreValido
+                          ? 'El cierre se encuentra cuadrado o con diferencia mínima de redondeo.'
+                          : 'El valor físico declarado difiere del saldo esperado. Se requiere justificación de auditoría.'}
+                      </p>
+                    </div>
+                  </div>
                   <span className="font-mono text-xl font-black tabular-nums">
                     {diffTotal >= 0 ? '+' : ''}${diffTotal.toLocaleString('es-CO')}
                   </span>
-                )}
-              </div>
+                </div>
+              )}
 
               {/* Campo de Justificación si descuadrado */}
               {(!esModoArqueoCiego && requiereJustificacion) && (

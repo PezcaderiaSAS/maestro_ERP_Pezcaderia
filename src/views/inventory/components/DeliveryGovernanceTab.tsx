@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { deliveryRouteService } from '../../../services/deliveryRouteService';
+import { EmptyState } from '../../../components/ui/EmptyState';
 
 export const DeliveryGovernanceTab: React.FC = () => {
   const [filtroSLA, setFiltroSLA] = useState<string>('TODOS');
@@ -222,7 +223,7 @@ export const DeliveryGovernanceTab: React.FC = () => {
 
       {/* Filtros y Buscador */}
       <div className="p-4 rounded-2xl bg-slate-900/60 border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <Filter className="w-4 h-4 text-slate-400" />
           <span className="text-xs font-bold text-slate-300">Estatus SLA:</span>
           {['TODOS', 'A_TIEMPO', 'DEMORADO', 'ANTICIPADO'].map((s) => (
@@ -272,8 +273,21 @@ export const DeliveryGovernanceTab: React.FC = () => {
             <tbody className="divide-y divide-white/5">
               {registrosFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-400">
-                    No hay registros de auditoría que coincidan con los filtros seleccionados.
+                  <td colSpan={8} className="p-4">
+                    <EmptyState
+                      testId="otif-empty-state"
+                      icon={<Award className="w-8 h-8 text-slate-400" />}
+                      title="No hay registros de auditoría OTIF"
+                      subtitle="No hay registros de auditoría que coincidan con los filtros seleccionados."
+                      primaryAction={{
+                        label: 'Limpiar Filtros',
+                        testId: 'otif-empty-clear-filters-btn',
+                        onClick: () => {
+                          setFiltroSLA('TODOS');
+                          setSearchTerm('');
+                        },
+                      }}
+                    />
                   </td>
                 </tr>
               ) : (

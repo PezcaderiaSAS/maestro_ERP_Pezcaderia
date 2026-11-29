@@ -12,6 +12,8 @@ import {
   isValidAppRouteId,
   isRouteAllowedForRole,
   getRouteBreadcrumbs,
+  LOGISTICS_WMS_ROUTES,
+  isLogisticsOrWmsRoute,
 } from '../routes/AppRoute';
 import type { UserRole } from '../store/useAppStore';
 
@@ -163,6 +165,32 @@ describe('AppRoute — Arquitectura Central de Rutas SDD', () => {
       const kardexCrumbs = getRouteBreadcrumbs(AppRouteId.KARDEX);
       expect(kardexCrumbs.domain).toBe(RouteDomain.WMS);
       expect(kardexCrumbs.sub).toContain('Kardex Contable (NIIF)');
+    });
+
+    it('TASK-067-10 (ERP-UX-101): sincroniza breadcrumbDomain a "Compras & Logística" en las 5 rutas logísticas preservando RouteDomain', () => {
+      const logisticsRoutes = [
+        AppRouteId.DOCK_PURCHASES,
+        AppRouteId.SUPPLIERS,
+        AppRouteId.ORDER_PICKING,
+        AppRouteId.DISPATCHES,
+        AppRouteId.OTIF_DASHBOARD,
+      ];
+      for (const routeId of logisticsRoutes) {
+        expect(getRouteBreadcrumbs(routeId).domain).toBe('Compras & Logística');
+      }
+      expect(APP_ROUTES_METADATA[AppRouteId.ORDER_PICKING].domain).toBe(RouteDomain.WMS);
+      expect(APP_ROUTES_METADATA[AppRouteId.SUPPLIERS].domain).toBe(RouteDomain.ADMIN);
+    });
+
+    it('TASK-067-11 (ERP-UX-102): LOGISTICS_WMS_ROUTES e isLogisticsOrWmsRoute clasifican las 11 rutas logísticas/WMS', () => {
+      expect(LOGISTICS_WMS_ROUTES).toHaveLength(11);
+      for (const routeId of LOGISTICS_WMS_ROUTES) {
+        expect(isLogisticsOrWmsRoute(routeId)).toBe(true);
+      }
+      expect(isLogisticsOrWmsRoute(AppRouteId.POS)).toBe(false);
+      expect(isLogisticsOrWmsRoute(AppRouteId.DASHBOARD)).toBe(false);
+      expect(isLogisticsOrWmsRoute(AppRouteId.B2B_EXTERNAL_SALES)).toBe(false);
+      expect(isLogisticsOrWmsRoute(AppRouteId.CASH_DESK)).toBe(false);
     });
   });
 });

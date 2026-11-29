@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   type LucideIcon,
   ShoppingBag,
@@ -8,6 +8,7 @@ import {
   Scissors,
   Warehouse,
   Building2,
+  ChevronDown,
   PackageCheck,
   Truck,
   Snowflake,
@@ -23,18 +24,55 @@ import {
   PanelLeftOpen,
   Shield,
   LogOut,
-  Zap,
+  LayoutDashboard,
+  Briefcase,
+  UserCog,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 
 import { AppRouteId, type ERPViewKey } from '../../routes/AppRoute';
-import { MacWindowControls } from './components/MacWindowControls';
+import { useAuthStore } from '../../store/useAuthStore';
+import { useAppStore } from '../../store/useAppStore';
+import { getTenantConfig } from '../../config/tenantConfig';
+import { TenantDropdownPopover } from './TenantDropdownPopover';
+import { canPerformAdminClientAction } from '../../utils/clientRbacGuard';
+import {
+  getAllowedMenu,
+  getFooterAdminMenuItem,
+  resolveEffectiveRole,
+  type MenuIconKey,
+} from '../../services/menuService';
+
+const SIDEBAR_ICON_MAP: Record<MenuIconKey, LucideIcon> = {
+  ShoppingBag,
+  Layers,
+  Briefcase,
+  DollarSign,
+  Database,
+  Warehouse,
+  Scissors,
+  Snowflake,
+  Anchor,
+  ShoppingCart,
+  PackageCheck,
+  Truck,
+  BarChart3,
+  Users,
+  PieChart,
+  Store,
+  Wallet,
+  BookOpen,
+  UserCog,
+  LayoutDashboard,
+  Shield,
+};
 
 export type { ERPViewKey };
 export { AppRouteId };
 
 interface NavItem {
   key: ERPViewKey;
+  activeKeys?: ERPViewKey[];
   label: string;
   icon: LucideIcon;
   badge?: number | string;
@@ -71,11 +109,19 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
   isOpen,
   onToggleOpen,
   userRole,
-  onChangeRole,
+  onChangeRole: _onChangeRole,
   pendingPrepCount = 0,
   activeRoutesCount = 0,
   onCloseSession,
 }) => {
+  const [isTenantSelectorOpen, setIsTenantSelectorOpen] = useState(false);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+  const authUser = useAuthStore((s) => s.currentUser);
+  const appUser = useAppStore((s) => s.currentUser);
+  const theme = useAppStore((s) => s.theme);
+  const isLightMode = theme === 'pezcaderia-light';
+  const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
+
   // Atajo de teclado: Ctrl+B o Cmd+B para alternar colapso/expansión
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -88,209 +134,69 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onToggleOpen]);
 
-  // Las 3 Categorías Canónicas en mayúsculas y alto tracking (SPEC-030)
-  const categories: NavCategory[] = [
-    {
-      id: 'menu',
-      title: 'MENU',
-      items: [
-        {
-          key: 'pos',
-          label: 'Punto de Venta (POS)',
-          icon: ShoppingBag,
-          testId: 'nav-pos',
-          roles: ['admin', 'vendedor', 'cajero', 'supervisor'],
-        },
-        {
-          key: AppRouteId.MOSTRADOR,
-          label: 'Venta Mostrador (Tabla)',
-          icon: Zap,
-          testId: 'nav-mostrador',
-          roles: ['admin', 'vendedor', 'cajero', 'supervisor'],
-        },
-        {
-          key: 'comandas_kanban',
-          label: 'Comandas & Preventas (Kanban)',
-          icon: Layers,
-          testId: 'nav-comandas-kanban',
-          roles: ['admin', 'vendedor', 'cajero', 'supervisor'],
-        },
-        {
-          key: 'ventas_b2b',
-          label: 'Ventas B2B Bodega',
-          icon: Store,
-          testId: 'nav-ventas-b2b',
-          roles: ['admin', 'vendedor', 'supervisor'],
-        },
-        {
-          key: 'compras_muelle',
-          label: 'Compras en Muelle',
-          icon: Anchor,
-          testId: 'nav-compras-muelle',
-          roles: ['admin', 'bodega', 'bodeguero'],
-        },
-        {
-          key: 'despiece',
-          label: 'Producción & Yield',
-          icon: Scissors,
-          testId: 'nav-despiece',
-          roles: ['admin', 'bodega', 'bodeguero'],
-        },
-      ],
-    },
-    {
-      id: 'operaciones',
-      title: 'OPERACIONES',
-      items: [
-        {
-          key: 'inventario',
-          label: 'Bodegas & WMS',
-          icon: Warehouse,
-          testId: 'nav-inventario',
-          roles: ['admin', 'bodega', 'bodeguero', 'supervisor'],
-        },
-        {
-          key: 'configuracion_bodegas',
-          label: 'Gestión de Bodegas',
-          icon: Building2,
-          testId: 'nav-config-bodegas',
-          roles: ['admin', 'bodega', 'bodeguero'],
-        },
-        {
-          key: 'alistamiento',
-          label: 'Alistamiento B2B',
-          icon: PackageCheck,
-          badge: pendingPrepCount > 0 ? pendingPrepCount : undefined,
-          badgeVariant: 'cyan',
-          testId: 'nav-alistamiento',
-          roles: ['admin', 'bodega', 'bodeguero'],
-        },
-        {
-          key: 'despachos',
-          label: 'Despachos & Rutas',
-          icon: Truck,
-          badge: activeRoutesCount > 0 ? activeRoutesCount : undefined,
-          badgeVariant: 'amber',
-          testId: 'nav-despachos',
-          roles: ['admin', 'bodega', 'bodeguero', 'supervisor'],
-        },
-        {
-          key: 'alquiler_cf',
-          label: 'Alquiler Cuarto Frío',
-          icon: Snowflake,
-          testId: 'nav-alquiler-cf',
-          roles: ['admin', 'bodega', 'bodeguero'],
-        },
-        {
-          key: 'compras',
-          label: 'Órdenes de Compra',
-          icon: ShoppingCart,
-          testId: 'nav-compras',
-          roles: ['admin', 'bodega', 'bodeguero'],
-        },
-        {
-          key: AppRouteId.OTIF_DASHBOARD,
-          label: 'Métricas OTIF & SLA',
-          icon: BarChart3,
-          testId: 'nav-metricas-otif',
-          roles: ['admin', 'supervisor', 'contador', 'administrativo'],
-        },
-      ],
-    },
-    {
-      id: 'general',
-      title: 'GENERAL',
-      items: [
-        {
-          key: 'caja',
-          label: 'Control de Cajas',
-          icon: Database,
-          testId: 'nav-caja',
-          roles: ['admin', 'cajero', 'supervisor', 'contador', 'administrativo'],
-        },
-        {
-          key: 'cartera',
-          label: 'Cartera & Cobranzas',
-          icon: Wallet,
-          testId: 'nav-cartera',
-          roles: ['admin', 'cajero', 'supervisor', 'contador', 'administrativo'],
-        },
-        {
-          key: 'contabilidad',
-          label: 'Contabilidad NIIF',
-          icon: BookOpen,
-          testId: 'nav-contabilidad',
-          roles: ['admin', 'contador', 'administrativo'],
-        },
-        {
-          key: 'rrhh',
-          label: 'Personal & Nómina',
-          icon: Users,
-          testId: 'nav-rrhh',
-          roles: ['admin', 'contador', 'administrativo'],
-        },
-        {
-          key: 'precios',
-          label: 'Cotizaciones B2B',
-          icon: DollarSign,
-          testId: 'nav-precios',
-          roles: ['admin', 'vendedor', 'contador', 'administrativo'],
-        },
-        {
-          key: 'clientes',
-          label: 'Directorio Clientes',
-          icon: Users,
-          testId: 'nav-clientes',
-          roles: ['admin', 'vendedor', 'supervisor'],
-        },
-        {
-          key: 'crm',
-          label: 'CRM Comercial',
-          icon: PieChart,
-          testId: 'nav-crm',
-          roles: ['admin', 'vendedor'],
-        },
-        {
-          key: AppRouteId.B2B_PORTAL,
-          label: 'Portal Clientes HORECA',
-          icon: Store,
-          testId: 'nav-portal-b2b',
-          roles: ['admin', 'vendedor'],
-        },
-        ...(userRole === 'admin'
-          ? [
-              {
-                key: AppRouteId.SUPERADMIN,
-                label: 'Master Super Admin',
-                icon: Shield,
-                badge: 'GOD',
-                badgeVariant: 'amber' as const,
-                testId: 'nav-superadmin',
-                roles: ['admin'],
-              },
-            ]
-          : []),
-      ],
-    },
-  ];
+  // Respeta el prop explícito userRole en tests unitarios o cae a authUser?.rol
+  const normalizedRole = resolveEffectiveRole(userRole, authUser?.rol);
+  const activeUserNombre =
+    (authUser as any)?.nombre ||
+    (authUser as any)?.name ||
+    (appUser as any)?.nombre ||
+    (appUser as any)?.name ||
+    '';
+  const activeUserRole = (authUser as any)?.rol || (appUser as any)?.rol || normalizedRole;
 
-  const normalizedRole = (userRole || 'admin').toLowerCase().trim();
+  // SSOT centralizado de 6 dominios, RBAC granular (9 roles) y aislamiento multi-tenant (TASK-067-03)
+  const visibleCategories: NavCategory[] = getAllowedMenu(normalizedRole, tenantCfg, {
+    includeFooterItems: false,
+  }).map((domain) => ({
+    id: domain.id,
+    title: domain.title,
+    items: domain.items.map((item) => ({
+      key: item.id as ERPViewKey,
+      activeKeys: item.activeKeys as ERPViewKey[] | undefined,
+      label: item.label,
+      icon: SIDEBAR_ICON_MAP[item.iconKey] || LayoutDashboard,
+      badge:
+        item.badgeKey === 'pendingPrepCount'
+          ? pendingPrepCount > 0
+            ? pendingPrepCount
+            : undefined
+          : item.badgeKey === 'activeRoutesCount'
+          ? activeRoutesCount > 0
+            ? activeRoutesCount
+            : undefined
+          : item.badgeText,
+      badgeVariant: item.badgeVariant,
+      testId: item.testId,
+    })),
+  }));
 
-  // Filtrar categorías e ítems según la matriz de roles RBAC
-  const visibleCategories = categories
-    .map((category) => {
-      const items = category.items.filter((item) => {
-        if (normalizedRole === 'admin') return true;
-        if (!item.roles || item.roles.length === 0) return true;
-        return (
-          item.roles.includes(normalizedRole) ||
-          (normalizedRole === 'bodeguero' && item.roles.includes('bodega')) ||
-          (normalizedRole === 'bodega' && item.roles.includes('bodeguero'))
-        );
-      });
-      return { ...category, items };
-    })
-    .filter((category) => category.items.length > 0);
+  const findDomainForView = (view: ERPViewKey, list: NavCategory[]): string => {
+    const matched = list.find((cat) =>
+      cat.items.some((item) => item.key === view || item.activeKeys?.includes(view))
+    );
+    return matched?.id || '';
+  };
+
+  const [openDomainId, setOpenDomainId] = useState<string>(
+    () => findDomainForView(currentView, visibleCategories) || visibleCategories[0]?.id || ''
+  );
+
+  useEffect(() => {
+    const domId = findDomainForView(currentView, visibleCategories);
+    if (domId) {
+      setOpenDomainId(domId);
+    }
+  }, [currentView]);
+
+  const activeOpenDomainId =
+    openDomainId && visibleCategories.some((c) => c.id === openDomainId)
+      ? openDomainId
+      : openDomainId === ''
+      ? ''
+      : visibleCategories[0]?.id || '';
+
+  const footerAdminItem = getFooterAdminMenuItem(normalizedRole, tenantCfg);
+  const isSuperAdminActive = currentView === AppRouteId.SUPERADMIN;
 
   return (
     <>
@@ -307,110 +213,238 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
       {/* Tarjeta Flotante Glassmorphism (SPEC-030 & SPEC-037: Rail Ultra-Compacto 64px con Leyes de UX) */}
       <aside
         id="enterprise-sidebar"
-        className={`fixed top-3 bottom-3 z-50 will-change-transform flex flex-col bg-slate-900/85 backdrop-blur-2xl border border-white/12 shadow-2xl shadow-black/60 rounded-3xl select-none transition-all duration-300 ease-in-out text-slate-300 ${
+        aria-label="Barra lateral de navegación"
+        className={`fixed top-3 bottom-3 z-50 will-change-transform flex flex-col backdrop-blur-2xl border rounded-3xl select-none transition-all duration-300 ease-in-out ${
+          isLightMode
+            ? 'bg-white/95 border-[var(--border-color)] shadow-xl text-slate-700'
+            : 'bg-slate-900/85 border-white/10 shadow-2xl shadow-black/60 text-slate-300'
+        } ${
           isOpen
             ? 'left-3 w-64 translate-x-0'
             : 'left-0 lg:left-3 w-16 -translate-x-full lg:translate-x-0 pointer-events-none lg:pointer-events-auto'
         }`}
       >
-        {/* Cabecera Superior con Controles macOS y Botón de Alternancia */}
+        {/* Cabecera Superior con Isotipo, Identidad Empresarial y Botón de Alternancia (TASK-066-29) */}
         <div
-          className={`flex items-center pt-4 pb-2 ${
+          className={`shrink-0 flex items-center pt-4 pb-2 ${
             isOpen ? 'justify-between px-4' : 'flex-col gap-2 px-1'
           }`}
         >
-          <MacWindowControls onToggleOpen={onToggleOpen} onCloseSession={onCloseSession} isAppLevel={true} />
+          {isOpen ? (
+            <div data-testid="sidebar-brand-header" className="flex items-center gap-2.5 min-w-0">
+              <div className="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-400 font-bold shrink-0 shadow-xs">
+                <span className="text-xs font-black tracking-tight">LP</span>
+              </div>
+              <div className="flex flex-col min-w-0">
+                <span className={`text-xs font-bold tracking-wide truncate ${isLightMode ? 'text-slate-900' : 'text-white'}`}>
+                  La Pezcadería ERP
+                </span>
+                <span className={`text-[10px] font-medium truncate ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
+                  {tenantCfg.displayName}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div
+              data-testid="sidebar-brand-header"
+              className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-400 font-bold shrink-0 shadow-xs"
+              title={`La Pezcadería ERP · ${tenantCfg.displayName}`}
+            >
+              <span className="text-xs font-black tracking-tight">LP</span>
+            </div>
+          )}
 
           {isOpen ? (
             <button
               onClick={onToggleOpen}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer shrink-0"
               title="Colapsar menú (Ctrl+B)"
               aria-label="Colapsar menú"
             >
-              <PanelLeftClose size={16} />
+              <PanelLeftClose size={16} strokeWidth={1.5} />
             </button>
           ) : (
             <button
               onClick={onToggleOpen}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors hidden lg:flex items-center justify-center cursor-pointer"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors hidden lg:flex items-center justify-center cursor-pointer shrink-0"
               title="Expandir menú (Ctrl+B)"
               aria-label="Expandir menú"
             >
-              <PanelLeftOpen size={16} />
+              <PanelLeftOpen size={16} strokeWidth={1.5} />
             </button>
           )}
         </div>
 
-        {/* Módulo de Usuario Superior (Directamente bajo los Controles macOS) */}
-        <div
-          data-testid="sidebar-user-header"
-          className={`mx-2 mb-3 p-2 rounded-2xl bg-white/5 border border-white/10 shadow-inner flex items-center gap-2.5 transition-all ${
-            !isOpen ? 'justify-center p-1 mx-1' : ''
-          }`}
-        >
-          <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-500 via-orange-600 to-red-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-md shadow-orange-500/20">
-            Yu
-          </div>
-          {isOpen && (
-            <div className="flex-1 min-w-0">
-              <span className="text-xs font-bold text-white block truncate leading-tight tracking-tight">
-                Yurgen Moreno
-              </span>
-              <select
-                value={userRole}
-                onChange={(e) => onChangeRole(e.target.value)}
-                className="w-full text-[10px] bg-transparent text-slate-300 font-medium border-0 p-0 outline-none cursor-pointer hover:text-red-400 transition-colors"
-                aria-label="Seleccionar rol de usuario"
+        {/* Selector de Empresa / Multi-Tenant en Header del Sidebar (TASK-066-03 & RBAC ERP-UX-040) */}
+        <div className={`relative shrink-0 ${isOpen ? 'mx-2 mb-2' : 'mx-1 mb-2 flex justify-center'}`}>
+          {canPerformAdminClientAction('SWITCH_TENANT', normalizedRole) ? (
+            <>
+              <button
+                type="button"
+                id="sidebar-btn-tenant-selector"
+                data-testid="sidebar-btn-tenant-selector"
+                onClick={() => setIsTenantSelectorOpen(!isTenantSelectorOpen)}
+                className={`w-full flex items-center rounded-2xl border transition-all cursor-pointer group active:scale-95 ${
+                  isOpen
+                    ? 'px-3 py-2 justify-between bg-cyan-500/10 hover:bg-cyan-500/20 border-cyan-500/30 text-cyan-300 hover:text-white shadow-xs'
+                    : 'p-2 justify-center bg-cyan-500/10 hover:bg-cyan-500/20 border-cyan-500/30 text-cyan-300'
+                }`}
+                title={`Empresa activa: ${activeTenant?.razonSocial || activeTenant?.nombre || 'La Pezcaderia SAS'}. Clic para conmutar empresa.`}
+                aria-label="Conmutador de Empresa Activa"
+                aria-expanded={isTenantSelectorOpen}
               >
-                <option value="admin" className="bg-slate-900 text-white">Super administrador</option>
-                <option value="vendedor" className="bg-slate-900 text-white">Vendedor Comercial</option>
-                <option value="cajero" className="bg-slate-900 text-white">Cajero Principal</option>
-                <option value="bodega" className="bg-slate-900 text-white">Jefe de Bodega</option>
-                <option value="supervisor" className="bg-slate-900 text-white">Supervisor</option>
-                <option value="contador" className="bg-slate-900 text-white">Contador</option>
-                <option value="administrativo" className="bg-slate-900 text-white">Administrativo</option>
-              </select>
+                <div className="flex items-center gap-2 min-w-0">
+                  <Building2 size={16} strokeWidth={1.5} className="text-cyan-400 shrink-0 group-hover:scale-110 transition-transform" />
+                  {isOpen && (
+                    <div className="flex flex-col text-left min-w-0">
+                      <span className="text-xs font-bold text-white truncate leading-tight">
+                        {activeTenant?.razonSocial || activeTenant?.nombre || 'La Pezcadería SAS'}
+                      </span>
+                      <span className="text-[10px] font-mono text-cyan-400/80 truncate">
+                        {activeTenant?.nit ? `NIT: ${activeTenant.nit}` : 'NIT: 901.888.777-4'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {isOpen && (
+                  <ChevronDown
+                    size={14}
+                    strokeWidth={1.5}
+                    className={`text-cyan-400/70 shrink-0 transition-transform duration-200 ${
+                      isTenantSelectorOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                )}
+              </button>
+
+              {/* Popover Flotante de Conmutación de Tenant */}
+              <TenantDropdownPopover
+                isOpen={isTenantSelectorOpen}
+                onClose={() => setIsTenantSelectorOpen(false)}
+                className={isOpen ? 'left-0 top-full mt-1.5' : 'left-full top-0 ml-2'}
+              />
+            </>
+          ) : (
+            <div
+              data-testid="sidebar-tenant-badge-readonly"
+              className={`w-full flex items-center rounded-2xl border border-white/10 bg-white/5 text-slate-300 select-none ${
+                isOpen ? 'px-3 py-2 justify-start gap-2' : 'p-2 justify-center'
+              }`}
+              title={`Empresa asignada: ${activeTenant?.razonSocial || activeTenant?.nombre || 'La Pezcaderia SAS'}`}
+            >
+              <Building2 size={16} strokeWidth={1.5} className="text-slate-400 shrink-0" />
+              {isOpen && (
+                <div className="flex flex-col text-left min-w-0">
+                  <span className="text-xs font-bold text-white truncate leading-tight">
+                    {activeTenant?.razonSocial || activeTenant?.nombre || 'La Pezcadería SAS'}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-400 truncate">
+                    {activeTenant?.nit ? `NIT: ${activeTenant.nit}` : 'NIT: 901.888.777-4'}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
 
-        {/* Lista de Navegación Categorizada */}
-        <div className={`flex-1 overflow-y-auto py-1 space-y-4 custom-scrollbar ${isOpen ? 'px-3' : 'px-1'}`}>
-          {visibleCategories.map((category) => (
-            <div key={category.id} className="space-y-1">
-              {/* Título de Categoría en Mayúsculas y Alto Tracking */}
+        {/* Lista de Navegación por 6 Dominios con Scroll Vertical Visible (CH-LAY-07 & TASK-067-09 Teclado) */}
+        <nav
+          data-testid="sidebar-nav-scroll"
+          aria-label="Navegación principal del ERP"
+          onKeyDown={(e) => {
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+            const visibleButtons = Array.from(
+              e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not([disabled])')
+            ).filter((btn) => !btn.closest('[hidden]'));
+            if (visibleButtons.length === 0) return;
+
+            const currentIndex = visibleButtons.indexOf(document.activeElement as HTMLButtonElement);
+            let nextIndex = 0;
+            if (e.key === 'ArrowDown') {
+              nextIndex = currentIndex === -1 ? 0 : (currentIndex + 1) % visibleButtons.length;
+            } else if (e.key === 'ArrowUp') {
+              nextIndex = currentIndex <= 0 ? visibleButtons.length - 1 : currentIndex - 1;
+            } else if (e.key === 'Home') {
+              nextIndex = 0;
+            } else if (e.key === 'End') {
+              nextIndex = visibleButtons.length - 1;
+            }
+
+            e.preventDefault();
+            visibleButtons[nextIndex]?.focus();
+          }}
+          className={`flex-1 min-h-0 overflow-y-auto overscroll-contain py-1 space-y-3 sidebar-visible-scroll ${isOpen ? 'px-3' : 'px-1'}`}
+        >
+          {visibleCategories.map((category) => {
+            const isExpanded = activeOpenDomainId === category.id;
+            return (
+            <div key={category.id} data-testid={`sidebar-domain-${category.id}`} className="space-y-1">
+              {/* Título de Categoría en Mayúsculas y Alto Tracking (Acordeón Excluyente TASK-067-02) */}
               {isOpen ? (
-                <div className="px-2 py-1 flex items-center justify-between text-[10px] font-extrabold tracking-widest text-slate-400 uppercase select-none">
+                <button
+                  type="button"
+                  data-testid={`sidebar-accordion-toggle-${category.id}`}
+                  aria-expanded={isExpanded}
+                  aria-controls={`sidebar-domain-panel-${category.id}`}
+                  onClick={() => setOpenDomainId(isExpanded ? '' : category.id)}
+                  className={`w-full px-2 py-1.5 rounded-lg flex items-center justify-between text-[10px] font-extrabold tracking-widest uppercase select-none transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    isLightMode
+                      ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                  }`}
+                >
                   <span>{category.title}</span>
-                  <span className="text-[9px] font-mono text-slate-400/80 bg-white/5 px-1.5 py-0.5 rounded-md border border-white/5">
-                    {category.items.length}
+                  <span className="flex items-center gap-1.5">
+                    <span className="text-[9px] font-mono text-slate-400/80 bg-white/5 px-1.5 py-0.5 rounded-md border border-white/5">
+                      {category.items.length}
+                    </span>
+                    <ChevronDown
+                      size={12}
+                      strokeWidth={1.5}
+                      className={`transition-transform duration-200 ${isExpanded ? 'rotate-0' : '-rotate-90'}`}
+                    />
                   </span>
-                </div>
+                </button>
               ) : (
                 <div className="h-px bg-white/10 my-2 mx-1" />
               )}
 
               {/* Lista de Ítems */}
-              <div className="space-y-1">
+              <div
+                id={`sidebar-domain-panel-${category.id}`}
+                hidden={isOpen && !isExpanded}
+                aria-hidden={isOpen && !isExpanded}
+                className={`space-y-1 ${isOpen ? 'pl-5' : ''}`}
+              >
                 {category.items.map((item) => {
-                  const isActive = currentView === item.key;
+                  const isActive = item.activeKeys
+                    ? item.activeKeys.includes(currentView)
+                    : currentView === item.key;
                   return (
                     <button
                       key={item.key}
                       data-testid={item.testId}
                       id={item.testId}
                       onClick={() => onSelectView(item.key)}
-                      className={`transition-all duration-200 cursor-pointer relative group flex items-center ${
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`transition-all duration-200 cursor-pointer relative group flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                         isOpen
                           ? `w-full h-9 gap-3 px-3 rounded-xl text-xs ${
                               isActive
-                                ? 'bg-red-600 text-white font-bold shadow-lg shadow-red-600/30'
-                                : 'text-slate-400 hover:text-white hover:bg-white/10 font-medium'
+                                ? isLightMode
+                                  ? 'border-l-4 border-l-[#0EA5E9] bg-sky-50 text-[#0369A1] font-bold border border-sky-300/60'
+                                  : 'border-l-4 border-l-[#0EA5E9] bg-sky-500/15 text-white font-bold border border-sky-400/25'
+                                : isLightMode
+                                ? 'border-l-4 border-l-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-100 font-medium'
+                                : 'border-l-4 border-l-transparent text-slate-300 hover:text-white hover:bg-white/10 font-medium'
                             }`
                           : `w-11 h-11 mx-auto justify-center rounded-2xl ${
                               isActive
-                                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
+                                ? isLightMode
+                                  ? 'border-l-4 border-l-[#0EA5E9] bg-sky-50 text-[#0369A1] border border-sky-300/60'
+                                  : 'border-l-4 border-l-[#0EA5E9] bg-sky-500/15 text-white border border-sky-400/25'
+                                : isLightMode
+                                ? 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
                                 : 'text-slate-400 hover:text-white hover:bg-white/10'
                             }`
                       }`}
@@ -419,8 +453,13 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
                     >
                       <item.icon
                         size={isOpen ? 16 : 18}
+                        strokeWidth={1.5}
                         className={`shrink-0 transition-transform group-hover:scale-110 ${
-                          isActive ? 'text-white' : 'text-slate-400 group-hover:text-white'
+                          isActive
+                            ? 'text-[#0EA5E9]'
+                            : isLightMode
+                            ? 'text-slate-600 group-hover:text-slate-900'
+                            : 'text-slate-400 group-hover:text-white'
                         }`}
                       />
 
@@ -431,7 +470,7 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
                         <span
                           className={`px-1.5 py-0.5 rounded-full text-[10px] font-black font-mono shrink-0 ${
                             isActive
-                              ? 'bg-white text-red-600'
+                              ? 'bg-white text-sky-600'
                               : 'bg-white/10 text-white border border-white/10'
                           }`}
                         >
@@ -441,7 +480,10 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
 
                       {/* Tooltip Flotante Translúcido (Progressive Disclosure en modo Rail 64px) */}
                       {!isOpen && (
-                        <div className="sidebar-tooltip opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 -translate-x-2 transition-all duration-150 absolute left-full ml-3 px-3 py-1.5 bg-slate-900/95 text-white border border-white/10 rounded-xl text-xs font-semibold whitespace-nowrap shadow-2xl shadow-black/80 z-50 flex items-center gap-2">
+                        <div
+                          role="tooltip"
+                          className="sidebar-tooltip opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 -translate-x-2 transition-all duration-150 absolute left-full ml-3 px-3 py-1.5 bg-slate-900/95 text-white border border-white/10 rounded-xl text-xs font-semibold whitespace-nowrap shadow-2xl shadow-black/80 z-50 flex items-center gap-2"
+                        >
                           <span>{item.label}</span>
                           {item.badge !== undefined && (
                             <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-white/20 text-white font-mono">
@@ -455,12 +497,81 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
                 })}
               </div>
             </div>
-          ))}
-        </div>
+            );
+          })}
+        </nav>
 
-        {/* Footer Glassmorphism */}
+        {/* Sticky Footer Glassmorphism (mt-auto TASK-067-07) */}
         {isOpen ? (
-          <div className="p-3 mx-3 mb-3 border-t border-white/10 text-[10px] text-slate-400 flex flex-col gap-2 font-medium">
+          <div
+            data-testid="sidebar-footer"
+            className={`mt-auto shrink-0 p-3 mx-3 mb-3 border-t text-[10px] flex flex-col gap-2 font-medium ${
+              isLightMode ? 'border-[var(--border-color)] text-slate-600' : 'border-white/10 text-slate-400'
+            }`}
+          >
+            {footerAdminItem && (
+              <button
+                type="button"
+                data-testid={footerAdminItem.testId}
+                id={footerAdminItem.testId}
+                onClick={() => onSelectView(footerAdminItem.id)}
+                aria-current={isSuperAdminActive ? 'page' : undefined}
+                title={footerAdminItem.label}
+                aria-label={footerAdminItem.label}
+                className={`w-full h-9 gap-2.5 px-3 rounded-xl text-xs flex items-center transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                  isSuperAdminActive
+                    ? isLightMode
+                      ? 'border-l-4 border-l-[#0EA5E9] bg-sky-50 text-[#0369A1] font-bold border border-sky-300/60'
+                      : 'border-l-4 border-l-[#0EA5E9] bg-sky-500/15 text-white font-bold border border-sky-400/25'
+                    : isLightMode
+                    ? 'border-l-4 border-l-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-100 font-medium'
+                    : 'border-l-4 border-l-transparent text-slate-300 hover:text-white hover:bg-white/10 font-medium'
+                }`}
+              >
+                <Shield
+                  size={16}
+                  strokeWidth={1.5}
+                  className={`shrink-0 ${
+                    isSuperAdminActive
+                      ? 'text-[#0EA5E9]'
+                      : isLightMode
+                      ? 'text-slate-600'
+                      : 'text-slate-400'
+                  }`}
+                />
+                <span className="truncate flex-1 text-left">{footerAdminItem.label}</span>
+                {footerAdminItem.badgeText && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black font-mono shrink-0 ${
+                      isSuperAdminActive
+                        ? 'bg-white text-sky-600'
+                        : isLightMode
+                        ? 'bg-slate-200 text-slate-700'
+                        : 'bg-white/10 text-white border border-white/10'
+                    }`}
+                  >
+                    {footerAdminItem.badgeText}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <div
+              data-testid="sidebar-footer-user"
+              className={`px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 border ${
+                isLightMode
+                  ? 'bg-slate-100/80 border-[var(--border-color)] text-slate-700'
+                  : 'bg-white/5 border-white/10 text-slate-300'
+              }`}
+            >
+              <span className="truncate text-[11px] font-semibold">
+                {activeUserNombre || 'Sesión Activa'}
+              </span>
+              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase bg-sky-500/15 text-sky-400 shrink-0">
+                {String(activeUserRole).toUpperCase()}
+              </span>
+            </div>
+
             <button
               type="button"
               id="sidebar-btn-logout"
@@ -487,21 +598,46 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
               className="w-full py-1.5 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 flex items-center justify-center gap-2 text-xs font-bold transition-all cursor-pointer active:scale-95"
               title="Cerrar sesión activa"
             >
-              <LogOut size={14} />
+              <LogOut size={14} strokeWidth={1.5} />
               <span>Cerrar Sesión</span>
             </button>
-            <div className="flex items-center justify-between">
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-sm shadow-emerald-400/50" />
-                Sistema Conectado
-              </span>
+            <div className="flex items-center justify-end">
               <span className="font-mono text-slate-400/80 font-bold">v3.2.0</span>
             </div>
           </div>
         ) : (
-          <div className="p-2 mb-2 flex flex-col items-center gap-2">
+          <div
+            data-testid="sidebar-footer"
+            className="mt-auto shrink-0 p-2 mb-2 flex flex-col items-center gap-2"
+          >
+            {footerAdminItem && (
+              <button
+                type="button"
+                data-testid={footerAdminItem.testId}
+                id={footerAdminItem.testId}
+                onClick={() => onSelectView(footerAdminItem.id)}
+                aria-current={isSuperAdminActive ? 'page' : undefined}
+                title={footerAdminItem.label}
+                aria-label={footerAdminItem.label}
+                className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
+                  isSuperAdminActive
+                    ? 'border-l-4 border-l-[#0EA5E9] bg-sky-500/15 text-[#0EA5E9] border border-sky-400/25'
+                    : 'text-slate-400 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Shield size={16} strokeWidth={1.5} />
+              </button>
+            )}
+            <div
+              data-testid="sidebar-footer-user"
+              title={activeUserNombre ? `${activeUserNombre} (${activeUserRole})` : `Rol: ${activeUserRole}`}
+              className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase bg-white/5 text-slate-300 border border-white/10"
+            >
+              {String(activeUserRole).slice(0, 3).toUpperCase()}
+            </div>
             <button
               type="button"
+              id="sidebar-btn-logout"
               onClick={() => {
                 Swal.fire({
                   title: '¿Cerrar sesión?',
@@ -525,12 +661,14 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
               className="w-8 h-8 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 flex items-center justify-center transition-all cursor-pointer"
               title="Cerrar Sesión"
             >
-              <LogOut size={14} />
+              <LogOut size={14} strokeWidth={1.5} />
             </button>
             <span
-              className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-sm shadow-emerald-400/50"
-              title="Sistema Conectado v3.2.0"
-            />
+              className="text-[9px] font-mono text-slate-500 font-bold"
+              title="La Pezcadería ERP v3.2.0"
+            >
+              v3.2
+            </span>
           </div>
         )}
       </aside>

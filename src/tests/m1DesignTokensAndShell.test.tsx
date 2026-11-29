@@ -77,7 +77,7 @@ describe('Milestone M1: Design Tokens, Light Mode & Shell Foundation', () => {
       expect(lightTheme?.label).toContain('Light');
     });
 
-    it('debe limitar el ancho de breadcrumbs a 100px y selector de tenant a 80px en móvil', () => {
+    it('debe limitar el ancho de breadcrumbs en móvil para evitar desbordamiento', () => {
       const { container } = render(
         <EnterpriseTopbar
           currentView="pos"
@@ -93,13 +93,11 @@ describe('Milestone M1: Design Tokens, Light Mode & Shell Foundation', () => {
       expect(breadcrumbSub.className).toContain('max-w-[100px]');
       expect(breadcrumbSub.className).toContain('truncate');
 
-      const tenantSelectorBtn = container.querySelector('#topbar-btn-tenant-selector');
-      expect(tenantSelectorBtn).toBeInTheDocument();
-      const tenantText = tenantSelectorBtn?.querySelector('span');
-      expect(tenantText?.className).toContain('max-w-[80px]');
+      const leftZone = container.querySelector('[data-testid="topbar-zone-left"]');
+      expect(leftZone).toBeInTheDocument();
     });
 
-    it('debe ocultar controles secundarios en pantallas móviles (< sm)', () => {
+    it('debe ocultar controles secundarios en pantallas móviles (< sm / < md)', () => {
       const { container } = render(
         <EnterpriseTopbar
           currentView="pos"
@@ -116,10 +114,11 @@ describe('Milestone M1: Design Tokens, Light Mode & Shell Foundation', () => {
       const themeSelectorWrapper = container.querySelector('.relative.hidden.sm\\:flex');
       expect(themeSelectorWrapper).toBeInTheDocument();
 
-      // Omnibox oculto en < sm
-      const omniboxBtn = screen.getByLabelText('Buscar');
-      expect(omniboxBtn.className).toContain('hidden');
-      expect(omniboxBtn.className).toContain('sm:flex');
+      // Omnibox oculto en móvil vía zona central
+      const centerZone = container.querySelector('[data-testid="topbar-zone-center"]');
+      expect(centerZone).toBeInTheDocument();
+      expect(centerZone?.className).toContain('hidden');
+      expect(centerZone?.className).toContain('md:flex');
     });
   });
 });

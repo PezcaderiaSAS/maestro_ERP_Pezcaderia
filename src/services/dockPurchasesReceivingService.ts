@@ -1,11 +1,46 @@
 import { load, save } from './localDb';
 import {
   calcularPesajeMuelleNeto,
-  calcularLiquidacionTotalMuelle
+  calcularLiquidacionTotalMuelle,
+  evaluarSemaforoTermico,
+  getActiveSupervisorPinsFromList,
+  EstadoSemaforoTermico,
+  TipoConservacionMuelle
 } from '../../packages/validation-schemas/src/dockPurchasesReceiving.schema';
 import { accountsPayableService, calcularFechaVencimiento } from './accountsPayableService';
 import { registrarLoteFEFO } from './inventoryService';
 import { cashService } from './cashService';
+import { useEmployeeStore } from '../store/useEmployeeStore';
+
+export interface HaccpAuditTrail {
+  estadoTermico: EstadoSemaforoTermico;
+  temperaturaCava: number;
+  tipoConservacion: TipoConservacionMuelle;
+  overrideAplicado: boolean;
+  supervisorOverrideCode?: string;
+  supervisorNombre?: string;
+  motivo?: string;
+  timestamp: string;
+}
+
+export interface RechazoTermicoInput {
+  proveedorId: string;
+  proveedorNombre: string;
+  proveedorNit?: string;
+  placaVehiculo: string;
+  conductorNombre?: string;
+  temperaturaCava: number;
+  tipoConservacion: TipoConservacionMuelle;
+  motivo: string;
+  usuarioId?: string;
+}
+
+export interface RechazoTermicoRegistro extends RechazoTermicoInput {
+  id: string;
+  estadoTermico: EstadoSemaforoTermico;
+  mensajeSanitario: string;
+  fechaRechazo: string;
+}
 
 export interface PartidaRecepcionInput {
   productoId: string;
@@ -28,13 +63,16 @@ export interface FinalizarRecepcionMuelleInput {
   conductorNombre: string;
   temperaturaCava: number;
   fechaFaena: string; // YYYY-MM-DD
-  tipoConservacion: 'FRESCO' | 'CONGELADO';
+  tipoConservacion: TipoConservacionMuelle;
   formaPago: 'CONTADO' | 'CREDITO' | 'TRANSFERENCIA';
   diasCredito?: number;
   bodegaDestinoId?: string;
   bodegaDestinoNombre?: string;
   usuarioId?: string;
   observaciones?: string;
+  supervisorOverrideCode?: string;
+  supervisorOverrideNombre?: string;
+  supervisorOverrideMotivo?: string;
   partidas: PartidaRecepcionInput[];
 }
 
@@ -56,6 +94,7 @@ export interface RecepcionMuelleResult {
   lotesGenerados: LoteGeneradoItem[];
   cuentaPorPagarId?: string;
   movimientoCajaId?: string;
+  haccpAuditTrail?: HaccpAuditTrail;
   createdAt: string;
 }
 
@@ -66,7 +105,7 @@ export interface RecepcionMuelleRegistro extends RecepcionMuelleResult {
   conductorNombre: string;
   temperaturaCava: number;
   fechaFaena: string;
-  tipoConservacion: 'FRESCO' | 'CONGELADO';
+  tipoConservacion: TipoConservacionMuelle;
   bodegaDestinoId: string;
   bodegaDestinoNombre: string;
   observaciones?: string;
@@ -75,6 +114,7 @@ export interface RecepcionMuelleRegistro extends RecepcionMuelleResult {
 // Fallback en memoria
 let inMemoryRecepciones: RecepcionMuelleRegistro[] = [];
 let hasInitializedMemory = false;
+let inMemoryRechazos: RechazoTermicoRegistro[] = [];
 
 function getStore(): RecepcionMuelleRegistro[] {
   try {
@@ -103,15 +143,50 @@ function persistStore(list: RecepcionMuelleRegistro[]): void {
   }
 }
 
+const REJECTIONS_STORAGE_KEY = 'pezcaderia_dock_thermal_rejections';
+
+function getRechazosStore(): RechazoTermicoRegistro[] {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(REJECTIONS_STORAGE_KEY);
+      if (raw) {
+        const list = JSON.parse(raw) as RechazoTermicoRegistro[];
+        if (Array.isArray(list)) {
+          inMemoryRechazos = list;
+          return list;
+        }
+      }
+    }
+  } catch {
+    // Continuar en memoria
+  }
+  return inMemoryRechazos;
+}
+
+function persistRechazosStore(list: RechazoTermicoRegistro[]): void {
+  inMemoryRechazos = [...list];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(REJECTIONS_STORAGE_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // Continuar en memoria
+  }
+}
+
 export const dockPurchasesReceivingService = {
   /**
    * Limpia datos en memoria para aislamiento de pruebas
    */
   limpiarEnMemoria(): void {
     inMemoryRecepciones = [];
+    inMemoryRechazos = [];
     hasInitializedMemory = false;
     try {
       save('dock_purchases', []);
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(REJECTIONS_STORAGE_KEY);
+      }
     } catch {
       // Ignorar en testing
     }
@@ -132,9 +207,49 @@ export const dockPurchasesReceivingService = {
   },
 
   /**
+   * Registra un rechazo sanitario HACCP en muelle
+   */
+  registrarRechazoTermico(input: RechazoTermicoInput): RechazoTermicoRegistro {
+    const semaforo = evaluarSemaforoTermico(input.temperaturaCava, input.tipoConservacion);
+    const registro: RechazoTermicoRegistro = {
+      ...input,
+      id: `REJ-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 5).toUpperCase()}`,
+      estadoTermico: semaforo.estado,
+      mensajeSanitario: semaforo.mensaje,
+      fechaRechazo: new Date().toISOString()
+    };
+    const actuales = getRechazosStore();
+    persistRechazosStore([registro, ...actuales]);
+    return registro;
+  },
+
+  /**
+   * Lista los rechazos térmicos HACCP registrados
+   */
+  obtenerRechazosTermicos(): RechazoTermicoRegistro[] {
+    return getRechazosStore();
+  },
+
+  /**
    * Orquestador transaccional que procesa la recepción completa en muelle
    */
   procesarRecepcionMuelle(input: FinalizarRecepcionMuelleInput): RecepcionMuelleResult {
+    const tipoConservacion = input.tipoConservacion ?? 'FRESCO';
+    const empleados = useEmployeeStore.getState().empleados;
+    const hasEmployees = empleados.length > 0;
+    const activeSupervisorPins = getActiveSupervisorPinsFromList(empleados).map((s) => s.pin);
+    const semaforo = evaluarSemaforoTermico(
+      input.temperaturaCava,
+      tipoConservacion,
+      input.supervisorOverrideCode,
+      activeSupervisorPins,
+      hasEmployees
+    );
+
+    if (!semaforo.permitido) {
+      throw new Error(`Bloqueo Sanitario HACCP: ${semaforo.mensaje}`);
+    }
+
     if (!input.partidas || input.partidas.length === 0) {
       throw new Error('Debe registrar al menos una partida de pesaje para finalizar la recepción.');
     }
@@ -177,7 +292,7 @@ export const dockPurchasesReceivingService = {
     const consecutivoMuelle = `REC-${fechaCompacta}-${consecutivo}`;
 
     // 4. Calcular días de vida útil según conservación
-    const diasVidaUtil = input.tipoConservacion === 'FRESCO' ? 8 : 180;
+    const diasVidaUtil = tipoConservacion === 'CONGELADO' ? 180 : 8;
     const fechaVencimientoCalculada = calcularFechaVencimiento(input.fechaFaena, diasVidaUtil);
 
     // 5. Generar Lotes FEFO y registrar en inventoryService
@@ -202,7 +317,7 @@ export const dockPurchasesReceivingService = {
         bodega_id: bodegaDestinoId,
         bodega_nombre: bodegaDestinoNombre,
         costo_compra_unitario: p.precioKgAcordado,
-        temperatura_almacenamiento: input.tipoConservacion === 'FRESCO' ? '0°C a 2°C' : '-18°C'
+        temperatura_almacenamiento: tipoConservacion === 'CONGELADO' ? '-18°C' : '0°C a 2°C'
       });
 
       lotesGenerados.push({
@@ -256,6 +371,17 @@ export const dockPurchasesReceivingService = {
       }
     }
 
+    const haccpAuditTrail: HaccpAuditTrail = {
+      estadoTermico: semaforo.estado,
+      temperaturaCava: input.temperaturaCava,
+      tipoConservacion,
+      overrideAplicado: Boolean(semaforo.requiereOverride && semaforo.permitido),
+      supervisorOverrideCode: semaforo.requiereOverride && semaforo.permitido ? input.supervisorOverrideCode : undefined,
+      supervisorNombre: semaforo.requiereOverride && semaforo.permitido ? input.supervisorOverrideNombre : undefined,
+      motivo: semaforo.requiereOverride && semaforo.permitido ? input.supervisorOverrideMotivo : undefined,
+      timestamp: new Date().toISOString()
+    };
+
     // 7. Persistir registro completo en historial de recepciones
     const registro: RecepcionMuelleRegistro = {
       consecutivoMuelle,
@@ -266,7 +392,7 @@ export const dockPurchasesReceivingService = {
       conductorNombre: input.conductorNombre,
       temperaturaCava: input.temperaturaCava,
       fechaFaena: input.fechaFaena,
-      tipoConservacion: input.tipoConservacion,
+      tipoConservacion,
       bodegaDestinoId,
       bodegaDestinoNombre,
       totalKilosNetos: liquidacion.totalKilosNetos,
@@ -275,6 +401,7 @@ export const dockPurchasesReceivingService = {
       lotesGenerados,
       cuentaPorPagarId,
       movimientoCajaId,
+      haccpAuditTrail,
       observaciones: input.observaciones,
       createdAt: new Date().toISOString()
     };
@@ -291,6 +418,7 @@ export const dockPurchasesReceivingService = {
       lotesGenerados,
       cuentaPorPagarId,
       movimientoCajaId,
+      haccpAuditTrail,
       createdAt: registro.createdAt
     };
   },

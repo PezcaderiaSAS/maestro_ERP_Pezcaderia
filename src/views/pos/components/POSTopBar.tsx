@@ -35,8 +35,8 @@ export const POSTopBar: React.FC<POSTopBarProps> = ({
     <div className="pos-top-bar flex flex-col gap-2 mb-2 shrink-0">
       {/* Fila Principal de Búsqueda, Código de Barras y Botón Crear Producto */}
       <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
-        {/* Búsqueda por Texto */}
-        <div className="flex-1 min-w-[180px] w-full lg:w-auto">
+        {/* Búsqueda por Texto (SPEC-066 / TASK-066-04: Ancho mínimo garantizado sin colapso horizontal) */}
+        <div className="flex-1 min-w-[180px] md:min-w-[320px] w-full lg:w-auto">
           <Input
             ref={searchRef}
             type="text"

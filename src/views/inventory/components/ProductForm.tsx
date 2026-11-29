@@ -123,7 +123,7 @@ export function ProductForm({
             }}
           >
             <RefreshCw size={16} className={isGeneratingImage ? "animate-spin" : ""} />
-            <span>✨ Generar con IA</span>
+            <span>Generar Imagen</span>
           </button>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>

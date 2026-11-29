@@ -18,6 +18,7 @@ export interface TenantData {
   direccion?: string;
   telefono: string;
   regimenTributario?: string;
+  rubro?: string;
   activo: boolean;
   createdAt: string;
 }

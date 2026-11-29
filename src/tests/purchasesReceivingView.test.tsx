@@ -3,7 +3,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PurchasesReceivingView } from '../views/purchases/PurchasesReceivingView';
 import { dockPurchasesReceivingService } from '../services/dockPurchasesReceivingService';
+import * as AppRouteModule from '../routes/AppRoute';
 import { AppRouteId, APP_ROUTES_METADATA, isRouteAllowedForRole } from '../routes/AppRoute';
+import { EnterpriseTopbar } from '../components/layout/EnterpriseTopbar';
 
 // Mock de SweetAlert2
 vi.mock('sweetalert2', () => ({
@@ -14,6 +16,7 @@ vi.mock('sweetalert2', () => ({
 
 describe('TASK-022-06: Vista Principal de Compras y Recepción en Muelle', () => {
   beforeEach(() => {
+    vi.restoreAllMocks();
     dockPurchasesReceivingService.limpiarEnMemoria();
   });
 
@@ -121,5 +124,86 @@ describe('TASK-022-06: Vista Principal de Compras y Recepción en Muelle', () =>
     expect(isRouteAllowedForRole(AppRouteId.DOCK_PURCHASES, 'bodega')).toBe(true);
     expect(isRouteAllowedForRole(AppRouteId.DOCK_PURCHASES, 'administrativo')).toBe(true);
     expect(isRouteAllowedForRole(AppRouteId.DOCK_PURCHASES, 'vendedor')).toBe(false);
+  });
+
+  it('5. TASK-067-40 (ERP-UX-092): Muestra "Pendiente" sin "$0" en TOTAL COMPRAS cuando hay recepción activa sin liquidar', () => {
+    render(<PurchasesReceivingView />);
+
+    const kpiTotal = screen.getByTestId('kpi-total-compras');
+    expect(kpiTotal.textContent?.trim()).toBe('Pendiente');
+    expect(kpiTotal.textContent).not.toContain('$0');
+  });
+
+  it('6. TASK-067-46 (ERP-UX-100): Aplica tabular-nums en los 3 KPIs y formato colombiano 0,00 kg en KILOS NETOS', () => {
+    render(<PurchasesReceivingView />);
+
+    const kpiFurgones = screen.getByTestId('kpi-furgones-recibidos');
+    const kpiKilos = screen.getByTestId('kpi-kilos-netos');
+    const kpiTotal = screen.getByTestId('kpi-total-compras');
+
+    expect(kpiFurgones.className).toContain('tabular-nums');
+    expect(kpiKilos.className).toContain('tabular-nums');
+    expect(kpiTotal.className).toContain('tabular-nums');
+    expect(kpiKilos.textContent?.replace(/\s+/g, ' ').trim()).toBe('0,00 kg');
+  });
+
+  it('7. TASK-067-47 (ERP-UX-096): Mantiene layout limpio (w-full h-full flex-1 min-h-0) sin botones POS y valida coexistencia con Topbar logístico', () => {
+    render(<PurchasesReceivingView />);
+
+    const view = screen.getByTestId('purchases-receiving-view');
+    expect(view.className).toContain('w-full');
+    expect(view.className).toContain('h-full');
+    expect(view.className).toContain('flex-1');
+    expect(view.className).toContain('min-h-0');
+
+    expect(screen.queryByText(/Kanban Caja/i)).toBeNull();
+    expect(screen.queryByText(/Facturar POS/i)).toBeNull();
+
+    const maybeIsLogistics = (AppRouteModule as Record<string, unknown>).isLogisticsOrWmsRoute;
+    if (typeof maybeIsLogistics === 'function') {
+      render(
+        <EnterpriseTopbar
+          currentView={AppRouteId.DOCK_PURCHASES}
+          onNavigateHome={vi.fn()}
+          onNavigatePOS={vi.fn()}
+          onToggleSidebar={vi.fn()}
+          theme="pezcaderia-glass"
+          onToggleTheme={vi.fn()}
+        />
+      );
+      expect(screen.queryByTestId('topbar-btn-comandas-kanban')).toBeNull();
+      expect(screen.queryByTestId('topbar-btn-facturar-pos')).toBeNull();
+      expect(screen.getByTestId('topbar-breadcrumb-domain').textContent).toBe('Compras & Logística');
+    }
+  });
+
+  it('8. Alinea el badge de temperatura en tabla de historial con evaluarSemaforoTermico (5.0°C FRESCO -> bg-rose-50)', () => {
+    vi.spyOn(dockPurchasesReceivingService, 'obtenerHistorialRecepciones').mockReturnValue([
+      {
+        consecutivoMuelle: 'REC-20261126-0001',
+        proveedorId: 'prov-haccp-hist',
+        proveedorNombre: 'Pesquera Crítica S.A.S.',
+        proveedorNit: '900555444-2',
+        placaVehiculo: 'HAC-500',
+        conductorNombre: 'Juan Pérez',
+        temperaturaCava: 5.0,
+        fechaFaena: '2026-11-25',
+        tipoConservacion: 'FRESCO',
+        bodegaDestinoId: 'camara-1',
+        bodegaDestinoNombre: 'Cámara 1',
+        totalKilosNetos: 80,
+        totalCompraCOP: 1200000,
+        formaPago: 'CREDITO',
+        lotesGenerados: [],
+        createdAt: '2026-11-26T06:00:00'
+      }
+    ]);
+
+    render(<PurchasesReceivingView />);
+    fireEvent.click(screen.getByTestId('tab-historial-furgones'));
+
+    const tempBadge = screen.getByText('5°C');
+    expect(tempBadge.className).toContain('bg-rose-50');
+    expect(tempBadge.className).not.toContain('bg-amber-50');
   });
 });

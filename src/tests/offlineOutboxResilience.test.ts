@@ -447,7 +447,7 @@ describe('SPEC-021: TASK-021-01 - OutboxSyncService & Idempotencia', () => {
   });
 
   describe('5. Ergonomía Táctil en Topbar y POS Checkout (TASK-021-04)', () => {
-    it('NetworkSyncStatusBadge debe contar con área táctil >= 44px / 48px y alto contraste', async () => {
+    it('NetworkSyncStatusBadge debe renderizar micro-indicador online accesible en Topbar (TASK-021-04 / SPEC-066)', async () => {
       const { NetworkSyncStatusBadge } = await import('../components/layout/NetworkSyncStatusBadge');
       const { render, screen } = await import('@testing-library/react');
       const React = await import('react');
@@ -456,10 +456,9 @@ describe('SPEC-021: TASK-021-01 - OutboxSyncService & Idempotencia', () => {
       const button = screen.getByRole('button');
 
       expect(button).toBeInTheDocument();
-      expect(button.className).toMatch(/min-h-\[44px\]|min-h-\[48px\]/);
-      expect(button.className).toContain('text-xs');
-      expect(button.className).toContain('font-bold');
-      expect(screen.getByText('ONLINE')).toBeInTheDocument();
+      expect(button.getAttribute('aria-label')).toMatch(/online/i);
+      const dot = container.querySelector('.bg-emerald-500');
+      expect(dot).not.toBeNull();
     });
 
     it('PaymentPanel debe renderizar aviso táctil offline-invoice-notice cuando isOffline y requiereFactura', async () => {

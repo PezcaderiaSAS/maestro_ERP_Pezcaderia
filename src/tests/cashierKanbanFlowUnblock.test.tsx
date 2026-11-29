@@ -130,18 +130,18 @@ describe('R2: Cashier Kanban Flow Unblocking & Multi-Directional State Transitio
     // Validar que NO aparece el banner de solo lectura de vendedores
     expect(screen.queryByTestId('badge-modo-monitor-vendedor')).toBeNull();
 
-    // Validar presencia de los botones interactivos táctiles
+    // Validar unificación de CTA primario y menú contextual ⋯ (TASK-066-24 / CH-KN-03)
     const preventa = prefacturaService.obtenerPrefacturasPorTenant(tenantId)[0];
-    const btnAtender = screen.getByTestId(`btn-atender-${preventa.id}`);
+    expect(screen.queryByTestId(`btn-atender-${preventa.id}`)).toBeNull();
+    expect(screen.queryByText(/Atender en Ventanilla/i)).toBeNull();
+
     const btnCobrar = screen.getByTestId(`btn-iniciar-cobro-${preventa.id}`);
-
-    expect(btnAtender).toBeInTheDocument();
     expect(btnCobrar).toBeInTheDocument();
-    expect(screen.getByText(/Atender en Ventanilla/i)).toBeInTheDocument();
-    expect(screen.getByText(/Pasar a Cobro \(F9\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Llamar \/ Cobrar \(F9\)/i)).toBeInTheDocument();
+    expect(screen.getByTestId(`btn-kanban-menu-${preventa.id}`)).toBeInTheDocument();
 
-    // Pulsar "Atender en Ventanilla" debe mover la tarjeta a Columna 2
-    fireEvent.click(btnAtender);
+    // Pulsar "Llamar / Cobrar (F9)" debe mover la tarjeta a Columna 2 y abrir el modal de cobro
+    fireEvent.click(btnCobrar);
 
     await waitFor(() => {
       expect(prefacturaService.buscarPorCodigo(tenantId, preventa.id)?.estado).toBe('EN_COBRO');

@@ -16,7 +16,7 @@ describe('SuperAdmin Integration & Multi-Tenancy (SPEC-032: TASK-032-03)', () =>
     const meta = APP_ROUTES_METADATA[AppRouteId.SUPERADMIN];
     expect(meta).toBeDefined();
     expect(meta.path).toBe('/superadmin');
-    expect(meta.title).toContain('Super Admin');
+    expect(meta.title).toBe('Configuración & Roles');
     expect(meta.allowedRoles).toContain('admin');
   });
 

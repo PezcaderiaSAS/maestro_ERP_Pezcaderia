@@ -19,6 +19,11 @@ export interface B2BQuotationItem {
   descuentoPct: number;
   subtotalItem: number;
   observaciones?: string;
+  modalidadVenta?: 'PESO_DIRECTO' | 'CATCH_WEIGHT_PIEZAS' | 'UNIDADES_FIJAS';
+  pesoEstimado?: number;
+  calibreMinGramos?: number;
+  calibreMaxGramos?: number;
+  corte?: string;
 }
 
 export interface B2BQuotation {
@@ -47,6 +52,11 @@ export interface QuotationToPosConversion {
   tenantId: string;
   bodegaId: string;
   vendedorId: string;
-  tipoPreventa: 'MOSTRADOR_B2B' | 'CONTRATISTA' | 'DESPACHO_PROGRAMADO';
+  tipoPreventa:
+    | 'MOSTRADOR_B2B'
+    | 'CONTRATISTA'
+    | 'DESPACHO_PROGRAMADO'
+    | 'HORECA_RESTAURANTE'
+    | 'DESPACHO_CAVA';
 }
 

@@ -3,6 +3,8 @@ import type { IDataService } from '../types/services.types';
 import { LocalDataService } from '../services/LocalDataService';
 import * as localDb from '../services/localDb';
 import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
+import { useAppStore } from './useAppStore';
+import { assertAdminClientPermission, type RbacCheckResult } from '../utils/clientRbacGuard';
 
 let dataService: IDataService = new LocalDataService();
 export const setClientDataService = (ds: IDataService) => { dataService = ds; };
@@ -15,6 +17,8 @@ interface ClientState {
   setClientes: (clientesOrUpdater: any) => void;
   addCliente: (cliente: Cliente) => void;
   updateCliente: (id: string, data: Partial<Cliente>) => void;
+  toggleClienteActivo: (id: string, actorRole?: string, authRole?: string) => RbacCheckResult;
+  importarClientesMasivo: (nuevos: Cliente[], actorRole?: string, authRole?: string) => RbacCheckResult;
   getClienteById: (id: string) => Cliente | undefined;
   loadLastClientPrices: () => void;
   setLastClientPrices: (pricesOrUpdater: any) => void;
@@ -50,6 +54,35 @@ export const useClientStore = create<ClientState>()(
     set((state) => ({
       clientes: state.clientes.map(c => c.id === id ? { ...c, ...data } : c),
     }));
+  },
+
+  toggleClienteActivo: (id, actorRole, authRole) => {
+    const effectiveRole = actorRole ?? useAppStore.getState().userRole;
+    const perm = assertAdminClientPermission('TOGGLE_CLIENT_STATUS', effectiveRole, authRole);
+    if (!perm.allowed) return perm;
+
+    const target = get().clientes.find((c) => c.id === id);
+    if (target) {
+      dataService.update('clientes', id, { activo: !target.activo });
+      set((state) => ({
+        clientes: state.clientes.map((c) => (c.id === id ? { ...c, activo: !c.activo } : c)),
+      }));
+    }
+    return perm;
+  },
+
+  importarClientesMasivo: (nuevos, actorRole, authRole) => {
+    const effectiveRole = actorRole ?? useAppStore.getState().userRole;
+    const perm = assertAdminClientPermission('IMPORT_CLIENTS_CSV', effectiveRole, authRole);
+    if (!perm.allowed) return perm;
+
+    for (const cliente of nuevos) {
+      dataService.create('clientes', cliente);
+    }
+    set((state) => ({
+      clientes: [...state.clientes, ...nuevos],
+    }));
+    return perm;
   },
 
   getClienteById: (id) => get().clientes.find(c => c.id === id),

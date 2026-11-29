@@ -10,15 +10,21 @@
 
 export interface Cliente {
   id: string;
+  tenantId?: string;
   nombre: string;
   identificacion: string;
   tipoIdentificacion: 'NIT' | 'CC' | 'CE';
+  digitoVerificacion?: string;
   tipoPersona: 'NATURAL' | 'JURIDICA';
+  regimenTributario?: 'RESPONSABLE_IVA' | 'NO_RESPONSABLE_IVA' | 'REGIMEN_SIMPLE' | 'GRAN_CONTRIBUYENTE';
+  responsabilidadFiscal?: string;
+  departamento?: string;
+  municipioDane?: string;
   direccion: string;
   telefono: string;
   email: string;
   ciudad: string;
-  tipoPrecio: 'POS' | 'RESTAURANTE' | 'MAYORISTA';
+  tipoPrecio: 'POS' | 'RESTAURANTE' | 'MAYORISTA' | 'ESPECIAL';
   encargadoCompras?: string;
   cupoCredito: number;
   cupoCreditoUsado?: number;
@@ -160,6 +166,7 @@ export interface Product extends ProductCatalog {
   precio_venta_pos: number;
   precio_venta_restaurante: number;
   precio_venta_mayorista: number;
+  precio_venta_especial?: number;
   costo_promedio_ponderado?: number;
   costo_ultima_compra?: number;
   cuenta_contable_inventario?: string;

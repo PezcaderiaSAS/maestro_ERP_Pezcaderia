@@ -27,8 +27,16 @@ function run(cmd, desc, ignoreError = false) {
 }
 
 // 0. Sincronización y Setup Interactivo de Harness² (Google AI Studio)
-console.log('🤖 [0/9] Sincronizando entorno interactivo de Harness² y Agency Swarm...');
+console.log('🤖 [0/10] Sincronizando entorno interactivo de Harness² y Agency Swarm...');
 run('node scripts/lifecycle/setup-harness2-env.cjs', 'Setup Interactivo de Harness2', true);
+
+// 0.5. Aseguramiento Mandatorio de Directrices de Andrej Karpathy
+console.log('🧠 [1/10] Verificando e instalando Karpathy Guidelines (Skill & Regla Mandatoria)...');
+run('node scripts/lifecycle/ensure-karpathy-guidelines.cjs', 'Aseguramiento de Karpathy Guidelines');
+
+// 0.6. Aseguramiento Mandatorio de C://GHOST Brain v3.0 + Harness²
+console.log('🛡️ [1.5/10] Verificando C://GHOST Brain v3.0 (Zero-Trust & Memoria Viva)...');
+run('node scripts/lifecycle/cghost-brain.cjs --ensure', 'Aseguramiento de C://GHOST Brain v3.0');
 
 // 1. Verificación de Variables de Entorno y Conexiones Reales
 console.log('🔍 [1/9] Verificando variables de entorno y conectividad real...');

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Wifi, WifiOff, RefreshCw, CheckCircle2, AlertCircle, Database, Activity } from 'lucide-react';
-import { useEventStore, type SyncJob } from '../../store/useEventStore';
+import { WifiOff, RefreshCw, Activity } from 'lucide-react';
+import { useEventStore } from '../../store/useEventStore';
 import { PosDraftService } from '../../services/posDraftService';
 import { OutboxSyncService } from '../../services/outboxSyncService';
 import { BackgroundSyncWorker } from '../../services/backgroundSyncWorker';
@@ -193,68 +193,79 @@ export const NetworkSyncStatusBadge: React.FC<NetworkSyncStatusBadgeProps> = ({
     ? 'degraded'
     : 'online';
 
+  const isMinimalOnline = currentState === 'online' && dlqTransactions.length === 0;
+
+  const buttonAppearanceClass = isMinimalOnline
+    ? 'relative inline-flex items-center justify-center w-8 h-8 rounded-full bg-transparent border border-transparent hover:bg-white/10 transition-colors cursor-pointer select-none active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400'
+    : currentState === 'online'
+    ? 'relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-bold border bg-red-500/15 text-red-300 border-red-500/40 hover:bg-red-500/25 transition-all cursor-pointer select-none active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400'
+    : currentState === 'syncing'
+    ? 'relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-bold border bg-cyan-500/15 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/25 animate-pulse transition-all cursor-pointer select-none active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400'
+    : currentState === 'degraded'
+    ? 'relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-bold border bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25 transition-all cursor-pointer select-none active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400'
+    : 'relative inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full text-xs font-bold border bg-rose-500/20 text-rose-200 border-rose-500/50 hover:bg-rose-500/30 transition-all cursor-pointer select-none active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-400';
+
   return (
     <button
       type="button"
+      data-testid="network-sync-indicator"
       onClick={handleBadgeClick}
-      className={`relative inline-flex items-center gap-2 min-h-[44px] sm:min-h-[48px] px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer select-none active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 shadow-xs ${
-        currentState === 'online'
-          ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30'
-          : currentState === 'syncing'
-          ? 'bg-sky-50 text-sky-800 border-sky-300 hover:bg-sky-100 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30 animate-pulse'
-          : currentState === 'degraded'
-          ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30'
-          : 'bg-amber-50 text-amber-900 border-amber-400 hover:bg-amber-100 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/40'
-      } ${className}`}
+      className={`${buttonAppearanceClass} ${className}`}
       title={
         currentState === 'online'
-          ? 'Servidor Supabase conectado en tiempo real. Clic para detalles o sincronizar.'
+          ? 'Conectado · Servidor Supabase sincronizado en tiempo real. Clic para detalles o sincronizar.'
           : currentState === 'syncing'
           ? 'Sincronizando transacciones con Supabase Cloud y Outbox...'
           : currentState === 'degraded'
           ? 'Conexión a Internet inestable o lenta. Operación protegida por Outbox.'
-          : 'Modo Offline: Operando con almacenamiento local. Clic para ver cola Outbox.'
+          : 'Sin conexión · Modo Offline activo. Clic para ver cola Outbox.'
       }
-      aria-label={`Estado de sincronización: ${currentState.toUpperCase()}`}
+      aria-label={
+        currentState === 'online'
+          ? 'Estado de sincronización: ONLINE (Conectado)'
+          : `Estado de sincronización: ${currentState.toUpperCase()}`
+      }
     >
       {currentState === 'online' && (
-        <>
-          <span className="relative flex h-2.5 w-2.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
-          </span>
-          <Wifi size={15} className="text-emerald-600 dark:text-emerald-400" />
-          <span className="font-mono text-xs tracking-wider">ONLINE</span>
-        </>
+        <span
+          data-testid="network-status-dot"
+          className="block w-2 h-2 rounded-full bg-emerald-500 shadow-xs shadow-emerald-500/40"
+          aria-hidden="true"
+        />
       )}
 
       {currentState === 'syncing' && (
         <>
-          <RefreshCw size={14} className="text-sky-600 dark:text-cyan-400 animate-spin" />
-          <span className="font-mono text-xs tracking-wider">SINCRONIZANDO</span>
+          <RefreshCw size={14} className="text-cyan-400 animate-spin shrink-0" />
+          <span className="font-mono text-[11px] tracking-wide whitespace-nowrap">
+            Sincronizando
+          </span>
         </>
       )}
 
       {currentState === 'degraded' && (
         <>
-          <Activity size={14} className="text-amber-600 dark:text-amber-400" />
-          <span className="font-mono text-xs tracking-wider">
-            LENTA {totalPendientes > 0 ? `(${totalPendientes})` : ''}
+          <Activity size={14} className="text-amber-400 shrink-0" />
+          <span className="font-mono text-[11px] tracking-wide whitespace-nowrap">
+            Red Lenta{totalPendientes > 0 ? ` (${totalPendientes})` : ''}
           </span>
         </>
       )}
 
       {currentState === 'offline' && (
-        <>
-          <span className="relative flex h-2.5 w-2.5">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-500 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-600"></span>
+        <span
+          data-testid="network-offline-pill"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap"
+        >
+          <span
+            className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0"
+            aria-hidden="true"
+          />
+          <WifiOff size={14} className="text-rose-400 shrink-0" />
+          <span className="font-mono text-[11px] tracking-wide">
+            Modo Offline{totalPendientes > 0 ? ` (${totalPendientes})` : ''}
           </span>
-          <WifiOff size={15} className="text-amber-600 dark:text-amber-400" />
-          <span className="font-mono text-xs tracking-wider">
-            OFFLINE {totalPendientes > 0 ? `(${totalPendientes})` : ''}
-          </span>
-        </>
+        </span>
       )}
       {dlqTransactions.length > 0 && (
         <span

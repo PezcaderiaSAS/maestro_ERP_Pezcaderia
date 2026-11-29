@@ -90,17 +90,11 @@ describe('TASK-039-03: EnterpriseTopbar - Ergonomía, Acotamiento de Breadcrumb 
       expect(breadcrumbSub.className).toContain('xl:max-w-[320px]');
     });
 
-    it('el selector de empresa / tenant debe truncar el nombre y mantener max-w-[80px]', () => {
+    it('el selector de empresa / tenant debe estar ausente del Topbar al haberse centralizado en el Sidebar (SPEC-066 / ERP-UX-015)', () => {
       const { container } = render(<EnterpriseTopbar {...defaultProps} currentView="pos" />);
 
       const tenantBtn = container.querySelector('#topbar-btn-tenant-selector');
-      expect(tenantBtn).toBeInTheDocument();
-
-      const tenantText = tenantBtn?.querySelector('span.truncate');
-      expect(tenantText).toBeInTheDocument();
-      expect(tenantText?.className).toContain('truncate');
-      expect(tenantText?.className).toContain('max-w-[80px]');
-      expect(tenantText?.className).toContain('sm:max-w-[130px]');
+      expect(tenantBtn).toBeNull();
     });
 
     it('el selector de bodega debe ocultarse en pantallas menores a 1536px (hidden 2xl:flex) liberando espacio en 1024px-1366px', () => {
@@ -113,13 +107,11 @@ describe('TASK-039-03: EnterpriseTopbar - Ergonomía, Acotamiento de Breadcrumb 
       expect(bodegaContainer?.className).toContain('2xl:flex');
     });
 
-    it('el botón de Reset DB debe ocultarse en pantallas menores a 1280px (hidden xl:flex)', () => {
+    it('el botón destructivo Reset DB debe estar ausente del Topbar (SPEC-066 / TASK-066-01)', () => {
       const { container } = render(<EnterpriseTopbar {...defaultProps} currentView="pos" />);
 
       const resetBtn = container.querySelector('#topbar-btn-purge-db');
-      expect(resetBtn).toBeInTheDocument();
-      expect(resetBtn?.className).toContain('hidden');
-      expect(resetBtn?.className).toContain('xl:flex');
+      expect(resetBtn).toBeNull();
     });
 
     it('los textos de nombre y rol del perfil de usuario deben ocultarse en pantallas menores a 1280px (hidden xl:flex)', () => {

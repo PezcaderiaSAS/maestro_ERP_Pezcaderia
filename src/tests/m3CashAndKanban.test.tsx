@@ -51,13 +51,14 @@ describe('Milestone M3: Caja Única & Tablero Kanban (Features F11–F18)', () =
       activeTenant: {
         id: tenantId,
         razonSocial: 'Pescadería El Gran Pez S.A.S.',
+        rubro: 'PESCADERIA',
         nit: '900.123.456-7',
         ciudad: 'Bucaramanga',
         telefono: '3159876543',
         regimenTributario: 'COMUN',
         activo: true,
         createdAt: new Date().toISOString(),
-      },
+      } as any,
       currentUser: {
         id: 'usr-cajero-m3',
         email: 'caja@granpez.com',

@@ -188,7 +188,7 @@ export const LineaVentaRow: React.FC<LineaVentaRowProps> = ({
 
           {linea.esPesoManual && (
             <span
-              title="Peso ingresado manualmente (RN-13)"
+              title="Peso ingresado manualmente"
               className="inline-flex items-center text-[9px] font-bold bg-amber-950/50 text-amber-300 border border-amber-800/50 px-1 py-0.5 rounded shrink-0"
             >
               ⚖️ Manual
@@ -284,11 +284,10 @@ export const LineaVentaRow: React.FC<LineaVentaRowProps> = ({
 
           {/* Stock disponible */}
           <span
-            className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 truncate max-w-[90px] ${
-              isInsufficient
-                ? 'bg-red-950/60 text-red-300 border border-red-800/60'
-                : 'bg-slate-800 text-slate-400 border border-slate-700'
-            }`}
+            className={`text-[9px] px-1.5 py-0.5 rounded font-semibold shrink-0 truncate max-w-[90px] ${isInsufficient
+              ? 'bg-red-950/60 text-red-300 border border-red-800/60'
+              : 'bg-slate-800 text-slate-400 border border-slate-700'
+              }`}
             title={`Stock disponible: ${stockDisponible}`}
           >
             Stock: {stockDisponible} {linea.unidad === 'KG' ? 'kg' : 'und'} {isInsufficient && '⚠️'}

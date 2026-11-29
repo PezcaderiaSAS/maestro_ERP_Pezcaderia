@@ -50,7 +50,7 @@ export const POSPagination: React.FC<POSPaginationProps> = ({
         type="button"
         disabled={currentPage <= 1}
         onClick={() => onPageChange(currentPage - 1)}
-        className="min-h-[36px] px-3 rounded-lg flex items-center gap-1 font-bold transition-all disabled:opacity-40 disabled:pointer-events-none bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white border border-white/10 active:scale-95 cursor-pointer shadow-sm"
+        className="min-h-[44px] px-3 rounded-lg flex items-center gap-1 font-bold transition-all disabled:opacity-40 disabled:pointer-events-none bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white border border-white/10 active:scale-95 cursor-pointer shadow-sm"
         aria-label="Página anterior"
       >
         <ChevronLeft size={16} />
@@ -74,7 +74,7 @@ export const POSPagination: React.FC<POSPaginationProps> = ({
               key={p}
               type="button"
               onClick={() => onPageChange(p)}
-              className={`min-h-[36px] min-w-[36px] px-2.5 rounded-lg flex items-center justify-center font-bold text-xs transition-all active:scale-95 cursor-pointer shadow-sm ${
+              className={`min-h-[44px] min-w-[44px] px-2.5 rounded-lg flex items-center justify-center font-bold text-xs transition-all active:scale-95 cursor-pointer shadow-sm ${
                 isCurrent
                   ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30 ring-1 ring-emerald-400/50'
                   : 'bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white border border-white/10'
@@ -91,7 +91,7 @@ export const POSPagination: React.FC<POSPaginationProps> = ({
         type="button"
         disabled={currentPage >= totalPages}
         onClick={() => onPageChange(currentPage + 1)}
-        className="min-h-[36px] px-3 rounded-lg flex items-center gap-1 font-bold transition-all disabled:opacity-40 disabled:pointer-events-none bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white border border-white/10 active:scale-95 cursor-pointer shadow-sm"
+        className="min-h-[44px] px-3 rounded-lg flex items-center gap-1 font-bold transition-all disabled:opacity-40 disabled:pointer-events-none bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-white border border-white/10 active:scale-95 cursor-pointer shadow-sm"
         aria-label="Página siguiente"
       >
         <span>Siguiente &gt;</span>

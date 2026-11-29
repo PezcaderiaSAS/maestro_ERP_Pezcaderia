@@ -5,7 +5,8 @@ import {
   ArrowRightLeft,
   Upload,
   Download,
-  Power,
+  Lock,
+  Unlock,
   AlertTriangle,
   Truck,
   Fish,
@@ -14,8 +15,17 @@ import {
   Receipt,
   Filter,
   Layers,
+  Eye,
+  User,
+  FileText,
 } from 'lucide-react';
-import { cashService, getCategoriasGastos } from '../../services/cashService';
+import {
+  cashService,
+  getCategoriasGastos,
+  calcularResumenContableTurno,
+  evaluarAntiguedadTurno,
+  esMismoDiaLocal,
+} from '../../services/cashService';
 import { Caja, TurnoCaja, MovimientoCaja, CategoriaGastoConfig } from '../../types/cash.types';
 import Swal from 'sweetalert2';
 import ArqueoCajaModal from './components/ArqueoCajaModal';
@@ -26,13 +36,96 @@ import { CashierKanbanView } from '../pos/components/CashierKanbanView';
 import { useWarehouseStore } from '../../store/useWarehouseStore';
 import { useCashStore } from '../../store/useCashStore';
 import { useAppStore } from '../../store/useAppStore';
+import { useAuthStore } from '../../store/useAuthStore';
+import { getTenantConfig, type CashRegisterMode } from '../../config/tenantConfig';
+import { formatCOP, formatIngresoCOP, formatEgresoCOP } from '../../utils/formatters';
+
+export interface CashRegisterModeState {
+  isSingleCashMode: boolean;
+  isMultiCaja: boolean;
+  showBodegaSelector: boolean;
+  showCajaSelector: boolean;
+  showTransferAction: boolean;
+}
+
+/**
+ * Resuelve la coherencia entre el modo Caja Única vs Multi-Caja según la configuración
+ * del tenant y las cajas/bodegas activas disponibles (TASK-066-28 / ERP-UX-028 / CH-TEN-05).
+ */
+export function resolveCashRegisterMode(
+  cajasActivas: readonly Caja[],
+  bodegasActivas: readonly { activa?: boolean }[],
+  configuredMode: CashRegisterMode = 'auto'
+): CashRegisterModeState {
+  const activeWarehousesCount = bodegasActivas.filter((b) => b.activa !== false).length;
+  if (configuredMode === 'single') {
+    return {
+      isSingleCashMode: true,
+      isMultiCaja: false,
+      showBodegaSelector: activeWarehousesCount > 1,
+      showCajaSelector: false,
+      showTransferAction: false,
+    };
+  }
+  if (configuredMode === 'multi') {
+    return {
+      isSingleCashMode: false,
+      isMultiCaja: true,
+      showBodegaSelector: true,
+      showCajaSelector: true,
+      showTransferAction: true,
+    };
+  }
+  const isMultiCaja = cajasActivas.length > 1;
+  return {
+    isSingleCashMode: !isMultiCaja,
+    isMultiCaja,
+    showBodegaSelector: activeWarehousesCount > 1 || isMultiCaja,
+    showCajaSelector: isMultiCaja,
+    showTransferAction: isMultiCaja,
+  };
+}
+
+export function resolveMovimientoCajero(
+  mov: MovimientoCaja,
+  turnoActivo: TurnoCaja | null
+): string {
+  const candidate =
+    mov.metadata?.cajeroNombre ||
+    mov.metadata?.usuarioNombre ||
+    mov.createdBy ||
+    turnoActivo?.cajeroId ||
+    'Sistema';
+  return String(candidate).trim() || 'Sistema';
+}
+
+export function resolveMovimientoSoporte(mov: MovimientoCaja): string | null {
+  const candidate =
+    mov.referenciaId ||
+    mov.metadata?.numeroSoporte ||
+    mov.metadata?.numeroGuia ||
+    mov.metadata?.consecutivoRecepcion ||
+    mov.metadata?.comprobante ||
+    '';
+  const clean = String(candidate).trim();
+  return clean.length > 0 ? clean : null;
+}
 
 export default function CashFlowView() {
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+  const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
+
   // Dominio de caja → useCashStore (Task 3.4)
   const { isLoading } = useCashStore();
+  const isSaldoEnmascaradoStore = useCashStore((s) => s?.isSaldoEnmascarado);
+  const currentUser = useAuthStore((s) => s.currentUser);
   // userRole vive en useAppStore (dominio de sesión, no de caja — correcto)
   const { userRole } = useAppStore();
   const usuarioId = userRole;
+  // Enmascarar saldo teórico si el rol activo es cajero durante arqueo ciego (TASK-066-12 / ERP-UX-012)
+  const isCajeroRole = typeof isSaldoEnmascaradoStore === 'function'
+    ? (isSaldoEnmascaradoStore(userRole) || isSaldoEnmascaradoStore(currentUser?.rol))
+    : (userRole?.toLowerCase() === 'cajero' || currentUser?.rol?.toLowerCase() === 'cajero');
   const { bodegas, getPrimaryBodega } = useWarehouseStore();
   const primaryBodega = getPrimaryBodega()?.nombre || 'Bodega Principal';
   
@@ -52,6 +145,8 @@ export default function CashFlowView() {
 
   // Filtro de movimientos diario (admite presets y categorías personalizadas)
   const [filtroTab, setFiltroTab] = useState<string>('TODO');
+  // Separación explícita Turno Actual vs Movimientos de Hoy (ERP-UX-014)
+  const [alcanceTiempo, setAlcanceTiempo] = useState<'TURNO' | 'HOY'>('TURNO');
 
   // Subvista Caja Única: Flujo de Caja y Turnos vs Kanban de Preventas Mostrador (F9)
   const [vistaActiva, setVistaActiva] = useState<'flujo' | 'preventas_kanban'>('flujo');
@@ -110,6 +205,10 @@ export default function CashFlowView() {
     loadData();
   }, [cajaSeleccionada]);
 
+  useEffect(() => {
+    setAlcanceTiempo('TURNO');
+  }, [turnoActivo?.id]);
+
   const handleApertura = () => {
     setShowAperturaModal(true);
   };
@@ -119,15 +218,63 @@ export default function CashFlowView() {
     setShowEgresoModal(true);
   };
 
+  const handleVerAuditoriaMovimiento = (mov: MovimientoCaja) => {
+    const esIngreso = mov.tipo.startsWith('INGRESO');
+    const cajeroResp = resolveMovimientoCajero(mov, turnoActivo);
+    const soporte = resolveMovimientoSoporte(mov);
+    const montoFmt = esIngreso
+      ? formatIngresoCOP(mov.monto, { withCurrencyCode: true })
+      : formatEgresoCOP(mov.monto, { withCurrencyCode: true });
+
+    Swal.fire({
+      icon: 'info',
+      title: `Auditoría de Movimiento`,
+      html: `<div class="text-left text-xs space-y-2">
+        <p><strong>ID:</strong> <span class="font-mono">${mov.id}</span></p>
+        <p><strong>Fecha y Hora:</strong> ${new Date(mov.createdAt).toLocaleString('es-CO')}</p>
+        <p><strong>Tipo / Medio:</strong> ${mov.tipo} · ${mov.metodoPago}</p>
+        <p><strong>Cajero responsable:</strong> ${cajeroResp}</p>
+        <p><strong>N° Soporte:</strong> <span class="font-mono">${soporte || 'Sin soporte'}</span></p>
+        <p><strong>Concepto:</strong> ${mov.concepto}</p>
+        ${mov.metadata?.placaCamion ? `<p><strong>Placa Furgón:</strong> <span class="font-mono">${mov.metadata.placaCamion}</span></p>` : ''}
+        ${mov.metadata?.proveedorNombre ? `<p><strong>Proveedor:</strong> ${mov.metadata.proveedorNombre}</p>` : ''}
+        <p class="pt-2 border-t border-slate-700 text-sm font-mono font-bold"><strong>Monto:</strong> ${montoFmt}</p>
+      </div>`,
+      confirmButtonText: 'Cerrar',
+      background: '#0F172A',
+      color: '#F8FAFC',
+    });
+  };
+
   // Catálogo persistente de categorías configuradas
   const catalogoCategorias = useMemo(() => {
     return getCategoriasGastos();
   }, [movimientos]);
 
-  // Extraer categorías dinámicas que tienen movimientos registrados en el turno
+  // Antigüedad del turno y alcance temporal en fecha local (ERP-UX-014 / local-dates)
+  const antiguedadTurno = useMemo(
+    () => (turnoActivo ? evaluarAntiguedadTurno(turnoActivo.fechaApertura) : null),
+    [turnoActivo]
+  );
+
+  const esTurnoMultidia = Boolean(
+    antiguedadTurno && (antiguedadTurno.esTurnoAntiguo || !antiguedadTurno.esMismoDiaLocal)
+  );
+
+  const movimientosDeHoy = useMemo(() => {
+    const hoyLocal = new Date();
+    return movimientos.filter((m) => esMismoDiaLocal(new Date(m.createdAt), hoyLocal));
+  }, [movimientos]);
+
+  const movimientosEnAlcance = useMemo(
+    () => (esTurnoMultidia && alcanceTiempo === 'HOY' ? movimientosDeHoy : movimientos),
+    [esTurnoMultidia, alcanceTiempo, movimientosDeHoy, movimientos]
+  );
+
+  // Extraer categorías dinámicas que tienen movimientos registrados en el alcance activo
   const categoriasConMovimientos = useMemo(() => {
     const conteo = new Map<string, number>();
-    movimientos.forEach(m => {
+    movimientosEnAlcance.forEach(m => {
       if (m.tipo.startsWith('EGRESO') && m.categoriaEgreso) {
         conteo.set(m.categoriaEgreso, (conteo.get(m.categoriaEgreso) || 0) + 1);
       }
@@ -146,10 +293,10 @@ export default function CashFlowView() {
         count,
       };
     });
-  }, [movimientos, catalogoCategorias]);
+  }, [movimientosEnAlcance, catalogoCategorias]);
 
   const movimientosFiltrados = useMemo(() => {
-    return movimientos.filter(mov => {
+    return movimientosEnAlcance.filter(mov => {
       if (filtroTab === 'TODO') return true;
       if (filtroTab === 'VENTAS') return mov.tipo === 'INGRESO_VENTA';
       if (filtroTab === 'FLETES') {
@@ -171,7 +318,7 @@ export default function CashFlowView() {
       const filtro = filtroTab.toLowerCase();
       return cat === filtro || cat.includes(filtro) || conc.includes(filtro);
     });
-  }, [movimientos, filtroTab]);
+  }, [movimientosEnAlcance, filtroTab]);
 
   // Ordenamiento memoizado no mutante (F14)
   const movimientosOrdenados = useMemo(() => {
@@ -180,47 +327,84 @@ export default function CashFlowView() {
     );
   }, [movimientosFiltrados]);
 
+  // Resumen contable sin doble conteo de Base Inicial en Total Ingresos (ERP-UX-013)
+  const resumenContable = useMemo(
+    () =>
+      turnoActivo
+        ? calcularResumenContableTurno(turnoActivo, movimientos)
+        : { baseInicial: 0, totalIngresos: 0, totalEgresos: 0, saldoTeoricoEsperado: 0, cuadraIdentidad: true },
+    [turnoActivo, movimientos]
+  );
+
+  // Coherencia Caja Única vs Multi-Caja · [Sede] (TASK-066-28 / ERP-UX-028)
+  const activeBodegas = useMemo(() => bodegas.filter((b) => b.activa), [bodegas]);
+  const cashMode = useMemo(
+    () => resolveCashRegisterMode(cajas, activeBodegas, tenantCfg.cashRegisterMode),
+    [cajas, activeBodegas, tenantCfg.cashRegisterMode]
+  );
+
   return (
     <div className="p-4 md:p-6 bg-slate-950/40 text-slate-100 min-h-full flex-1 overflow-y-auto">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-2xl md:text-3xl font-extrabold text-white tracking-tight">Gestión de Cajas</h1>
-            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-              Caja Única
+            <span
+              data-testid="badge-modo-caja"
+              className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 border border-cyan-500/20"
+            >
+              {cashMode.isMultiCaja ? `Multi-Caja · ${bodegaSeleccionada}` : 'Caja Única'}
             </span>
           </div>
-          <p className="text-slate-400 text-sm mt-0.5">Control de flujo de efectivo por bodega y recaudo centralizado</p>
+          <p className="text-slate-400 text-sm mt-0.5">
+            {cashMode.isMultiCaja
+              ? 'Control de flujo de efectivo multi-caja por sede y recaudo centralizado'
+              : 'Control de flujo de efectivo en caja unificada y recaudo centralizado'}
+          </p>
         </div>
-        
-        {/* Selectores de Bodega y Caja con flex-wrap responsivo para evitar overflow en 375px (F11) */}
-        <div data-testid="caja-header-selectors" className="flex flex-wrap items-center gap-2.5 bg-slate-900/60 backdrop-blur-md border border-white/10 p-2 rounded-xl shadow-lg w-full sm:w-auto">
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0">Bodega:</span>
-            <select 
-              className="border border-white/12 bg-slate-950/80 text-slate-100 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 font-medium px-3 py-2 min-h-[44px] outline-none flex-1 sm:flex-initial min-w-0"
-              value={bodegaSeleccionada}
-              onChange={(e) => setBodegaSeleccionada(e.target.value)}
-            >
-              {bodegas.filter(b => b.activa).map(b => (
-                <option key={b.id} value={b.nombre} className="bg-slate-900 text-slate-100">{b.nombre}</option>
-              ))}
-            </select>
-          </div>
 
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0 sm:ml-2">Caja:</span>
-            <select 
-              className="border border-white/12 bg-slate-950/80 text-slate-100 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 font-medium px-3 py-2 min-h-[44px] outline-none flex-1 sm:flex-initial min-w-0"
-              value={cajaSeleccionada}
-              onChange={(e) => setCajaSeleccionada(e.target.value)}
-            >
-              {cajas.map(c => (
-                <option key={c.id} value={c.id} className="bg-slate-900 text-slate-100">{c.nombre}</option>
-              ))}
-            </select>
+        {/* Selectores coherentes con el modo activo o badge compacto en Caja Única (CH-TEN-05) */}
+        {cashMode.showBodegaSelector || cashMode.showCajaSelector ? (
+          <div data-testid="caja-header-selectors" className="flex flex-wrap items-center gap-2.5 bg-slate-900/60 backdrop-blur-md border border-white/10 p-2 rounded-xl shadow-lg w-full sm:w-auto">
+            {cashMode.showBodegaSelector && (
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0">Bodega:</span>
+                <select
+                  className="border border-white/12 bg-slate-950/80 text-slate-100 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 font-medium px-3 py-2 min-h-[44px] outline-none flex-1 sm:flex-initial min-w-0"
+                  value={bodegaSeleccionada}
+                  onChange={(e) => setBodegaSeleccionada(e.target.value)}
+                >
+                  {activeBodegas.map((b) => (
+                    <option key={b.id} value={b.nombre} className="bg-slate-900 text-slate-100">{b.nombre}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {cashMode.showCajaSelector && (
+              <div className="flex items-center gap-2 w-full sm:w-auto">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0 sm:ml-2">Caja:</span>
+                <select
+                  className="border border-white/12 bg-slate-950/80 text-slate-100 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 font-medium px-3 py-2 min-h-[44px] outline-none flex-1 sm:flex-initial min-w-0"
+                  value={cajaSeleccionada}
+                  onChange={(e) => setCajaSeleccionada(e.target.value)}
+                >
+                  {cajas.map((c) => (
+                    <option key={c.id} value={c.id} className="bg-slate-900 text-slate-100">{c.nombre}</option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
-        </div>
+        ) : (
+          <div
+            data-testid="caja-unica-context-badge"
+            className="inline-flex items-center gap-2 bg-slate-900/60 backdrop-blur-md border border-white/10 px-3.5 py-2 rounded-xl shadow-lg text-xs font-semibold text-slate-200"
+          >
+            <span className="w-2 h-2 rounded-full bg-cyan-400 shrink-0" />
+            <span>{bodegaSeleccionada} · {cajas[0]?.nombre || 'Caja Principal'}</span>
+          </div>
+        )}
       </div>
 
       {/* Selector de Subvistas: Flujo & Arqueo vs Comandas & Preventas (Kanban) (F15) */}
@@ -272,7 +456,7 @@ export default function CashFlowView() {
               onClick={handleApertura}
               className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold py-3 px-6 rounded-xl shadow-lg shadow-blue-500/25 transition active:scale-95 flex items-center gap-2 cursor-pointer text-xs sm:text-sm min-h-[44px]"
             >
-              <Power size={18} />
+              <Unlock size={18} />
               <span>Abrir Turno Manual</span>
             </button>
             <button 
@@ -304,12 +488,40 @@ export default function CashFlowView() {
               title="Apertura inmediata con saldo base de $100.000 para pruebas"
             >
               <Sparkles size={18} className="text-yellow-300 animate-pulse" />
-              <span>⚡ Apertura Rápida Demo ($100.000)</span>
+              <span>⚡ Apertura Rápida Demo ($ 100.000)</span>
             </button>
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <>
+          {antiguedadTurno?.esTurnoAntiguo && (
+            <div
+              data-testid="banner-turno-antiguo"
+              role="alert"
+              className={`mb-5 rounded-2xl border p-4 flex items-start gap-3 shadow-lg backdrop-blur-md ${
+                antiguedadTurno.nivelAlerta === 'critical'
+                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-100'
+                  : 'bg-amber-500/15 border-amber-500/40 text-amber-100'
+              }`}
+            >
+              <AlertTriangle
+                size={20}
+                className={`shrink-0 mt-0.5 ${
+                  antiguedadTurno.nivelAlerta === 'critical' ? 'text-rose-400' : 'text-amber-400'
+                }`}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-bold leading-snug">
+                  ⚠️ Turno abierto hace {antiguedadTurno.etiquetaDias} (desde {antiguedadTurno.fechaAperturaFormateada})
+                </p>
+                <p className="text-xs opacity-90 mt-1">
+                  Este turno supera las 24 horas continuas. Realiza el arqueo y cierre de caja para cuadrar el periodo.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Panel Izquierdo: Resumen y Acciones */}
           <div className="lg:col-span-1 space-y-6">
             <div className="bg-slate-900/60 backdrop-blur-xl rounded-2xl shadow-xl border border-white/10 overflow-hidden mb-6">
@@ -318,7 +530,12 @@ export default function CashFlowView() {
                   <Wallet size={80} />
                 </div>
                 <p className="text-blue-100 text-xs uppercase font-bold tracking-wider mb-1 relative z-10">Saldo Teórico Global</p>
-                <h2 className="text-3xl sm:text-4xl font-extrabold relative z-10 font-mono tracking-tight text-white">${turnoActivo.saldoTeoricoGlobal.toLocaleString()}</h2>
+                <h2
+                  data-testid="saldo-teorico-global"
+                  className="text-3xl sm:text-4xl font-extrabold relative z-10 font-mono tabular-nums tracking-tight text-white"
+                >
+                  {isCajeroRole ? '$ ••••••' : formatCOP(turnoActivo.saldoTeoricoGlobal)}
+                </h2>
                 <div className="mt-3 inline-flex items-center gap-1.5 bg-black/30 backdrop-blur-md px-3 py-1 rounded-full text-xs font-semibold text-blue-100 border border-white/15 relative z-10">
                   <span className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse"></span>
                   Turno Abierto
@@ -329,15 +546,30 @@ export default function CashFlowView() {
               <div className="grid grid-cols-3 bg-slate-950/60 border-b border-white/10">
                 <div className="p-3 text-center border-r border-white/10">
                   <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider mb-1">Efectivo</p>
-                  <p className="text-xs sm:text-sm font-black font-mono text-emerald-400">${turnoActivo.totalEfectivo.toLocaleString()}</p>
+                  <p
+                    data-testid="desglose-efectivo"
+                    className="text-xs sm:text-sm font-black font-mono tabular-nums text-emerald-400"
+                  >
+                    {isCajeroRole ? '$ ••••••' : formatCOP(turnoActivo.totalEfectivo ?? 0)}
+                  </p>
                 </div>
                 <div className="p-3 text-center border-r border-white/10">
                   <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider mb-1">Datáfono</p>
-                  <p className="text-xs sm:text-sm font-black font-mono text-blue-400">${turnoActivo.totalDatafono.toLocaleString()}</p>
+                  <p
+                    data-testid="desglose-datafono"
+                    className="text-xs sm:text-sm font-black font-mono tabular-nums text-blue-400"
+                  >
+                    {isCajeroRole ? '$ ••••••' : formatCOP(turnoActivo.totalDatafono ?? 0)}
+                  </p>
                 </div>
                 <div className="p-3 text-center">
                   <p className="text-[10px] text-slate-400 uppercase font-bold tracking-wider mb-1">Transf.</p>
-                  <p className="text-xs sm:text-sm font-black font-mono text-purple-400">${turnoActivo.totalTransferencias.toLocaleString()}</p>
+                  <p
+                    data-testid="desglose-transferencias"
+                    className="text-xs sm:text-sm font-black font-mono tabular-nums text-purple-400"
+                  >
+                    {isCajeroRole ? '$ ••••••' : formatCOP(turnoActivo.totalTransferencias ?? 0)}
+                  </p>
                 </div>
               </div>
 
@@ -345,18 +577,30 @@ export default function CashFlowView() {
                 <div className="space-y-3.5 mb-5">
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-slate-400 font-medium">Base Inicial:</span>
-                    <span className="font-mono font-bold text-slate-200">${turnoActivo.baseInicial.toLocaleString()}</span>
+                    <span data-testid="resumen-base-inicial" className="font-mono tabular-nums font-bold text-slate-200">
+                      {formatCOP(resumenContable.baseInicial)}
+                    </span>
                   </div>
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-slate-400 font-medium">Total Ingresos:</span>
-                    <span className="font-mono font-bold text-emerald-400">
-                      +${movimientos.filter(m => m.tipo.startsWith('INGRESO')).reduce((acc, m) => acc + m.monto, 0).toLocaleString()}
+                    <span
+                      data-testid="resumen-total-ingresos"
+                      className={`font-mono tabular-nums font-bold ${
+                        resumenContable.totalIngresos > 0 ? 'text-emerald-400' : 'text-slate-400'
+                      }`}
+                    >
+                      {formatIngresoCOP(resumenContable.totalIngresos)}
                     </span>
                   </div>
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-slate-400 font-medium">Total Egresos:</span>
-                    <span className="font-mono font-bold text-rose-400">
-                      -${movimientos.filter(m => m.tipo.startsWith('EGRESO')).reduce((acc, m) => acc + m.monto, 0).toLocaleString()}
+                    <span
+                      data-testid="resumen-total-egresos"
+                      className={`font-mono tabular-nums font-bold ${
+                        resumenContable.totalEgresos > 0 ? 'text-rose-400' : 'text-slate-400'
+                      }`}
+                    >
+                      {formatEgresoCOP(resumenContable.totalEgresos)}
                     </span>
                   </div>
                 </div>
@@ -370,20 +614,22 @@ export default function CashFlowView() {
                     <Upload size={18} className="text-rose-400" />
                     <span>Salida de Dinero (Flete / Compra)</span>
                   </button>
-                  <button 
-                    data-testid="btn-traslado-dinero"
-                    onClick={() => setShowTrasladoModal(true)}
-                    className="w-full min-h-[46px] bg-slate-800/60 hover:bg-slate-800/90 text-slate-200 font-bold py-2.5 px-4 rounded-xl border border-white/10 flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
-                  >
-                    <ArrowRightLeft size={18} className="text-blue-400" />
-                    <span>Mover Plata entre Cajas</span>
-                  </button>
+                  {cashMode.showTransferAction && (
+                    <button 
+                      data-testid="btn-traslado-dinero"
+                      onClick={() => setShowTrasladoModal(true)}
+                      className="w-full min-h-[46px] bg-slate-800/60 hover:bg-slate-800/90 text-slate-200 font-bold py-2.5 px-4 rounded-xl border border-white/10 flex items-center justify-center gap-2 transition active:scale-95 cursor-pointer"
+                    >
+                      <ArrowRightLeft size={18} className="text-blue-400" />
+                      <span>Traslado entre Cajas</span>
+                    </button>
+                  )}
                   <button 
                     data-testid="btn-cierre-caja"
                     onClick={() => setShowCierreModal(true)}
                     className="w-full min-h-[48px] bg-red-600 hover:bg-red-500 text-white font-black py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-red-600/30 transition active:scale-95 mt-3 cursor-pointer"
                   >
-                    <Power size={18} />
+                    <Lock size={18} />
                     <span>Cerrar Turno (Arqueo Ciego)</span>
                   </button>
                 </div>
@@ -394,27 +640,72 @@ export default function CashFlowView() {
           {/* Panel Derecho: Historial de Movimientos */}
           <div className="lg:col-span-2">
             <div className="bg-slate-900/60 backdrop-blur-xl rounded-2xl shadow-xl border border-white/10 h-full flex flex-col overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-white/10 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-slate-950/40">
-                <div>
-                  <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">Movimientos de Hoy</h3>
-                  <p className="text-xs text-slate-400">Control de entradas y salidas en tiempo real</p>
+              <div className="p-4 sm:p-5 border-b border-white/10 flex flex-col gap-3 bg-slate-950/40">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 min-w-0">
+                  <div className="min-w-0">
+                    <h3 data-testid="caja-movimientos-titulo" className="text-base sm:text-lg font-bold text-white tracking-tight">
+                      {esTurnoMultidia && alcanceTiempo === 'TURNO' && antiguedadTurno
+                        ? `Movimientos del Turno (desde ${antiguedadTurno.fechaAperturaFormateada})`
+                        : 'Movimientos de Hoy'}
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      {antiguedadTurno
+                        ? `Turno abierto desde ${antiguedadTurno.fechaAperturaFormateada} · Control de entradas y salidas en tiempo real`
+                        : 'Control de entradas y salidas en tiempo real'}
+                    </p>
+                  </div>
+
+                  {esTurnoMultidia && (
+                    <div
+                      data-testid="caja-alcance-toggle"
+                      className="flex flex-nowrap items-center gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-white/10 w-fit max-w-full shrink-0"
+                    >
+                      <button
+                        type="button"
+                        data-testid="alcance-btn-turno"
+                        onClick={() => setAlcanceTiempo('TURNO')}
+                        className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer flex items-center justify-center ${
+                          alcanceTiempo === 'TURNO'
+                            ? 'bg-sky-600 text-white shadow-sm'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                        }`}
+                      >
+                        Turno Actual ({movimientos.length})
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="alcance-btn-hoy"
+                        onClick={() => setAlcanceTiempo('HOY')}
+                        className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer flex items-center justify-center ${
+                          alcanceTiempo === 'HOY'
+                            ? 'bg-sky-600 text-white shadow-sm'
+                            : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                        }`}
+                      >
+                        Movimientos de Hoy ({movimientosDeHoy.length})
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {/* Pestañas Táctiles de Filtrado Rápido y Dinámicas (F13: Fitts >=44px) */}
-                <div data-testid="caja-filtro-tabs" className="flex flex-wrap gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-white/10">
+                {/* Pestañas Táctiles de Filtrado en 1 Sola Fila Compacta (TASK-066-27 / Fitts >=44px) */}
+                <div
+                  data-testid="caja-filtro-tabs"
+                  className="flex flex-nowrap items-center gap-1.5 p-1 bg-slate-950/80 rounded-xl border border-white/10 overflow-x-auto no-scrollbar w-full"
+                >
                   <button
                     data-testid="filtro-tab-TODO"
                     onClick={() => setFiltroTab('TODO')}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center ${
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer flex items-center justify-center ${
                       filtroTab === 'TODO' ? 'bg-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                     }`}
                   >
-                    Todo ({movimientos.length})
+                    Todo ({movimientosEnAlcance.length})
                   </button>
                   <button
                     data-testid="filtro-tab-VENTAS"
                     onClick={() => setFiltroTab('VENTAS')}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       filtroTab === 'VENTAS' ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                     }`}
                   >
@@ -424,23 +715,25 @@ export default function CashFlowView() {
                   <button
                     data-testid="filtro-tab-FLETES"
                     onClick={() => setFiltroTab('FLETES')}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       filtroTab === 'FLETES' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                     }`}
                   >
                     <Truck size={14} />
                     <span>Fletes</span>
                   </button>
-                  <button
-                    data-testid="filtro-tab-PESCADO"
-                    onClick={() => setFiltroTab('PESCADO')}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                      filtroTab === 'PESCADO' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
-                    }`}
-                  >
-                    <Fish size={14} />
-                    <span>Pescado</span>
-                  </button>
+                  {tenantCfg.hasPescadoCashFilter && (
+                    <button
+                      data-testid="filtro-tab-PESCADO"
+                      onClick={() => setFiltroTab('PESCADO')}
+                      className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                        filtroTab === 'PESCADO' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
+                      }`}
+                    >
+                      <Fish size={14} />
+                      <span>Pescado</span>
+                    </button>
+                  )}
 
                   {/* Pestañas dinámicas de categorías con movimientos en el turno actual */}
                   {categoriasConMovimientos
@@ -452,7 +745,7 @@ export default function CashFlowView() {
                           key={cat.key}
                           data-testid={`filtro-tab-${cat.key}`}
                           onClick={() => setFiltroTab(cat.nombre)}
-                          className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 transition cursor-pointer ${
                             isActive
                               ? 'bg-rose-600 text-white shadow-sm'
                               : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
@@ -468,7 +761,7 @@ export default function CashFlowView() {
                   <button
                     data-testid="filtro-tab-GASTOS"
                     onClick={() => setFiltroTab('GASTOS')}
-                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    className={`min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       filtroTab === 'GASTOS' ? 'bg-slate-800 text-white shadow-sm border border-white/10' : 'text-slate-400 hover:text-slate-200 hover:bg-white/5'
                     }`}
                   >
@@ -478,7 +771,7 @@ export default function CashFlowView() {
                 </div>
               </div>
 
-              {/* Contenedor responsivo de la tabla de movimientos (F12) */}
+              {/* Contenedor responsivo de la tabla de movimientos (F12 + TASK-066-27 Auditoría Completa) */}
               <div data-testid="caja-movimientos-container" className="p-0 flex-1 overflow-x-auto w-full custom-scrollbar">
                 {movimientosOrdenados.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-64 text-slate-400">
@@ -492,7 +785,10 @@ export default function CashFlowView() {
                         <th className="px-3 sm:px-5 py-2.5 sm:py-3 text-xs font-bold text-slate-400 uppercase tracking-wider">Hora</th>
                         <th className="px-3 sm:px-5 py-2.5 sm:py-3 text-xs font-bold text-slate-400 uppercase tracking-wider">Categoría</th>
                         <th className="px-3 sm:px-5 py-2.5 sm:py-3 text-xs font-bold text-slate-400 uppercase tracking-wider">Detalle</th>
+                        <th className="px-3 sm:px-5 py-2.5 sm:py-3 text-xs font-bold text-slate-400 uppercase tracking-wider whitespace-nowrap">Cajero</th>
+                        <th className="px-3 sm:px-5 py-2.5 sm:py-3 text-xs font-bold text-slate-400 uppercase tracking-wider whitespace-nowrap">N° Soporte</th>
                         <th className="px-3 sm:px-5 py-2.5 sm:py-3 text-xs font-bold text-slate-400 uppercase tracking-wider text-right">Monto</th>
+                        <th className="px-3 sm:px-5 py-2.5 sm:py-3 text-xs font-bold text-slate-400 uppercase tracking-wider text-center">Acciones</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-white/5">
@@ -574,10 +870,60 @@ export default function CashFlowView() {
                                   </span>
                                 )}
                               </td>
-                              <td className={`px-3 sm:px-5 py-2.5 sm:py-3.5 whitespace-nowrap text-sm font-black font-mono text-right ${
-                                esIngreso ? 'text-emerald-400' : 'text-rose-400'
-                              }`}>
-                                {esIngreso ? '+' : '-'}${mov.monto.toLocaleString()} COP
+                              <td className="px-3 sm:px-5 py-2.5 sm:py-3.5 whitespace-nowrap text-xs text-slate-300">
+                                <span
+                                  data-testid={`mov-cajero-${mov.id}`}
+                                  className="inline-flex items-center gap-1.5 font-medium text-slate-200"
+                                >
+                                  <User size={12} className="text-slate-400 shrink-0" />
+                                  <span>{resolveMovimientoCajero(mov, turnoActivo)}</span>
+                                </span>
+                              </td>
+                              <td className="px-3 sm:px-5 py-2.5 sm:py-3.5 whitespace-nowrap text-xs">
+                                {(() => {
+                                  const soporte = resolveMovimientoSoporte(mov);
+                                  return soporte ? (
+                                    <span
+                                      data-testid={`mov-soporte-${mov.id}`}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800/80 border border-white/10 text-slate-200 font-mono tabular-nums text-[11px]"
+                                    >
+                                      <FileText size={11} className="text-sky-400 shrink-0" />
+                                      <span>{soporte}</span>
+                                    </span>
+                                  ) : (
+                                    <span
+                                      data-testid={`mov-soporte-${mov.id}`}
+                                      className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-900/60 border border-white/5 text-slate-500 text-[11px]"
+                                    >
+                                      Sin soporte
+                                    </span>
+                                  );
+                                })()}
+                              </td>
+                              <td
+                                className={`px-3 sm:px-5 py-2.5 sm:py-3.5 whitespace-nowrap text-sm font-black font-mono tabular-nums text-right ${
+                                  mov.monto === 0
+                                    ? 'text-slate-400'
+                                    : esIngreso
+                                    ? 'text-emerald-400'
+                                    : 'text-rose-400'
+                                }`}
+                              >
+                                {esIngreso
+                                  ? formatIngresoCOP(mov.monto, { withCurrencyCode: true })
+                                  : formatEgresoCOP(mov.monto, { withCurrencyCode: true })}
+                              </td>
+                              <td className="px-3 sm:px-5 py-2.5 sm:py-3.5 whitespace-nowrap text-center">
+                                <button
+                                  type="button"
+                                  data-testid={`btn-ver-auditoria-${mov.id}`}
+                                  aria-label={`Ver auditoría del movimiento ${mov.id}`}
+                                  title="Ver detalle de auditoría y soporte"
+                                  onClick={() => handleVerAuditoriaMovimiento(mov)}
+                                  className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-white/10 transition-colors cursor-pointer"
+                                >
+                                  <Eye size={15} />
+                                </button>
                               </td>
                             </tr>
                           );
@@ -588,7 +934,8 @@ export default function CashFlowView() {
               </div>
             </div>
           </div>
-        </div>
+          </div>
+        </>
       )}
 
       {/* Render Modales */}
@@ -608,6 +955,7 @@ export default function CashFlowView() {
         <ArqueoCajaModal 
           turnoActivo={turnoActivo}
           usuarioId={usuarioId}
+          esAdmin={!isCajeroRole}
           onClose={() => setShowCierreModal(false)}
           onSuccess={() => {
             setShowCierreModal(false);
@@ -616,7 +964,7 @@ export default function CashFlowView() {
         />
       )}
 
-      {showTrasladoModal && turnoActivo && (
+      {cashMode.showTransferAction && showTrasladoModal && turnoActivo && (
         <TrasladoDineroModal
           turnoOrigen={turnoActivo}
           usuarioId={usuarioId}

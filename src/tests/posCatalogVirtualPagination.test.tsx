@@ -79,9 +79,9 @@ describe('Hito M6: Matriz de Catálogo 6x3, Virtualización de Memoria y Estado 
         />
       );
 
-      expect(screen.getByText('18')).toBeInTheDocument();
-      expect(screen.getByText('50')).toBeInTheDocument();
-      expect(screen.getByText(/Mostrando/i)).toBeInTheDocument();
+      expect(screen.getAllByText('18').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('50').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/Mostrando/i).length).toBeGreaterThanOrEqual(1);
     });
 
     it('1.3 Calcula el número de páginas correcto para 50 productos (Total: 3 páginas)', () => {
@@ -298,7 +298,7 @@ describe('Hito M6: Matriz de Catálogo 6x3, Virtualización de Memoria y Estado 
       // prod-050 tiene stock = 0
       const cardAgotada = screen.getByTestId('product-card-SKU-050');
       expect(cardAgotada).toBeInTheDocument();
-      expect(cardAgotada).toHaveClass('opacity-60');
+      expect(cardAgotada).toHaveClass('opacity-50');
 
       // Badge prominente de AGOTADO
       const badgeAgotado = screen.getByTestId('badge-agotado-SKU-050');
@@ -363,8 +363,8 @@ describe('Hito M6: Matriz de Catálogo 6x3, Virtualización de Memoria y Estado 
       const btnNext = screen.getByTestId('btn-catalog-next-page');
 
       // Clases de altura mínima de toque
-      expect(btnPrev.className).toContain('min-h-[34px]');
-      expect(btnNext.className).toContain('min-h-[34px]');
+      expect(btnPrev.className).toContain('min-h-[44px]');
+      expect(btnNext.className).toContain('min-h-[44px]');
     });
 
     it('6.2 La cuadrícula posee clases responsivas de 2 columnas en móvil a 6 en desktop', () => {

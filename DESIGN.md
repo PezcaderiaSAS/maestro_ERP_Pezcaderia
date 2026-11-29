@@ -346,3 +346,97 @@ El ERP cuenta con un selector multi-tema accesible (`data-theme`) en `Enterprise
 3. **Inmutabilidad:** En código React/TypeScript, jamás mutar objetos directamente. Siempre devolver copias inmutables con spread operators o reducers.
 4. **Multi-Marca Rico UI:** Cuando se requiera un look específico (Linear, Stripe, Raycast, Supabase, Vercel), consultar el servidor MCP `ricoui-design-mcp` para inyectar sus tokens específicos preservando la estructura Glassmorphism.
 
+---
+
+## 9. Guías de Composición Visual, Geometría Concéntrica, Tipografía Editorial y Micro-Animaciones
+
+> **REFERENCIA OPERATIVA UI/UX:** Directrices complementarias para páginas de producto, módulos de catálogo, landing pages comerciales y refinamiento visual de tarjetas y encabezados.
+
+### 9.1 Regla 60-30-10 y 3 Arquetipos de Paleta de Producto
+
+La percepción estética de hardware/producto premium (estilo Apple, Leica o Teenage Engineering) asigna una función matemática estricta a cada proporción cromática:
+
+- **60% Color Principal:** Construye la atmósfera y el lienzo sin agotar la vista.
+- **30% Color Secundario:** Ordena la tipografía, las tarjetas y las especificaciones técnicas.
+- **10% Color de Acento:** Reservado exclusivamente para el punto focal, llamadas a la acción (CTAs) y detalles clave del producto.
+
+| ID / Sistema | Arquetipo de Interfaz | 60% Principal | 30% Secundario | 10% Acento | Uso Ideal |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **01 / KRONOS H1** | Vista Explotada (Despiece Técnico 3D) | **Gris Porcelana**<br>`#E4E3DE` · `RGB(228, 227, 222)` · `CMYK(0, 0, 3, 11)` | **Taupe Seta**<br>`#8B7E71` · `RGB(139, 126, 113)` · `CMYK(0, 9, 18, 45)` | **Ultra Violeta**<br>`#6B2BFF` · `RGB(107, 43, 255)` · `CMYK(58, 83, 0, 0)` | Justificar el valor de ingeniería mostrando qué hay dentro del producto. |
+| **02 / VORTEX T1** | Bento Grid de Especificaciones | **Noche Berenjena**<br>`#2B1D2F` · `RGB(43, 29, 47)` · `CMYK(9, 38, 0, 82)` | **Crema Almendra**<br>`#E8DCC6` · `RGB(232, 220, 198)` · `CMYK(0, 5, 15, 9)` | **Verde Voltio**<br>`#B6F500` · `RGB(182, 245, 0)` · `CMYK(26, 0, 100, 4)` | Presentar métricas duras (batería, sensores, rendimiento) sin aburrir con tablas de texto. |
+| **03 / LUMINA M1** | Hero Showcase con Anillo Orbital | **Azul Klein**<br>`#0033B0` · `RGB(0, 51, 176)` · `CMYK(100, 71, 0, 31)` | **Blanco Tiza**<br>`#EEEDE8` · `RGB(238, 237, 232)` · `CMYK(0, 0, 3, 7)` | **Naranja Papaya**<br>`#FF7B2C` · `RGB(255, 123, 44)` · `CMYK(0, 52, 83, 0)` | Primer impacto en la parte superior de una landing page de alta conversión. |
+
+### 9.2 Fórmula Matemática de Curvatura Concéntrica (`border-radius`)
+
+Para evitar curvas anidadas que chocan o se ven "pellizcadas" en las esquinas de tarjetas, imágenes y badges interiores, ambos radios deben compartir exactamente el mismo centro geométrico:
+
+$$\text{Outer Radius} = \text{Inner Radius} + \text{Gap}$$
+
+- **Referencia práctica:**
+  1. `Inner radius (24px)`: Radio de la pastilla o tarjeta interior (ej. badge flotante).
+  2. `+ Gap (16px)`: Padding o distancia entre el elemento interior y el borde exterior del contenedor.
+  3. `= Outer radius (40px)`: `24px + 16px = 40px` para curvas matemáticamente paralelas y armonía visual inmediata.
+
+```css
+.concentric-card {
+  --inner-radius: 24px;
+  --gap: 16px;
+  padding: var(--gap);
+  border-radius: calc(var(--inner-radius) + var(--gap)); /* 40px */
+}
+
+.concentric-card__inner {
+  border-radius: var(--inner-radius); /* 24px */
+}
+```
+
+### 9.3 Catálogo de 20 Animaciones Tipográficas
+
+Aplicar exclusivamente sobre propiedades aceleradas por GPU (`transform`, `opacity`, `clip-path`, SVG/gradientes compuestos) respetando siempre `@media (prefers-reduced-motion: reduce)`:
+
+| # | Animación | Mecanismo / Descripción |
+| :--- | :--- | :--- |
+| **01** | **Typewriter** | Efecto máquina de escribir con cursor activo. |
+| **02** | **Mask Rise** | Revelado vertical desde línea base con `overflow: hidden`. |
+| **03** | **Scramble Decode** | Permutación criptográfica de caracteres hasta resolver el texto final. |
+| **04** | **Gradient Flow** | Gradiente cromático en movimiento continuo (`background-clip: text`). |
+| **05** | **Word Stagger** | Entrada escalonada palabra por palabra. |
+| **06** | **Blur In** | Transición de desenfoque foveal a nitidez cristalina. |
+| **07** | **Letter Bounce** | Rebote elástico por letra con física de resortes (spring physics). |
+| **08** | **Marker Highlight** | Trazo progresivo de resaltador fluorescente detrás del texto. |
+| **09** | **Number Count-up** | Odómetro acelerado con `tabular-nums` para métricas y prueba social. |
+| **10** | **Rotating Word** | Carrusel 3D vertical para alternar beneficios clave. |
+| **11** | **Tracking Expand** | Expansión cinemática del `letter-spacing`. |
+| **12** | **Outline to Fill** | Transición de contorno lineal (`-webkit-text-stroke`) a relleno sólido. |
+| **13** | **RGB Glitch** | Separación cromática cian y rojo en micro-pulsos controlados. |
+| **14** | **Wave** | Oscilación senoidal fluida entre letras. |
+| **15** | **Letter Flip** | Rotación 3D en el eje Y (`rotateY`). |
+| **16** | **Squiggle Underline** | Subrayado SVG dinámico en onda. |
+| **17** | **3D Extrude** | Extrusión volumétrica en capas profundas de sombra sólida. |
+| **18** | **Zoom Punch** | Impacto tipográfico con onda expansiva concéntrica. |
+| **19** | **Strike & Replace** | Tachado animado de precio u objeción anterior hacia oferta premium. |
+| **20** | **Split Halves** | Fractura horizontal del bloque para revelar palabra oculta. |
+
+### 9.4 Arquitectura Visual para Conversión en Webs de Servicios (4 Ajustes)
+
+Diseñar para reducir la fatiga cognitiva en los primeros 5 segundos maximizando lectura y solicitudes de cotización:
+
+1. **Jerarquía en servicios:** Si todas las tarjetas compiten por igual, el usuario no elige. Destacar el servicio estrella a mayor escala (`+48%`) y ampliar el espaciado entre filas (`34px`) para que la vista respire.
+2. **Profundidad en el Hero:** Eliminar cortes horizontales secos. Difuminar la base de la imagen protagonista con un gradiente suave hacia el lienzo y escalar al protagonista (`1.24x`) para generar presencia editorial.
+3. **Tarjeta de cotización High-Ticket:** Ampliar la vista previa del entregable al `68%`, alinear nombre y precio en una sola fila horizontal y extender el CTA principal al `100%` de ancho.
+4. **Ficha de caso de éxito:** No superponer botones que tapen la fotografía. Tabular las 4 métricas clave en una sola fila (`+210% Leads | 0.8s Carga | 4.9⭐ Rating | 14d Entrega`) y anclar un botón completo abajo en la zona natural del pulgar.
+
+### 9.5 Recetas Tipográficas Hero con Fuentes Gratuitas (3 Recetas CSS / Figma)
+
+Evitar valores por defecto (`Regular 400`, kerning `0`, interlineado suelto) mediante ajustes precisos de peso, tracking y contraste:
+
+1. **Poppins (Sans Geométrica + Script)**
+   - `font-weight: 800;` (ExtraBold) y `letter-spacing: -0.07em;` (`-7%` de kerning).
+   - Superponer una palabra clave en fuente *Script* caligráfica en la esquina inferior derecha con halo/contorno del mismo color del fondo.
+2. **Baskerville (Serif Editorial de Autoridad)**
+   - `font-style: italic;` con condensación horizontal `transform: scaleX(0.84);` y `letter-spacing: -0.04em;`.
+   - Añadir dos micro-subtítulos en Sans-Serif mayúscula con `letter-spacing: +0.11em;` flanqueando el centro inferior.
+3. **Times New Roman (Contraste Clásico en 2 Líneas)**
+   - Línea 1 en `Italic Regular` + Línea 2 en `MAYÚSCULAS BOLD`.
+   - Comprimir el interlineado a `line-height: 0.80;` y rematar debajo con una línea limpia en Sans-Serif.
+

@@ -206,4 +206,37 @@ describe('TASK-016-03: B2BProductCatalogStep (Iconografía Vectorial & Catch Wei
     fireEvent.click(btnContinuar);
     expect(defaultProps.onNext).toHaveBeenCalledTimes(1);
   });
+
+  it('6. TASK-067-19: Permite ingreso numérico directo decimal (2.5 kg) y rechaza cantidades <= 0', () => {
+    render(<B2BProductCatalogStep {...defaultProps} />);
+
+    fireEvent.click(screen.getByTestId('b2b-product-card-TRU-ENT-001'));
+    fireEvent.click(screen.getByTestId('b2b-mode-peso-directo'));
+
+    const qtyInput = screen.getByTestId('b2b-input-qty') as HTMLInputElement;
+    expect(qtyInput.type).toBe('number');
+
+    // Rechaza <= 0
+    fireEvent.change(qtyInput, { target: { value: '0' } });
+    expect(screen.getByTestId('b2b-btn-confirm-add-item')).toBeDisabled();
+    expect(screen.getByTestId('b2b-modal-validation-error')).toBeInTheDocument();
+
+    fireEvent.change(qtyInput, { target: { value: '-3' } });
+    expect(screen.getByTestId('b2b-btn-confirm-add-item')).toBeDisabled();
+
+    // Acepta 2.5 kg decimales
+    fireEvent.change(qtyInput, { target: { value: '2.5' } });
+    const confirmBtn = screen.getByTestId('b2b-btn-confirm-add-item');
+    expect(confirmBtn).not.toBeDisabled();
+    fireEvent.click(confirmBtn);
+
+    expect(defaultProps.onAddItem).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sku: 'TRU-ENT-001',
+        modalidadVenta: 'PESO_DIRECTO',
+        cantidadSolicitada: 2.5,
+        pesoEstimado: 2.5,
+      })
+    );
+  });
 });

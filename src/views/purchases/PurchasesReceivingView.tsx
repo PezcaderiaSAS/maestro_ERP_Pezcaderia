@@ -23,6 +23,7 @@ import {
   dockPurchasesReceivingService,
   RecepcionMuelleRegistro
 } from '../../services/dockPurchasesReceivingService';
+import { evaluarSemaforoTermico } from '../../../packages/validation-schemas/src/dockPurchasesReceiving.schema';
 
 export const PurchasesReceivingView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'nueva' | 'historial'>('nueva');
@@ -51,15 +52,13 @@ export const PurchasesReceivingView: React.FC = () => {
 
   // Métricas consolidables
   const totalKilosNetosAcumulado = historial.reduce((acc, curr) => acc + curr.totalKilosNetos, 0);
-  const totalCOPContado = historial
-    .filter((r) => r.formaPago.startsWith('CONTADO'))
-    .reduce((acc, curr) => acc + curr.totalCompraCOP, 0);
-  const totalCOPCredito = historial
-    .filter((r) => r.formaPago.startsWith('CREDITO'))
-    .reduce((acc, curr) => acc + curr.totalCompraCOP, 0);
+  const totalCOPAcumulado = historial.reduce((acc, curr) => acc + curr.totalCompraCOP, 0);
 
   return (
-    <div data-testid="purchases-receiving-view" className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div
+      data-testid="purchases-receiving-view"
+      className="w-full h-full flex-1 min-h-0 space-y-6 max-w-7xl mx-auto pb-12"
+    >
       {/* 1. HEADER EJECUTIVO DE MUELLE */}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -85,18 +84,26 @@ export const PurchasesReceivingView: React.FC = () => {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-center">
             <span className="text-[11px] font-bold text-slate-500 uppercase block">Furgones Recibidos</span>
-            <span className="font-mono text-xl font-black text-slate-900">{historial.length}</span>
+            <span data-testid="kpi-furgones-recibidos" className="font-mono tabular-nums text-xl font-black text-slate-900">
+              {historial.length}
+            </span>
           </div>
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-center">
             <span className="text-[11px] font-bold text-emerald-800 uppercase block">Kilos Netos</span>
-            <span className="font-mono text-xl font-black text-emerald-950">
-              {totalKilosNetosAcumulado.toFixed(1)} <span className="text-xs">kg</span>
+            <span data-testid="kpi-kilos-netos" className="font-mono tabular-nums text-xl font-black text-emerald-950">
+              {new Intl.NumberFormat('es-CO', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2
+              }).format(totalKilosNetosAcumulado)}{' '}
+              <span className="text-xs">kg</span>
             </span>
           </div>
           <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-center col-span-2 sm:col-span-1">
             <span className="text-[11px] font-bold text-blue-800 uppercase block">Total Compras</span>
-            <span className="font-mono text-lg font-black text-blue-950">
-              ${(totalCOPContado + totalCOPCredito).toLocaleString('es-CO')}
+            <span data-testid="kpi-total-compras" className="font-mono tabular-nums text-lg font-black text-blue-950">
+              {activeTab === 'nueva' && totalCOPAcumulado === 0
+                ? 'Pendiente'
+                : `$${totalCOPAcumulado.toLocaleString('es-CO')}`}
             </span>
           </div>
         </div>
@@ -213,17 +220,25 @@ export const PurchasesReceivingView: React.FC = () => {
                           <span className="text-xs text-slate-500">{item.conductorNombre || 'N/A'}</span>
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <span
-                            className={`font-mono font-bold text-xs px-2.5 py-1 rounded-full border ${
-                              item.temperaturaCava <= 4.0
+                          {(() => {
+                            const semaforoColor = evaluarSemaforoTermico(
+                              item.temperaturaCava,
+                              item.tipoConservacion ?? 'FRESCO'
+                            ).color;
+                            const pillClasses =
+                              semaforoColor === 'emerald'
                                 ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                                : item.temperaturaCava <= 7.0
+                                : semaforoColor === 'amber'
                                 ? 'bg-amber-50 text-amber-800 border-amber-300'
-                                : 'bg-rose-50 text-rose-800 border-rose-300'
-                            }`}
-                          >
-                            {item.temperaturaCava}°C
-                          </span>
+                                : 'bg-rose-50 text-rose-800 border-rose-300';
+                            return (
+                              <span
+                                className={`font-mono font-bold text-xs px-2.5 py-1 rounded-full border ${pillClasses}`}
+                              >
+                                {item.temperaturaCava}°C
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold text-emerald-900">
                           {item.totalKilosNetos.toFixed(2)} kg

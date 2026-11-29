@@ -5,6 +5,13 @@ import { POSCategoryTabs } from './POSCategoryTabs';
 import { POSProductGrid } from './POSProductGrid';
 import { POSPagination } from './POSPagination';
 import { CrearProductoRapidoModal } from '../../inventory/components/CrearProductoRapidoModal';
+import {
+  buildProductSearchIndex,
+  searchIndexedProducts,
+  focusPosSearchInput,
+  deduplicateCategories,
+  normalizeSearchText,
+} from '../../../services/productSearchService';
 
 export interface ProductSearchPanelProps {
   activeProducts: any[];
@@ -14,6 +21,7 @@ export interface ProductSearchPanelProps {
   getProductStock: (sku: string, bodega: string) => number;
   onAddProduct: (producto: any) => void;
   onOpenCrearProducto?: () => void;
+  hasWeighingScale?: boolean;
 }
 
 const PAGE_SIZE = 18;
@@ -30,6 +38,7 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
   getProductStock,
   onAddProduct,
   onOpenCrearProducto,
+  hasWeighingScale,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('TODOS');
@@ -63,18 +72,18 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
     }
   }, []);
 
-  // Categorías calculadas dinámicamente preservando 'TODOS' como primera opción
+  // Categorías calculadas dinámicamente deduplicadas y preservando 'TODOS' como primera opción (TASK-066-23)
   const CATEGORIAS = useMemo(() => {
-    const set = new Set<string>();
-    activeProducts.forEach((p) => {
-      if (p.categoria) set.add(p.categoria);
-    });
-    return ['TODOS', ...Array.from(set)];
+    return deduplicateCategories(
+      activeProducts.map((p) => p?.categoria),
+      { includeAll: true }
+    );
   }, [activeProducts]);
 
   // Si la categoría seleccionada no existe en el catálogo actual tras conmutar tenant, resetear a 'TODOS'
   useEffect(() => {
-    if (selectedCategory !== 'TODOS' && !CATEGORIAS.includes(selectedCategory)) {
+    const selNorm = normalizeSearchText(selectedCategory);
+    if (selNorm && selNorm !== 'todos' && !CATEGORIAS.some((c) => normalizeSearchText(c) === selNorm)) {
       setSelectedCategory('TODOS');
       setCurrentPage(1);
     }
@@ -85,6 +94,14 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
     setCurrentPage(1);
   };
 
+  const handleAddAndRefocus = useCallback(
+    (producto: any) => {
+      onAddProduct(producto);
+      focusPosSearchInput(searchRef);
+    },
+    [onAddProduct]
+  );
+
   const handleBarcodeSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!barcodeInput.trim()) return;
@@ -93,7 +110,21 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
       (p) => p.sku.toLowerCase() === barcodeInput.trim().toLowerCase()
     );
     if (prod) {
-      onAddProduct(prod);
+      const price = getProductPrice(prod);
+      if (!price || price <= 0) {
+        Swal.fire({
+          toast: true,
+          position: 'top-end',
+          icon: 'warning',
+          title: 'Producto sin precio ($0)',
+          text: `El producto ${prod.nombre} no puede facturarse con precio $0.`,
+          showConfirmButton: false,
+          timer: 2000,
+        });
+        focusPosSearchInput(searchRef);
+        return;
+      }
+      handleAddAndRefocus(prod);
       setBarcodeInput('');
       Swal.fire({
         toast: true,
@@ -112,6 +143,7 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
         showConfirmButton: false,
         timer: 1500,
       });
+      focusPosSearchInput(searchRef);
     }
   };
 
@@ -119,7 +151,7 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
     if (activeProducts.length === 0) return;
     const randomProduct = activeProducts[Math.floor(Math.random() * activeProducts.length)];
     if (randomProduct) {
-      onAddProduct(randomProduct);
+      handleAddAndRefocus(randomProduct);
       Swal.fire({
         toast: true,
         position: 'top-end',
@@ -139,19 +171,17 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
     }
   };
 
-  // Filtrado de productos según búsqueda, categoría y stock
-  const filteredProducts = useMemo(() => {
-    let list = activeProducts.filter((p) => {
-      const matchesSearch =
-        p.nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        p.sku.toLowerCase().includes(searchTerm.toLowerCase());
-      const matchesCategory = selectedCategory === 'TODOS' || p.categoria === selectedCategory;
+  const productSearchIndex = useMemo(() => buildProductSearchIndex(activeProducts), [activeProducts]);
 
+  // Filtrado de productos según búsqueda indexada (< 200ms), categoría y stock
+  const filteredProducts = useMemo(() => {
+    const matchedByText = searchIndexedProducts(productSearchIndex, searchTerm, {
+      category: selectedCategory,
+    });
+    let list = matchedByText.filter((p) => {
       const totalStock =
         getProductStock(p.sku, 'Bodega Principal') + getProductStock(p.sku, 'Bodega Secundaria');
-      const matchesStock = !hideOutOfStock || totalStock > 0;
-
-      return matchesSearch && matchesCategory && matchesStock;
+      return !hideOutOfStock || totalStock > 0;
     });
 
     if (showTopSellers || (searchTerm === '' && selectedCategory === 'TODOS' && list.length < 500)) {
@@ -164,7 +194,7 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
     }
 
     return list;
-  }, [activeProducts, searchTerm, selectedCategory, hideOutOfStock, showTopSellers, getProductStock]);
+  }, [productSearchIndex, searchTerm, selectedCategory, hideOutOfStock, showTopSellers, getProductStock]);
 
   // Paginación de catálogo: 18 productos por página
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
@@ -209,7 +239,8 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
         onToggleStock={toggleStockDetails}
         getProductPrice={getProductPrice}
         getProductStock={getProductStock}
-        onAddProduct={onAddProduct}
+        onAddProduct={handleAddAndRefocus}
+        hasWeighingScale={hasWeighingScale}
       />
 
       {/* 4. Paginador de Catálogo */}
@@ -227,7 +258,7 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
           isOpen={showFallbackCrearModal}
           onClose={() => setShowFallbackCrearModal(false)}
           onProductCreated={(newProd) => {
-            onAddProduct(newProd);
+            handleAddAndRefocus(newProd);
             setShowFallbackCrearModal(false);
           }}
           categoriasExistentes={CATEGORIAS.filter((c) => c !== 'TODOS')}

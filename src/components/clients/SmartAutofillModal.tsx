@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sparkles, Clipboard, Check, X, Building2, Phone, Mail, MapPin, Hash } from 'lucide-react';
+import { FileText, Clipboard, Check, X, Building2, Phone, Mail, MapPin, Hash } from 'lucide-react';
 import { parseContactText, ParsedClientData } from '../../utils/smartContactParser';
 import { calcularDigitoVerificacion } from '../../utils/dianValidator';
 import Swal from 'sweetalert2';
@@ -79,15 +79,15 @@ export const SmartAutofillModal: React.FC<SmartAutofillModalProps> = ({ isOpen, 
         {/* Encabezado */}
         <div className="flex items-center justify-between border-b border-slate-100 pb-4 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
-            <div className="rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 p-2 text-white shadow-md">
-              <Sparkles className="h-5 w-5" />
+            <div className="rounded-xl bg-sky-600 p-2 text-white shadow-sm">
+              <FileText className="h-5 w-5" />
             </div>
             <div>
               <h3 className="text-lg font-bold text-primary dark:text-white">
-                Autocompletar Inteligente de Cliente
+                Importar datos desde RUT (PDF)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Pega mensajes de WhatsApp, firmas de email o datos de RUT (0ms de latencia, 100% privado)
+                Pega el texto de un RUT (PDF) o datos de contacto para extraer NIT, DV y razón social
               </p>
             </div>
           </div>
@@ -133,7 +133,7 @@ export const SmartAutofillModal: React.FC<SmartAutofillModalProps> = ({ isOpen, 
               onClick={handleProcessText}
               className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow hover:bg-blue-700 transition"
             >
-              <Sparkles className="h-3.5 w-3.5" /> Analizar Texto
+              <FileText className="h-3.5 w-3.5" /> Extraer Datos del RUT
             </button>
           </div>
         </div>

@@ -255,12 +255,12 @@ describe('TASK-047-03: CashierSupermarketTerminal Component', () => {
   });
 
   it('renderiza la barra de atajos visibles en el pie de página', () => {
-    render(<CashierSupermarketTerminal orders={sampleOrders} />);
+    const { container } = render(<CashierSupermarketTerminal orders={sampleOrders} />);
 
-    expect(screen.getByText(/F1 Ayuda/i)).toBeDefined();
-    expect(screen.getByText(/F2 Efectivo/i)).toBeDefined();
-    expect(screen.getByText(/F9 Dividido/i)).toBeDefined();
-    expect(screen.getByText(/F12 Cobrar/i)).toBeDefined();
+    expect(container.textContent).toMatch(/F1\s*Ayuda/i);
+    expect(container.textContent).toMatch(/F2\s*Efectivo/i);
+    expect(container.textContent).toMatch(/F9\s*Dividido/i);
+    expect(container.textContent).toMatch(/F12\s*Cobrar/i);
   });
 });
 

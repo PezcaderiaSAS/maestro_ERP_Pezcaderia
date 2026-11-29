@@ -70,10 +70,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
     return bodegas.length > 0
       ? bodegas.filter((b) => b.activa !== false)
       : [
-          { id: 'bodega-principal', nombre: 'Cuarto Frío Principal', activa: true },
-          { id: 'bodega-pos', nombre: 'Punto de Venta Mostrador', activa: true },
-          { id: 'bodega-congelados', nombre: 'Cámara de Congelación', activa: true },
-        ];
+        { id: 'bodega-principal', nombre: 'Cuarto Frío Principal', activa: true },
+        { id: 'bodega-pos', nombre: 'Punto de Venta Mostrador', activa: true },
+        { id: 'bodega-congelados', nombre: 'Cámara de Congelación', activa: true },
+      ];
   }, [bodegas]);
 
   // Inicializar origen por defecto si está vacío
@@ -363,11 +363,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setActiveTab('KANBAN')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === 'KANBAN'
-                ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/20'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-            }`}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${activeTab === 'KANBAN'
+              ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/20'
+              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+              }`}
           >
             <Sparkles className="w-4 h-4" />
             Flujo Kanban (Bodega ➔ POS)
@@ -375,11 +374,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
 
           <button
             onClick={() => setActiveTab('TRANSITO')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === 'TRANSITO'
-                ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/20'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-            }`}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${activeTab === 'TRANSITO'
+              ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/20'
+              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+              }`}
           >
             <Clock className="w-4 h-4" />
             En Tránsito ({trasladosEnTransito.length})
@@ -390,11 +388,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
               setActiveTab('NUEVO');
               setWizardStep(1);
             }}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === 'NUEVO'
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-            }`}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${activeTab === 'NUEVO'
+              ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+              }`}
           >
             <PlusCircle className="w-4 h-4" />
             Emitir Nueva Guía
@@ -402,11 +399,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
 
           <button
             onClick={() => setActiveTab('HISTORIAL')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
-              activeTab === 'HISTORIAL'
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
-            }`}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold transition-all cursor-pointer ${activeTab === 'HISTORIAL'
+              ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+              : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200'
+              }`}
           >
             <RotateCcw className="w-4 h-4" />
             Historial de Traslados
@@ -544,7 +540,7 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                     Wizard de Traslados a Sucursales
                   </h3>
                   <p className="text-xs text-slate-500 font-medium">
-                    Regla del Niño de 12 Años: completa el traslado en solo 2 pasos asistidos
+                    Proceso asistido: completa el traslado en 2 pasos guiados.
                   </p>
                 </div>
               </div>
@@ -571,16 +567,14 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setWizardStep(1)}
-                className={`flex items-center gap-3 p-3 rounded-2xl border-2 transition-all cursor-pointer text-left ${
-                  wizardStep === 1
-                    ? 'border-emerald-600 bg-emerald-50/60 text-emerald-950 font-bold shadow-sm'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
+                className={`flex items-center gap-3 p-3 rounded-2xl border-2 transition-all cursor-pointer text-left ${wizardStep === 1
+                  ? 'border-emerald-600 bg-emerald-50/60 text-emerald-950 font-bold shadow-sm'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
               >
                 <div
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black ${
-                    wizardStep === 1 ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}
+                  className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black ${wizardStep === 1 ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+                    }`}
                 >
                   1
                 </div>
@@ -594,18 +588,16 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                 type="button"
                 disabled={!destinoId}
                 onClick={() => destinoId && setWizardStep(2)}
-                className={`flex items-center gap-3 p-3 rounded-2xl border-2 transition-all text-left ${
-                  wizardStep === 2
-                    ? 'border-emerald-600 bg-emerald-50/60 text-emerald-950 font-bold shadow-sm cursor-pointer'
-                    : destinoId
+                className={`flex items-center gap-3 p-3 rounded-2xl border-2 transition-all text-left ${wizardStep === 2
+                  ? 'border-emerald-600 bg-emerald-50/60 text-emerald-950 font-bold shadow-sm cursor-pointer'
+                  : destinoId
                     ? 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 cursor-pointer'
                     : 'border-slate-200 bg-slate-50 text-slate-400 opacity-60 cursor-not-allowed'
-                }`}
+                  }`}
               >
                 <div
-                  className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black ${
-                    wizardStep === 2 ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
-                  }`}
+                  className={`w-7 h-7 rounded-xl flex items-center justify-center text-xs font-black ${wizardStep === 2 ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700'
+                    }`}
                 >
                   2
                 </div>
@@ -649,19 +641,17 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                           }
                           setWizardStep(2);
                         }}
-                        className={`min-h-[64px] h-20 p-4 rounded-2xl border-2 flex items-center gap-3 transition-all cursor-pointer text-left active:scale-95 touch-manipulation ${
-                          isSelected
-                            ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500 shadow-md'
-                            : 'border-slate-200 bg-white hover:border-emerald-400 hover:bg-slate-50 text-slate-800 shadow-2xs'
-                        }`}
+                        className={`min-h-[64px] h-20 p-4 rounded-2xl border-2 flex items-center gap-3 transition-all cursor-pointer text-left active:scale-95 touch-manipulation ${isSelected
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500 shadow-md'
+                          : 'border-slate-200 bg-white hover:border-emerald-400 hover:bg-slate-50 text-slate-800 shadow-2xs'
+                          }`}
                       >
                         <span data-testid={`target-bodega-${b.id}`} className="sr-only">
                           {b.nombre}
                         </span>
                         <div
-                          className={`p-2.5 rounded-xl ${
-                            isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'
-                          }`}
+                          className={`p-2.5 rounded-xl ${isSelected ? 'bg-emerald-600 text-white' : 'bg-slate-100 text-slate-700'
+                            }`}
                         >
                           {getBodegaIcon(b.nombre)}
                         </div>
@@ -757,11 +747,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                         type="button"
                         data-testid={`product-card-${p.sku}`}
                         onClick={() => setSelectedProductId(p.id)}
-                        className={`p-3 rounded-xl border-2 flex items-center justify-between gap-3 text-left transition-all cursor-pointer active:scale-95 touch-manipulation ${
-                          isSelected
-                            ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500 shadow-xs'
-                            : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
-                        }`}
+                        className={`p-3 rounded-xl border-2 flex items-center justify-between gap-3 text-left transition-all cursor-pointer active:scale-95 touch-manipulation ${isSelected
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300 text-slate-800'
+                          }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
                           <div className="p-1.5 rounded-lg bg-slate-100 shrink-0">
@@ -775,11 +764,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
 
                         <div className="text-right shrink-0">
                           <span
-                            className={`text-[11px] font-bold font-mono px-2 py-0.5 rounded-full ${
-                              stockDisp > 0
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-rose-100 text-rose-800'
-                            }`}
+                            className={`text-[11px] font-bold font-mono px-2 py-0.5 rounded-full ${stockDisp > 0
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-rose-100 text-rose-800'
+                              }`}
                           >
                             {stockDisp} Kg
                           </span>
@@ -807,9 +795,8 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                     <div className="text-right">
                       <span className="text-xs text-slate-500 block">Stock Disponible en Origen:</span>
                       <span
-                        className={`text-base font-black font-mono ${
-                          stockDisponibleOrigen > 0 ? 'text-emerald-700' : 'text-rose-600'
-                        }`}
+                        className={`text-base font-black font-mono ${stockDisponibleOrigen > 0 ? 'text-emerald-700' : 'text-rose-600'
+                          }`}
                       >
                         {stockDisponibleOrigen} Kg
                       </span>
@@ -833,11 +820,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                         onChange={(e) =>
                           setCantidadKg(e.target.value === '' ? '' : Number(e.target.value))
                         }
-                        className={`w-full bg-white border-2 rounded-2xl px-4 py-3 min-h-[48px] h-14 text-xl font-black font-mono text-slate-900 focus:outline-none transition-colors ${
-                          isExcedidoStock
-                            ? 'border-rose-500 bg-rose-50/50 text-rose-900 focus:ring-2 focus:ring-rose-500'
-                            : 'border-slate-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500'
-                        }`}
+                        className={`w-full bg-white border-2 rounded-2xl px-4 py-3 min-h-[48px] h-14 text-xl font-black font-mono text-slate-900 focus:outline-none transition-colors ${isExcedidoStock
+                          ? 'border-rose-500 bg-rose-50/50 text-rose-900 focus:ring-2 focus:ring-rose-500'
+                          : 'border-slate-300 focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500'
+                          }`}
                         required
                       />
                       <span className="text-base font-bold text-slate-600 pr-2">Kg</span>
@@ -938,11 +924,10 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                     isExcedidoStock
                   }
                   onClick={() => handleCrearGuia()}
-                  className={`flex items-center justify-center gap-3 px-8 py-4 min-h-[56px] h-14 rounded-2xl font-black text-sm tracking-wide shadow-lg transition-all active:scale-95 touch-manipulation cursor-pointer ${
-                    !selectedProduct || !cantidadKg || Number(cantidadKg) <= 0 || isExcedidoStock
-                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
-                      : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/30'
-                  }`}
+                  className={`flex items-center justify-center gap-3 px-8 py-4 min-h-[56px] h-14 rounded-2xl font-black text-sm tracking-wide shadow-lg transition-all active:scale-95 touch-manipulation cursor-pointer ${!selectedProduct || !cantidadKg || Number(cantidadKg) <= 0 || isExcedidoStock
+                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed shadow-none'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/30'
+                    }`}
                 >
                   <CheckCircle2 className="w-5 h-5" />
                   <span>DESPACHAR TRASLADO AHORA</span>
@@ -1020,13 +1005,12 @@ export const WarehouseTransferPanel: React.FC<WarehouseTransferPanelProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                            t.estado === 'RECIBIDO_CONFORME'
-                              ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                              : t.estado === 'EN_TRANSITO'
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${t.estado === 'RECIBIDO_CONFORME'
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : t.estado === 'EN_TRANSITO'
                               ? 'bg-amber-50 text-amber-800 border-amber-300'
                               : 'bg-rose-50 text-rose-800 border-rose-300'
-                          }`}
+                            }`}
                         >
                           {t.estado.replace(/_/g, ' ')}
                         </span>

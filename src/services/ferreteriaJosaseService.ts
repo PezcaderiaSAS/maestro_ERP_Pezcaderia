@@ -9,6 +9,7 @@ import { TenantIndexedDbService } from './tenantIndexedDbService';
 import { fastItemSearchEngine } from './fastItemSearchEngine';
 import type { LocalIndexedDbProduct, LocalIndexedDbClient } from '../types/indexedDb.types';
 import * as localDb from './localDb';
+import { getTenantConfig } from '../config/tenantConfig';
 
 export interface ProductoFerreteria extends Producto {
   tenantId?: string;
@@ -23,18 +24,14 @@ export interface FerreteriaJosaseData {
 
 export class FerreteriaJosaseService {
   private tenantIndexedDbService: TenantIndexedDbService | null = null;
-  private transitionSequence = 0;
-  private activeAbortController: AbortController | null = null;
   private inFlightApply: Promise<{
     clientesCount: number;
     itemsCount: number;
     stockAsignado: number;
-    aborted?: boolean;
   }> | null = null;
   private inFlightRestore: Promise<{
     clientesCount: number;
     itemsCount: number;
-    aborted?: boolean;
   }> | null = null;
 
   /**
@@ -132,72 +129,34 @@ export class FerreteriaJosaseService {
     clientesCount: number;
     itemsCount: number;
     stockAsignado: number;
-    aborted?: boolean;
   }> {
     if (this.inFlightApply) {
       return this.inFlightApply;
     }
 
-    // Abortar controlador y promesa de restauración previa si estaban en vuelo
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-    }
-    this.inFlightRestore = null;
-
-    const sequenceId = ++this.transitionSequence;
-    this.activeAbortController = new AbortController();
-    const { signal } = this.activeAbortController;
-
-    // R1: Desmontaje inmediato de productos y activación del estado reactivo de conmutación
-    useInventoryStore.setState({
-      isSwitchingCatalog: true,
-      targetCatalogName: 'Ferretería & Eléctricos Josase S.A.S.',
-      products: [],
-      productsCatalog: [],
-    });
-    useAuthStore.setState({
-      isSwitchingCatalog: true,
-      targetCatalogName: 'Ferretería & Eléctricos Josase S.A.S.',
-    });
-
     this.inFlightApply = (async () => {
       try {
-        // Checkpoint 0: Cancelación anticipada
-        if (sequenceId !== this.transitionSequence || signal.aborted) {
-          return {
-            clientesCount: 0,
-            itemsCount: 0,
-            stockAsignado: 0,
-            aborted: true,
-          };
-        }
-
         const data = await this.loadData();
-
-        // Checkpoint 1: ¿Sigue siendo la conmutación más reciente tras la carga asíncrona?
-        if (sequenceId !== this.transitionSequence || signal.aborted) {
-          return {
-            clientesCount: 0,
-            itemsCount: 0,
-            stockAsignado: 0,
-            aborted: true,
-          };
-        }
 
         // Seguridad multi-tenant: si el usuario cambió de tenant mientras cargaba, no pisar stores
         const currentTenant = useAuthStore.getState().activeTenant;
-        if (currentTenant && currentTenant.id !== 'tenant-03') {
+        if (
+          currentTenant &&
+          getTenantConfig(currentTenant.id, (currentTenant as any).rubro).vertical !== 'hardware'
+        ) {
           return {
             clientesCount: data.clientes.length,
             itemsCount: data.items.length,
             stockAsignado: 0,
-            aborted: true,
           };
         }
 
-        // 1. Enriquecer categorías de ferretería para navegación fluida
+        // 1. Enriquecer categorías de ferretería para navegación fluida (unificando SERVICIOS duplicado)
         const enrichedItems: ProductoFerreteria[] = data.items.map((item) => {
           let cat = item.categoria;
+          if (cat && cat.trim().toUpperCase() === 'SERVICIOS') {
+            cat = 'Servicios & Alquiler';
+          }
           if (!cat || cat === 'PRODUCTOS' || cat === 'FERRETERIA') {
             const n = item.nombre.toUpperCase();
             if (/TORNILLO|CHAZO|REMACHE|PUNTILLA|TUERCA|ARANDELA/.test(n)) cat = 'Tornillería & Fijaciones';
@@ -212,7 +171,11 @@ export class FerreteriaJosaseService {
           return { ...item, categoria: cat };
         });
 
-        // 2. Generar precios de catálogo para el motor de inventario unificado
+        // 2. Aplicar en memoria en useClientStore inmediatamente
+        const clientStore = useClientStore.getState();
+        clientStore.setClientes(data.clientes);
+
+        // 3. Generar precios de catálogo para el motor de inventario unificado
         const pricings = enrichedItems.map((item) => ({
           id: `prc-${item.id}`,
           productoId: item.id,
@@ -221,20 +184,6 @@ export class FerreteriaJosaseService {
           precio_mayorista: item.precio_venta_mayorista || 0,
           vigenciaDesde: new Date().toISOString(),
         }));
-
-        // Checkpoint 2: Verificación previa a mutación de stores
-        if (sequenceId !== this.transitionSequence || signal.aborted) {
-          return {
-            clientesCount: 0,
-            itemsCount: 0,
-            stockAsignado: 0,
-            aborted: true,
-          };
-        }
-
-        // 3. Aplicar en memoria en useClientStore inmediatamente
-        const clientStore = useClientStore.getState();
-        clientStore.setClientes(data.clientes);
 
         // 4. Aplicar Ítems, Catálogo y Stock atómicamente en useInventoryStore
         const inventoryStore = useInventoryStore.getState();
@@ -265,11 +214,9 @@ export class FerreteriaJosaseService {
         }
 
         // 6. Sincronización masiva en IndexedDB en background (sin bloquear el hilo de la UI)
-        if (sequenceId === this.transitionSequence && !signal.aborted) {
-          this.applyToIndexedDb('tenant-03').catch((idbErr) => {
-            console.warn('Advertencia en sincronización diferida de IndexedDB:', idbErr);
-          });
-        }
+        this.applyToIndexedDb('tenant-03').catch((idbErr) => {
+          console.warn('Advertencia en sincronización diferida de IndexedDB:', idbErr);
+        });
 
         return {
           clientesCount: data.clientes.length,
@@ -278,17 +225,6 @@ export class FerreteriaJosaseService {
         };
       } finally {
         this.inFlightApply = null;
-        if (sequenceId === this.transitionSequence) {
-          useInventoryStore.setState({
-            isSwitchingCatalog: false,
-            targetCatalogName: null,
-          });
-          useAuthStore.setState({
-            isSwitchingCatalog: false,
-            targetCatalogName: null,
-          });
-          this.activeAbortController = null;
-        }
       }
     })();
 
@@ -359,88 +295,42 @@ export class FerreteriaJosaseService {
   }
 
   /**
-   * Restaura el catálogo pesquero original de La Pezcadería (tenant-01)
-   * en useInventoryStore, useClientStore y stock operativo.
+   * Restaura el catálogo pesquero original de La Pezcadería (cualquier tenant vertical === 'seafood')
+   * en useInventoryStore, useClientStore y stock operativo, limpiando residuos de Josase.
    */
-  public restorePezcaderiaStores(userRole = 'admin'): Promise<{
+  public restorePezcaderiaStores(userRole = 'admin', targetTenantId = 'tenant-01'): Promise<{
     clientesCount: number;
     itemsCount: number;
-    aborted?: boolean;
   }> {
     if (this.inFlightRestore) {
       return this.inFlightRestore;
     }
 
-    // Abortar controlador y promesa de aplicación previa si estaban en vuelo
-    if (this.activeAbortController) {
-      this.activeAbortController.abort();
-    }
-    this.inFlightApply = null;
-
-    const sequenceId = ++this.transitionSequence;
-    this.activeAbortController = new AbortController();
-    const { signal } = this.activeAbortController;
-
-    // R1: Desmontaje inmediato de productos y activación del estado reactivo de conmutación
-    useInventoryStore.setState({
-      isSwitchingCatalog: true,
-      targetCatalogName: 'La Pezcadería del Mar S.A.S.',
-      products: [],
-      productsCatalog: [],
-    });
-    useAuthStore.setState({
-      isSwitchingCatalog: true,
-      targetCatalogName: 'La Pezcadería del Mar S.A.S.',
-    });
-
     this.inFlightRestore = (async () => {
       try {
-        // Checkpoint 0: Cancelación anticipada
-        if (sequenceId !== this.transitionSequence || signal.aborted) {
-          return {
-            clientesCount: 0,
-            itemsCount: 0,
-            aborted: true,
-          };
-        }
-
         const { INITIAL_PRODUCTS, INITIAL_CLIENTS, migrateProductsToCatalogAndPricing } = await import(
           '../data/appSeedData'
         );
-
-        // Checkpoint 1: ¿Sigue siendo la conmutación más reciente?
-        if (sequenceId !== this.transitionSequence || signal.aborted) {
-          return {
-            clientesCount: 0,
-            itemsCount: 0,
-            aborted: true,
-          };
-        }
-
         const { catalog, pricings } = migrateProductsToCatalogAndPricing(INITIAL_PRODUCTS, userRole);
 
-        // Seguridad multi-tenant: si el usuario cambió a tenant-03 mientras cargaba, no pisar stores
+        // Seguridad multi-tenant: si el usuario cambió a vertical hardware mientras cargaba, no pisar stores
         const currentTenant = useAuthStore.getState().activeTenant;
-        if (currentTenant && currentTenant.id === 'tenant-03') {
+        if (
+          currentTenant &&
+          getTenantConfig(currentTenant.id, (currentTenant as any).rubro).vertical === 'hardware'
+        ) {
           return {
             clientesCount: 0,
             itemsCount: 0,
-            aborted: true,
           };
         }
 
-        // Checkpoint 2: Verificación previa a mutación de stores
-        if (sequenceId !== this.transitionSequence || signal.aborted) {
-          return {
-            clientesCount: 0,
-            itemsCount: 0,
-            aborted: true,
-          };
-        }
+        const resolvedTenantId = targetTenantId || currentTenant?.id || 'tenant-01';
 
-        // 1. Restaurar clientes en useClientStore
+        // 1. Restaurar clientes en useClientStore (limpios de Josase)
+        const cleanClients = INITIAL_CLIENTS.map((c) => ({ ...c, tenantId: resolvedTenantId }));
         const clientStore = useClientStore.getState();
-        clientStore.setClientes(INITIAL_CLIENTS);
+        clientStore.setClientes(cleanClients);
 
         // 2. Mapear productos pesqueros unificados
         const unifiedProducts: Producto[] = catalog.map((cat: any) => {
@@ -457,7 +347,7 @@ export class FerreteriaJosaseService {
           } as Producto;
         });
 
-        // 3. Restaurar existencias pesqueras predeterminadas
+        // 3. Restaurar existencias pesqueras predeterminadas (sin claves residuales de Josase)
         const stockPezcaderia: Record<string, Record<string, number>> = {
           'Bodega Principal': {
             'PES-ENT-001': 500,
@@ -487,64 +377,56 @@ export class FerreteriaJosaseService {
           },
         };
 
-        // 4. Restaurar estado de useInventoryStore de forma atómica
+        // 4. Restaurar estado de useInventoryStore de forma atómica (limpiando stockReserved de Josase)
         useInventoryStore.setState({
           productsCatalog: catalog,
           productPricings: pricings,
           products: unifiedProducts,
           stock: stockPezcaderia,
+          stockReserved: {},
         });
 
-        // 5. Restaurar índice del motor de búsqueda sub-2ms para La Pezcadería
-        if (sequenceId === this.transitionSequence && !signal.aborted) {
-          try {
-            const mappedProducts: LocalIndexedDbProduct[] = catalog.map((item: any, index: number) => ({
-              sku: item.sku || item.id,
-              tenantId: 'tenant-01',
-              nombre: item.nombre,
-              codigoBarras: item.codigo_barras || '',
-              categoria: item.categoria || 'Pescados',
-              precioDetal: item.precio_venta_pos || 0,
-              precioMayorista: item.precio_venta_mayorista || 0,
-              cantidadMinimaMayorista: 1,
-              stockDisponible: 100,
-              esParetoTop100: index < 5,
-              activo: true,
-              updatedAt: new Date().toISOString(),
-            }));
-            await fastItemSearchEngine.init('tenant-01', mappedProducts);
-          } catch (err) {
-            console.warn('Advertencia re-indexando fastItemSearchEngine para La Pezcadería:', err);
-          }
+        // 5. Restaurar índice del motor de búsqueda sub-2ms para el tenant pesquero activo
+        try {
+          const mappedProducts: LocalIndexedDbProduct[] = catalog.map((item: any, index: number) => ({
+            sku: item.sku || item.id,
+            tenantId: resolvedTenantId,
+            nombre: item.nombre,
+            codigoBarras: item.codigo_barras || '',
+            categoria: item.categoria || 'Pescados',
+            precioDetal: item.precio_venta_pos || 0,
+            precioMayorista: item.precio_venta_mayorista || 0,
+            cantidadMinimaMayorista: 1,
+            stockDisponible: 100,
+            esParetoTop100: index < 5,
+            activo: true,
+            updatedAt: new Date().toISOString(),
+          }));
+          await fastItemSearchEngine.init(resolvedTenantId, mappedProducts);
+        } catch (err) {
+          console.warn('Advertencia re-indexando fastItemSearchEngine para La Pezcadería:', err);
         }
 
-        // 6. Persistir catálogo pesquero limpio en localDb
+        // 6. Persistir catálogo pesquero limpio en localDb (global + opt-in tenant)
         try {
-          localDb.save('clientes', INITIAL_CLIENTS);
+          localDb.save('clientes', cleanClients);
           localDb.save('productsCatalog', catalog);
           localDb.save('productPricings', pricings);
           localDb.save('stock', stockPezcaderia);
+          localDb.saveForTenant('clientes', resolvedTenantId, cleanClients);
+          localDb.saveForTenant('productsCatalog', resolvedTenantId, catalog);
+          localDb.saveForTenant('productPricings', resolvedTenantId, pricings);
+          localDb.saveForTenant('stock', resolvedTenantId, stockPezcaderia);
         } catch (err) {
           console.warn('Advertencia guardando catálogo pesquero en localDb:', err);
         }
 
         return {
-          clientesCount: INITIAL_CLIENTS.length,
+          clientesCount: cleanClients.length,
           itemsCount: catalog.length,
         };
       } finally {
         this.inFlightRestore = null;
-        if (sequenceId === this.transitionSequence) {
-          useInventoryStore.setState({
-            isSwitchingCatalog: false,
-            targetCatalogName: null,
-          });
-          useAuthStore.setState({
-            isSwitchingCatalog: false,
-            targetCatalogName: null,
-          });
-          this.activeAbortController = null;
-        }
       }
     })();
 

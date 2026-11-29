@@ -110,6 +110,25 @@ export const ADMIN_ROUTES: readonly AppRouteId[] = [
   AppRouteId.SUPERADMIN,
 ] as const;
 
+export const LOGISTICS_WMS_ROUTES: readonly AppRouteId[] = [
+  AppRouteId.INVENTORY,
+  AppRouteId.WAREHOUSE_CONFIG,
+  AppRouteId.KARDEX,
+  AppRouteId.ORDER_PICKING,
+  AppRouteId.DISPATCHES,
+  AppRouteId.COLD_STORAGE_RENTAL,
+  AppRouteId.DOCK_PURCHASES,
+  AppRouteId.MEAT_CUTTING,
+  AppRouteId.DRIVER_PORTAL,
+  AppRouteId.OTIF_DASHBOARD,
+  AppRouteId.SUPPLIERS,
+] as const;
+
+export function isLogisticsOrWmsRoute(routeId?: ERPViewKey | string): boolean {
+  if (!routeId) return false;
+  return (LOGISTICS_WMS_ROUTES as readonly string[]).includes(String(routeId).trim().toLowerCase());
+}
+
 // ============================================================================
 // 3. TYPE-SAFE ARGUMENTS (Contratos de Parámetros por Ruta)
 // ============================================================================
@@ -229,6 +248,7 @@ export interface AppRouteMetadata<T extends AppRouteId = AppRouteId> {
   path: string;
   title: string;
   domain: RouteDomain;
+  breadcrumbDomain?: string;
   subtitle: string;
   description: string;
   iconName: string;
@@ -402,6 +422,7 @@ export const APP_ROUTES_METADATA: Record<AppRouteId, AppRouteMetadata<AppRouteId
     path: '/operaciones/alistamiento',
     title: 'Alistamiento de Pedidos',
     domain: RouteDomain.WMS,
+    breadcrumbDomain: 'Compras & Logística',
     subtitle: 'Picking & Packing B2B',
     description: 'Verificación de pesos reales, lotes FEFO perecederos y canastillas de despacho.',
     iconName: 'PackageCheck',
@@ -414,6 +435,7 @@ export const APP_ROUTES_METADATA: Record<AppRouteId, AppRouteMetadata<AppRouteId
     path: '/operaciones/despachos',
     title: 'Despachos y Rutas',
     domain: RouteDomain.WMS,
+    breadcrumbDomain: 'Compras & Logística',
     subtitle: 'Rutas de Entrega & Liquidación OTIF',
     description: 'Planificación de entregas, manifiestos de carga, firma digital y liquidación de cobro.',
     iconName: 'Truck',
@@ -438,6 +460,7 @@ export const APP_ROUTES_METADATA: Record<AppRouteId, AppRouteMetadata<AppRouteId
     path: '/operaciones/metricas-otif',
     title: 'Métricas Logísticas OTIF',
     domain: RouteDomain.WMS,
+    breadcrumbDomain: 'Compras & Logística',
     subtitle: 'Cumplimiento On-Time In-Full & Cadena de Frío',
     description: 'Torre de control analítica de cumplimiento de entregas B2B, tiempos de servicio, SLAs térmicos y recaudos.',
     iconName: 'BarChart3',
@@ -462,6 +485,7 @@ export const APP_ROUTES_METADATA: Record<AppRouteId, AppRouteMetadata<AppRouteId
     path: '/planta/compras-muelle',
     title: 'Compras de Muelle',
     domain: RouteDomain.WMS,
+    breadcrumbDomain: 'Compras & Logística',
     subtitle: 'Recepción de Camión & Pescadores',
     description: 'Pesaje directo de camión en muelle, liquidación inmediata por especie y merma térmica.',
     iconName: 'Anchor',
@@ -550,6 +574,7 @@ export const APP_ROUTES_METADATA: Record<AppRouteId, AppRouteMetadata<AppRouteId
     path: '/admin/compras-gastos',
     title: 'Compras y Proveedores',
     domain: RouteDomain.ADMIN,
+    breadcrumbDomain: 'Compras & Logística',
     subtitle: 'Órdenes de Compra y Cuentas por Pagar',
     description: 'Gestión de proveedores, insumos, empaques, hielo y cuentas por pagar (CxP).',
     iconName: 'ShoppingBag',
@@ -560,9 +585,9 @@ export const APP_ROUTES_METADATA: Record<AppRouteId, AppRouteMetadata<AppRouteId
   [AppRouteId.SUPERADMIN]: {
     id: AppRouteId.SUPERADMIN,
     path: '/superadmin',
-    title: 'Panel Maestro Super Admin',
+    title: 'Configuración & Roles',
     domain: RouteDomain.ADMIN,
-    subtitle: 'Consola Global Multi-Tenant (GOD_MODE)',
+    subtitle: 'Consola Global Multi-Tenant',
     description: 'Supervisión multi-empresa, terminales, usuarios y gestión de inquilinos para desarrollador.',
     iconName: 'Shield',
     allowedRoles: ['admin'],
@@ -672,7 +697,7 @@ export function isRouteAllowedForRole(routeId: AppRouteId, role: UserRole): bool
 export function getRouteBreadcrumbs(routeId: AppRouteId): { domain: string; sub: string } {
   const meta = APP_ROUTES_METADATA[routeId] || APP_ROUTES_METADATA[AppRouteId.DASHBOARD];
   return {
-    domain: meta.domain,
+    domain: meta.breadcrumbDomain ?? meta.domain,
     sub: `${meta.title} (${meta.subtitle})`,
   };
 }

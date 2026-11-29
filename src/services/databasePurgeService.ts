@@ -16,9 +16,12 @@ import { useInventoryStore } from '../store/useInventoryStore';
 import { tenantIndexedDb } from './tenantIndexedDbService';
 import * as localDb from './localDb';
 import { supabase } from '../lib/supabase';
+import { assertAdminClientPermission } from '../utils/clientRbacGuard';
 
 export interface PurgeLocalResult {
   success: boolean;
+  statusCode?: 200 | 403;
+  error?: string;
   durationMs: number;
   clientesResembrados: number;
   productosResembrados: number;
@@ -36,7 +39,25 @@ export class DatabasePurgeService {
   /**
    * Ejecuta la purga local inmediata y resiembra del catálogo ligero en < 60ms.
    */
-  public async purgeLocalDatabase(options?: Partial<PurgeConfig>): Promise<PurgeLocalResult> {
+  public async purgeLocalDatabase(
+    options?: Partial<PurgeConfig> & { actorRole?: string }
+  ): Promise<PurgeLocalResult> {
+    if (options?.actorRole) {
+      const perm = assertAdminClientPermission('RESET_DB', options.actorRole);
+      if (!perm.allowed) {
+        return {
+          success: false,
+          statusCode: 403,
+          error: perm.error,
+          durationMs: 0,
+          clientesResembrados: 0,
+          productosResembrados: 0,
+          tenantId: options.tenantId || 'tenant-03',
+          timestamp: new Date().toISOString(),
+        };
+      }
+    }
+
     const startTime = performance.now();
     const config = purgeConfigSchema.parse({
       tenantId: options?.tenantId || 'tenant-03',

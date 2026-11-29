@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   DollarSign,
@@ -75,8 +76,10 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
     return itemsEditables.reduce((acc, it) => acc + (it.cantidad * it.precioUnitario), 0);
   }, [itemsEditables, preventa]);
 
-  // 2. Método de pago activo (Pestaña principal)
+  // 2. Método de pago activo (Pestaña principal) y control explícito de confirmación
   const [tabActiva, setTabActiva] = useState<TabCobro>('EFECTIVO');
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
   // 3. Estados para modo Simple (Efectivo, Datáfono, Transferencia, Crédito)
   const [efectivoRecibido, setEfectivoRecibido] = useState<number>(0);
@@ -97,6 +100,25 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
       vueltas: 0,
     },
   ]);
+
+  // Reiniciar método, referencia, errores y estado de envío al abrir o cambiar de preventa (TASK-066-25)
+  useEffect(() => {
+    if (!isOpen || !preventa) return;
+    const d = new Date();
+    d.setDate(d.getDate() + 30);
+    setTabActiva('EFECTIVO');
+    setReferenciaComprobante('');
+    setPlazoDias(30);
+    setFechaVencimiento(d.toISOString().split('T')[0]);
+    setShowItemsInspector(false);
+    setValidationError(null);
+    setIsSubmitting(false);
+  }, [isOpen, preventa?.id]);
+
+  // Limpiar errores de validación cuando el operador corrige montos o método
+  useEffect(() => {
+    setValidationError(null);
+  }, [tabActiva, efectivoRecibido, lineasMixtas, totalCalculado]);
 
   // Al abrir el modal o cambiar el total, inicializar efectivo recibido
   useEffect(() => {
@@ -124,6 +146,15 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
   const saldoPorCubrirMixto = useMemo(() => {
     return Math.max(0, totalCalculado - sumaPagosMixtos);
   }, [totalCalculado, sumaPagosMixtos]);
+
+  const vueltasMixtoTotal = useMemo(() => {
+    return lineasMixtas.reduce((acc, l) => {
+      if (l.metodo !== 'EFECTIVO') return acc;
+      const rec = Number(l.efectivoRecibido || l.monto || 0);
+      const monto = Number(l.monto || 0);
+      return acc + Math.max(0, rec - monto);
+    }, 0);
+  }, [lineasMixtas]);
 
   // Manejo de edición de ítems
   const handleUpdateItemPrecio = (productoId: string, nuevoPrecio: number) => {
@@ -177,17 +208,43 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
     );
   };
 
-  // Confirmar y Construir Payload
-  const handleConfirmar = useCallback(() => {
-    if (!preventa) return;
+  // Validación explícita antes de habilitar el botón de confirmación (CH-KN-04)
+  const isSubmitDisabled = useMemo(() => {
+    if (isSubmitting || totalCalculado <= 0) return true;
+    if (tabActiva === 'EFECTIVO') {
+      return efectivoRecibido < totalCalculado;
+    }
+    if (tabActiva === 'MIXTO') {
+      if (lineasMixtas.length === 0) return true;
+      if (Math.abs(sumaPagosMixtos - totalCalculado) > 0.01) return true;
+      const hasInvalidLine = lineasMixtas.some((l) => {
+        const monto = Number(l.monto) || 0;
+        if (monto <= 0) return true;
+        if (l.metodo === 'EFECTIVO') {
+          const rec = Number(l.efectivoRecibido ?? monto);
+          if (rec < monto) return true;
+        }
+        return false;
+      });
+      return hasInvalidLine;
+    }
+    return false;
+  }, [isSubmitting, tabActiva, efectivoRecibido, totalCalculado, lineasMixtas, sumaPagosMixtos]);
+
+  // Confirmar y Construir Payload con guardia de reentrancia y validación Zod sin alert nativo
+  const handleConfirmar = useCallback(async () => {
+    if (!preventa || isSubmitDisabled || isSubmitting) return;
     let pagosFinales: MetodoPagoItem[] = [];
 
     if (tabActiva === 'MIXTO') {
       pagosFinales = lineasMixtas.map((l) => ({
         ...l,
         monto: Number(l.monto),
-        efectivoRecibido: l.metodo === 'EFECTIVO' ? Number(l.efectivoRecibido || l.monto) : undefined,
-        vueltas: l.metodo === 'EFECTIVO' ? Math.max(0, (Number(l.efectivoRecibido || l.monto) - Number(l.monto))) : undefined,
+        efectivoRecibido: l.metodo === 'EFECTIVO' ? Number(l.efectivoRecibido ?? l.monto) : undefined,
+        vueltas:
+          l.metodo === 'EFECTIVO'
+            ? Math.max(0, Number(l.efectivoRecibido ?? l.monto) - Number(l.monto))
+            : undefined,
       }));
     } else if (tabActiva === 'EFECTIVO') {
       pagosFinales = [
@@ -237,12 +294,21 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
 
     const validation = MixedPaymentSchema.safeParse(payload);
     if (!validation.success) {
-      alert(`Error en el recaudo: ${validation.error.issues[0]?.message || 'Verifique los montos ingresados'}`);
+      setValidationError(validation.error.issues[0]?.message || 'Verifique los montos ingresados');
       return;
     }
 
-    onConfirmarPago(validation.data);
+    setValidationError(null);
+    setIsSubmitting(true);
+    try {
+      await onConfirmarPago(validation.data);
+    } finally {
+      setIsSubmitting(false);
+    }
   }, [
+    preventa,
+    isSubmitDisabled,
+    isSubmitting,
     tabActiva,
     lineasMixtas,
     totalCalculado,
@@ -251,18 +317,19 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
     referenciaComprobante,
     plazoDias,
     fechaVencimiento,
-    preventa,
     itemsEditables,
     onConfirmarPago,
   ]);
 
-  // Listener para atajo F9 (Confirmar cobro) y Escape (Cerrar)
+  // Listener para atajo F9 (bloqueado si el recaudo es inválido/incompleto) y Escape (Cerrar)
   useEffect(() => {
     if (!isOpen || !preventa) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F9') {
         e.preventDefault();
-        handleConfirmar();
+        if (!isSubmitDisabled && !isSubmitting) {
+          void handleConfirmar();
+        }
       } else if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
@@ -270,22 +337,37 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, preventa, handleConfirmar, onClose]);
+  }, [isOpen, preventa, isSubmitDisabled, isSubmitting, handleConfirmar, onClose]);
 
-  // Validación si el botón Confirmar está habilitado
-  const isSubmitDisabled = useMemo(() => {
-    if (tabActiva === 'EFECTIVO') {
-      return efectivoRecibido < totalCalculado;
-    }
-    if (tabActiva === 'MIXTO') {
-      return Math.abs(sumaPagosMixtos - totalCalculado) > 0.01;
-    }
-    return false;
-  }, [tabActiva, efectivoRecibido, totalCalculado, sumaPagosMixtos]);
+  const metodoResumenLabel = useMemo(() => {
+    if (tabActiva === 'EFECTIVO') return 'Efectivo';
+    if (tabActiva === 'DATAFONO') return 'Datáfono';
+    if (tabActiva === 'TRANSFERENCIA') return 'Transferencia';
+    if (tabActiva === 'CREDITO') return `Crédito (${plazoDias}d)`;
+    const labels: Record<string, string> = {
+      EFECTIVO: 'Efectivo',
+      DATAFONO: 'Datáfono',
+      TARJETA: 'Tarjeta',
+      TRANSFERENCIA: 'Transferencia',
+      CREDITO: 'Crédito',
+    };
+    const nombres = Array.from(new Set(lineasMixtas.map((l) => labels[l.metodo] || l.metodo)));
+    return `Mixto (${lineasMixtas.length} medios: ${nombres.join(' + ')})`;
+  }, [tabActiva, plazoDias, lineasMixtas]);
+
+  const vueltasResumen = useMemo(() => {
+    if (tabActiva === 'EFECTIVO') return vueltasEfectivoSimple;
+    if (tabActiva === 'MIXTO') return vueltasMixtoTotal;
+    return 0;
+  }, [tabActiva, vueltasEfectivoSimple, vueltasMixtoTotal]);
+
+  const hasCashInPayment =
+    tabActiva === 'EFECTIVO' ||
+    (tabActiva === 'MIXTO' && lineasMixtas.some((l) => l.metodo === 'EFECTIVO'));
 
   if (!isOpen || !preventa) return null;
 
-  return (
+  const modalContent = (
     <div
       data-testid="modal-recaudo-mixto-taquilla"
       className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-150 select-none"
@@ -305,7 +387,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Cerrar modal"
-            className="p-1 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
           >
             <X size={18} />
           </button>
@@ -314,7 +396,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
         {/* ── DISPLAY DE TOTAL A RECAUDAR & CLIENTE ── */}
         <div className="bg-white/5 border border-white/10 rounded-2xl p-4 text-center">
           <span className="text-xs text-slate-400 block mb-1 font-medium">Total a Recaudar</span>
-          <span className="text-3xl font-black text-emerald-400 font-mono tracking-tight">
+          <span className="text-3xl font-black text-emerald-400 font-mono tabular-nums tracking-tight">
             ${totalCalculado.toLocaleString('es-CO')}
           </span>
           <span className="text-xs text-slate-300 block mt-1.5 font-semibold">
@@ -385,8 +467,9 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
             <button
               key={tab}
               type="button"
+              data-testid={`tab-pago-${tab.toLowerCase()}`}
               onClick={() => setTabActiva(tab)}
-              className={`py-2 px-1 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center ${
+              className={`min-h-[44px] py-2 px-1 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center ${
                 tabActiva === tab
                   ? tab === 'CREDITO'
                     ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/40 border border-cyan-400/40'
@@ -433,7 +516,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
               <button
                 type="button"
                 onClick={() => setEfectivoRecibido(totalCalculado)}
-                className="py-1 px-2.5 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer"
+                className="min-h-[44px] py-1.5 px-3 rounded-lg text-[11px] font-bold bg-white/10 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer"
               >
                 Exacto (${totalCalculado.toLocaleString('es-CO')})
               </button>
@@ -442,7 +525,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
                   key={add}
                   type="button"
                   onClick={() => setEfectivoRecibido((prev) => (prev || 0) + add)}
-                  className="py-1 px-2 rounded-lg text-[11px] font-bold bg-white/5 hover:bg-white/15 text-slate-300 border border-white/10 transition-all cursor-pointer"
+                  className="min-h-[44px] py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-white/5 hover:bg-white/15 text-slate-300 border border-white/10 transition-all cursor-pointer"
                 >
                   +${(add / 1000).toFixed(0)}k
                 </button>
@@ -450,7 +533,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
               <button
                 type="button"
                 onClick={() => setEfectivoRecibido(0)}
-                className="py-1 px-2 rounded-lg text-[11px] font-bold bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-300 border border-white/10 transition-all cursor-pointer"
+                className="min-h-[44px] py-1.5 px-2.5 rounded-lg text-[11px] font-bold bg-white/5 hover:bg-red-500/20 text-slate-400 hover:text-red-300 border border-white/10 transition-all cursor-pointer"
               >
                 Limpiar
               </button>
@@ -464,7 +547,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
                     Cambio a Entregar (Vueltas)
                   </span>
                   <span
-                    className="text-xl font-black text-emerald-300 font-mono tracking-tight"
+                    className="text-xl font-black text-emerald-300 font-mono tabular-nums tracking-tight"
                     data-testid="badge-cambio-ventanilla"
                   >
                     ${vueltasEfectivoSimple.toLocaleString('es-CO')}
@@ -547,7 +630,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
                     d.setDate(d.getDate() + dias);
                     setFechaVencimiento(d.toISOString().split('T')[0]);
                   }}
-                  className={`py-1.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                  className={`min-h-[44px] py-1.5 px-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                     plazoDias === dias
                       ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30 border border-cyan-400/40'
                       : 'bg-white/5 text-slate-300 hover:bg-white/10 border border-white/5'
@@ -591,8 +674,9 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
               </div>
               <button
                 type="button"
+                data-testid="btn-agregar-metodo-mixto"
                 onClick={handleAddLineaMixta}
-                className="py-1 px-2.5 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                className="min-h-[44px] py-1.5 px-3 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/40 text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
               >
                 <Plus size={13} />
                 <span>Agregar Método</span>
@@ -603,11 +687,12 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
             <div className="space-y-2 max-h-44 overflow-y-auto">
               {lineasMixtas.map((linea, idx) => (
                 <div key={idx} className="p-2.5 rounded-xl bg-slate-950/70 border border-white/10 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <select
+                      data-testid={`select-mixto-metodo-${idx}`}
                       value={linea.metodo}
                       onChange={(e) => handleUpdateLineaMixta(idx, 'metodo', e.target.value as any)}
-                      className="bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-xs text-white font-bold focus:outline-none focus:border-indigo-500"
+                      className="bg-slate-900 border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white font-bold focus:outline-none focus:border-indigo-500"
                     >
                       <option value="EFECTIVO">Efectivo</option>
                       <option value="DATAFONO">Datáfono / Tarjeta</option>
@@ -619,10 +704,11 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
                       <span className="text-xs text-slate-400 font-mono">$</span>
                       <input
                         type="number"
+                        data-testid={`input-mixto-monto-${idx}`}
                         placeholder="Monto"
                         value={linea.monto || ''}
                         onChange={(e) => handleUpdateLineaMixta(idx, 'monto', Number(e.target.value) || 0)}
-                        className="w-full bg-slate-900 border border-white/15 rounded-lg px-2 py-1 text-xs text-white font-mono font-bold text-right focus:outline-none focus:border-indigo-500"
+                        className="w-full bg-slate-900 border border-white/15 rounded-lg px-2 py-1.5 text-xs text-white font-mono tabular-nums font-bold text-right focus:outline-none focus:border-indigo-500"
                       />
                     </div>
 
@@ -630,7 +716,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
                       <button
                         type="button"
                         onClick={() => handleRemoveLineaMixta(idx)}
-                        className="p-1 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
+                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 cursor-pointer"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -643,13 +729,14 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
                         <span className="text-[10px] text-slate-400">Recibido: $</span>
                         <input
                           type="number"
+                          data-testid={`input-mixto-recibido-${idx}`}
                           placeholder="Recibido"
                           value={linea.efectivoRecibido || ''}
                           onChange={(e) => handleUpdateLineaMixta(idx, 'efectivoRecibido', Number(e.target.value) || 0)}
-                          className="w-20 bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-xs text-white font-mono text-right"
+                          className="w-20 bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-xs text-white font-mono tabular-nums text-right"
                         />
                       </div>
-                      <span className="text-[11px] font-mono text-emerald-400 font-bold">
+                      <span className="text-[11px] font-mono tabular-nums text-emerald-400 font-bold">
                         Vueltas: ${linea.vueltas?.toLocaleString('es-CO') || '0'}
                       </span>
                     </div>
@@ -662,12 +749,12 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
             <div className="p-2.5 rounded-xl bg-slate-950 border border-white/10 flex items-center justify-between text-xs">
               <div>
                 <span className="text-slate-400 block text-[10px]">Total Cubierto</span>
-                <span className="font-mono font-bold text-white">${sumaPagosMixtos.toLocaleString('es-CO')}</span>
+                <span className="font-mono tabular-nums font-bold text-white">${sumaPagosMixtos.toLocaleString('es-CO')}</span>
               </div>
               <div className="text-right">
                 <span className="text-slate-400 block text-[10px]">Saldo por Cubrir</span>
                 <span
-                  className={`font-mono font-bold ${
+                  className={`font-mono tabular-nums font-bold ${
                     saldoPorCubrirMixto === 0 ? 'text-emerald-400' : 'text-amber-400'
                   }`}
                 >
@@ -678,12 +765,50 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
           </div>
         )}
 
+        {/* ── ERROR DE VALIDACIÓN EN LÍNEA ── */}
+        {validationError && (
+          <div
+            data-testid="payment-validation-error"
+            role="alert"
+            className="p-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-rose-300 text-xs font-semibold flex items-center gap-2"
+          >
+            <AlertCircle size={15} className="text-rose-400 shrink-0" />
+            <span>{validationError}</span>
+          </div>
+        )}
+
+        {/* ── RESUMEN PREVIO A EMISIÓN DE FACTURA (CH-KN-04) ── */}
+        <div
+          data-testid="payment-confirmation-summary"
+          className="p-3 rounded-2xl bg-slate-950/80 border border-white/10 space-y-1.5 text-xs"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-400 font-medium">Medio de pago seleccionado:</span>
+            <span className="font-bold text-slate-100 text-right">{metodoResumenLabel}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-slate-400 font-medium">Total a facturar:</span>
+            <span className="font-mono tabular-nums font-black text-emerald-400">
+              ${totalCalculado.toLocaleString('es-CO')}
+            </span>
+          </div>
+          {hasCashInPayment && (
+            <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/5">
+              <span className="text-slate-400 font-medium">Vueltas a entregar:</span>
+              <span className="font-mono tabular-nums font-bold text-emerald-300">
+                ${vueltasResumen.toLocaleString('es-CO')}
+              </span>
+            </div>
+          )}
+        </div>
+
         {/* ── FOOTER ACTIONS ── */}
-        <div className="pt-2 flex gap-2">
+        <div className="pt-1 flex gap-2">
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
-            className="flex-1 min-h-[44px] py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-bold transition-colors cursor-pointer flex items-center justify-center border border-white/10"
+            className="flex-1 min-h-[44px] py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 disabled:opacity-50 text-slate-300 text-xs font-bold transition-colors cursor-pointer flex items-center justify-center border border-white/10"
           >
             Cancelar
           </button>
@@ -691,7 +816,7 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
             type="button"
             data-testid="btn-confirmar-recaudo-caja"
             disabled={isSubmitDisabled}
-            onClick={handleConfirmar}
+            onClick={() => void handleConfirmar()}
             className={`flex-1 min-h-[44px] py-2.5 px-3 rounded-xl text-white text-xs font-bold transition-all shadow-lg flex items-center justify-center cursor-pointer ${
               isSubmitDisabled
                 ? 'bg-slate-700 opacity-50 cursor-not-allowed border border-white/5'
@@ -700,10 +825,16 @@ export const QuickPaymentMixedModal: React.FC<QuickPaymentMixedModalProps> = ({
                 : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/30 border border-emerald-400/40 active:scale-95'
             }`}
           >
-            {tabActiva === 'CREDITO' ? 'Aprobar Crédito' : 'Confirmar Cobro (F9)'}
+            {isSubmitting
+              ? 'Procesando cobro...'
+              : tabActiva === 'CREDITO'
+              ? 'Aprobar Crédito'
+              : 'Confirmar Cobro (F9)'}
           </button>
         </div>
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

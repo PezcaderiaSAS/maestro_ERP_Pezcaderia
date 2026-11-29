@@ -510,7 +510,7 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
         </p>
         <textarea id="prompt-ia-input" class="swal2-textarea" style="width: 100%; box-sizing: border-box; height: 100px; font-size: 13px; margin: 0;" placeholder="Prompt de generación...">${defaultPrompt}</textarea>
         <div style="text-align: left; margin-top: 10px;">
-          <a href="#" id="lnk-stock-fallback" style="font-size: 12px; color: var(--primary-color); font-weight: 500; text-decoration: none;">✨ O seleccionar de Galería de Stock Premium directamente</a>
+          <a href="#" id="lnk-stock-fallback" style="font-size: 12px; color: var(--primary-color); font-weight: 500; text-decoration: none;">O seleccionar de Galería de Stock directamente</a>
         </div>
       `,
       focusConfirm: true,

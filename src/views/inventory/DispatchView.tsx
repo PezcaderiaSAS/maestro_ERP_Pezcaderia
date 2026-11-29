@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { 
-  Truck, Package, Clock, MapPin, CheckCircle, Search, User, 
-  Plus, CheckSquare, Smartphone, Award, Fuel, CheckCheck, 
+import {
+  Truck, Package, Clock, MapPin, CheckCircle, Search, User,
+  Plus, CheckSquare, Smartphone, Award, Fuel, CheckCheck,
   ArrowRight, ShieldCheck, AlertTriangle, Calendar, DollarSign,
   Printer, FileDown
 } from 'lucide-react';
@@ -16,6 +16,7 @@ import { RouteManifestBuilderModal } from './components/RouteManifestBuilderModa
 import { DeliveryDriverPortalModal } from './components/DeliveryDriverPortalModal';
 import { RouteSettlementModal } from './components/RouteSettlementModal';
 import { DeliveryGovernanceTab } from './components/DeliveryGovernanceTab';
+import { EmptyState } from '../../components/ui/EmptyState';
 
 type TabView = 'PEDIDOS_LISTOS' | 'RUTAS_ACTIVAS' | 'RUTAS_LIQUIDADAS' | 'GOBERNANZA_OTIF';
 
@@ -27,7 +28,7 @@ export const DispatchView: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<TabView>('PEDIDOS_LISTOS');
   const [searchTerm, setSearchTerm] = useState('');
-  
+
   // Modales
   const [isBuilderOpen, setIsBuilderOpen] = useState(false);
   const [activePortalManifest, setActivePortalManifest] = useState<DeliveryRouteRecord | null>(null);
@@ -117,19 +118,23 @@ export const DispatchView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
+            type="button"
+            data-testid="dispatch-btn-driver-pwa"
             onClick={() => setCurrentView(AppRouteId.DRIVER_PORTAL)}
-            className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 hover:text-white font-bold text-xs sm:text-sm border border-emerald-500/30 transition-all flex items-center gap-2 active:scale-95 shadow-md shadow-emerald-500/10"
+            className="px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-600 bg-transparent text-slate-200 hover:bg-slate-800/60 font-semibold text-xs sm:text-sm transition-all flex items-center gap-2 active:scale-95"
             title="Abrir App PWA Móvil para Conductores y Repartidores"
           >
-            <Smartphone className="w-4 h-4 text-emerald-400" />
+            <Smartphone className="w-4 h-4 text-slate-300" strokeWidth={1.5} />
             <span>App Conductor PWA</span>
           </button>
 
           <button
+            type="button"
+            data-testid="dispatch-btn-new-route"
             onClick={() => setIsBuilderOpen(true)}
-            className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 via-indigo-600 to-indigo-700 text-white font-bold text-xs sm:text-sm shadow-lg shadow-indigo-500/20 hover:from-blue-500 hover:to-indigo-600 transition-all flex items-center gap-2"
+            className="px-4 py-2.5 min-h-[44px] rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs sm:text-sm shadow-lg shadow-sky-500/20 transition-all flex items-center gap-2"
           >
             <Plus className="w-4 h-4" />
             + Nueva Hoja de Ruta
@@ -151,19 +156,22 @@ export const DispatchView: React.FC = () => {
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as TabView)}
-              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all whitespace-nowrap ${
-                isActive
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-2 transition-all whitespace-nowrap ${isActive
                   ? 'bg-indigo-600/30 text-white border border-indigo-500/50 shadow-md shadow-indigo-500/10'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/40'
-              }`}
+                }`}
             >
               <Icon className={`w-4 h-4 ${isActive ? 'text-indigo-400' : 'text-slate-400'}`} />
               <span>{tab.label}</span>
               {tab.count !== undefined && (
                 <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${
-                    isActive ? 'bg-indigo-500 text-white' : 'bg-slate-800 text-slate-400'
-                  }`}
+                  data-testid={`dispatch-tab-badge-${tab.id}`}
+                  className={`px-2 py-0.5 rounded-full text-[11px] font-mono ${tab.count === 0
+                      ? 'bg-slate-600 text-slate-200'
+                      : isActive
+                        ? 'bg-sky-500 text-white'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
                 >
                   {tab.count}
                 </span>
@@ -199,17 +207,26 @@ export const DispatchView: React.FC = () => {
           </div>
 
           {pedidosListos.length === 0 ? (
-            <div className="bg-slate-800/40 border border-white/5 rounded-2xl p-12 text-center flex-1 flex flex-col items-center justify-center">
-              <div className="w-16 h-16 bg-slate-800 rounded-full flex items-center justify-center mb-3 border border-white/10 text-emerald-400">
-                <CheckCircle className="w-8 h-8" />
-              </div>
-              <h3 className="text-lg font-bold text-white mb-1">
-                No hay pedidos pendientes de asignar
-              </h3>
-              <p className="text-xs text-slate-400 max-w-md">
-                Todos los pedidos en estado LISTO ya forman parte de un manifiesto de ruta activo o han sido procesados.
-              </p>
-            </div>
+            <EmptyState
+              testId="dispatch-empty-pedidos-listos"
+              className="flex-1"
+              icon={<CheckCircle className="w-8 h-8 text-emerald-400" />}
+              title="No hay pedidos pendientes de asignar"
+              subtitle="Todos los pedidos en estado LISTO ya forman parte de un manifiesto de ruta activo o han sido procesados."
+              primaryAction={{
+                label: 'Ir a Alistamiento',
+                testId: 'dispatch-empty-picking-btn',
+                onClick: () => {
+                  setCurrentView('alistamiento');
+                  window.location.hash = '#/alistamiento';
+                },
+              }}
+              secondaryAction={{
+                label: 'Ver Rutas en Curso',
+                testId: 'dispatch-empty-active-routes-btn',
+                onClick: () => setActiveTab('RUTAS_ACTIVAS'),
+              }}
+            />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 overflow-y-auto">
               {pedidosListos.map((pedido) => {
@@ -257,19 +274,17 @@ export const DispatchView: React.FC = () => {
       {activeTab === 'RUTAS_ACTIVAS' && (
         <div className="space-y-4 flex-1">
           {rutasActivas.length === 0 ? (
-            <div className="bg-slate-800/40 border border-white/5 rounded-2xl p-12 text-center flex flex-col items-center justify-center">
-              <Truck className="w-12 h-12 text-slate-500 mb-3" />
-              <h3 className="text-lg font-bold text-white mb-1">No hay rutas activas en este momento</h3>
-              <p className="text-xs text-slate-400 mb-4">
-                Crea una nueva hoja de ruta para asignar pedidos a un conductor e iniciar el reparto.
-              </p>
-              <button
-                onClick={() => setIsBuilderOpen(true)}
-                className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs"
-              >
-                + Planificar Nueva Ruta
-              </button>
-            </div>
+            <EmptyState
+              testId="dispatch-empty-rutas-activas"
+              icon={<Truck className="w-8 h-8 text-slate-400" />}
+              title="No hay rutas activas en este momento"
+              subtitle="Crea una nueva hoja de ruta para asignar pedidos a un conductor e iniciar el reparto."
+              primaryAction={{
+                label: '+ Planificar Nueva Ruta',
+                testId: 'dispatch-empty-new-route-btn',
+                onClick: () => setIsBuilderOpen(true),
+              }}
+            />
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               {rutasActivas.map((m) => {
@@ -290,11 +305,10 @@ export const DispatchView: React.FC = () => {
                               {m.numeroManifiesto}
                             </span>
                             <span
-                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                m.estado === 'EN_RUTA'
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${m.estado === 'EN_RUTA'
                                   ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
                                   : 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                              }`}
+                                }`}
                             >
                               {m.estado === 'EN_RUTA' ? 'EN RUTA' : 'PLANIFICADA'}
                             </span>
@@ -380,9 +394,17 @@ export const DispatchView: React.FC = () => {
       {activeTab === 'RUTAS_LIQUIDADAS' && (
         <div className="space-y-4 flex-1">
           {rutasLiquidadas.length === 0 ? (
-            <div className="bg-slate-800/40 border border-white/5 rounded-2xl p-12 text-center text-slate-400 text-sm">
-              No hay rutas liquidadas registradas aún.
-            </div>
+            <EmptyState
+              testId="dispatch-empty-rutas-liquidadas"
+              icon={<CheckCheck className="w-8 h-8 text-slate-400" />}
+              title="No hay rutas liquidadas registradas aún."
+              subtitle="Cuando un conductor complete y liquide su manifiesto de entrega aparecerá aquí."
+              primaryAction={{
+                label: 'Ver Rutas en Curso',
+                testId: 'dispatch-empty-view-active-btn',
+                onClick: () => setActiveTab('RUTAS_ACTIVAS'),
+              }}
+            />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {rutasLiquidadas.map((m) => (
@@ -426,13 +448,12 @@ export const DispatchView: React.FC = () => {
                     <div className="flex justify-between text-slate-400 pt-1 border-t border-white/5">
                       <span>Diferencia de Cuadre:</span>
                       <b
-                        className={`font-mono ${
-                          m.diferenciaCuadre === 0
+                        className={`font-mono ${m.diferenciaCuadre === 0
                             ? 'text-emerald-400'
                             : m.diferenciaCuadre > 0
-                            ? 'text-sky-400'
-                            : 'text-rose-400'
-                        }`}
+                              ? 'text-sky-400'
+                              : 'text-rose-400'
+                          }`}
                       >
                         {m.diferenciaCuadre === 0
                           ? 'Exacto'

@@ -11,8 +11,12 @@ import { PwaUpdatePromptModal } from './components/pwa/PwaUpdatePromptModal';
 import { DevTestDashboard } from './dev/DevTestDashboard';
 import { DriverPortalView } from './views/driver/DriverPortalView';
 import { LoginView } from './views/auth/LoginView';
+import { AppRouteId } from './routes/AppRoute';
 import { AppRouter } from './routes/AppRouter';
 import { useHashRouting } from './routes/useHashRouting';
+import { isRouteAuthorized, resolveEffectiveRole } from './services/menuService';
+import { getTenantConfig } from './config/tenantConfig';
+import { deliveryRouteService, DELIVERY_ROUTES_UPDATED_EVENT } from './services/deliveryRouteService';
 import { useAppListeners } from './hooks/useAppListeners';
 import { useDataBootstrapper } from './hooks/useDataBootstrapper';
 import { useOutboxWorker } from './hooks/useOutboxWorker';
@@ -38,6 +42,7 @@ export { INITIAL_CLIENTS, INITIAL_PROVEEDORES, INITIAL_PRODUCTS, migrateProducts
 export default function App() {
   const authStatus = useAuthStore((s) => s.status);
   const authUser = useAuthStore((s) => s.currentUser);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
   const initSession = useAuthStore((s) => s.initSession);
 
   useEffect(() => {
@@ -58,6 +63,22 @@ export default function App() {
 
   const quotations = useOrderStore((s) => s.quotations);
   const [isOmniboxOpen, setIsOmniboxOpen] = useState(false);
+  const [activeRoutesCount, setActiveRoutesCount] = useState<number>(() =>
+    deliveryRouteService.obtenerConteoRutasActivas()
+  );
+
+  useEffect(() => {
+    const refreshActiveRoutes = () => {
+      setActiveRoutesCount(deliveryRouteService.obtenerConteoRutasActivas());
+    };
+    refreshActiveRoutes();
+    window.addEventListener(DELIVERY_ROUTES_UPDATED_EVENT, refreshActiveRoutes);
+    window.addEventListener('storage', refreshActiveRoutes);
+    return () => {
+      window.removeEventListener(DELIVERY_ROUTES_UPDATED_EVENT, refreshActiveRoutes);
+      window.removeEventListener('storage', refreshActiveRoutes);
+    };
+  }, []);
   const handleToggleOmnibox = useCallback(() => setIsOmniboxOpen((prev) => !prev), []);
 
   // Hooks orquestadores desacoplados (SRP)
@@ -67,8 +88,18 @@ export default function App() {
   useOutboxWorker();
   const { handleCancelarPedidoDigital, handleAprobarPedidoManual } = useDigitalOrdersIntegration();
 
-  // Modo PWA Standalone para Conductor / Repartidor Móvil
-  if (currentView === 'repartidor') {
+  const isAuthenticated = authStatus !== 'unauthenticated' && Boolean(authUser);
+  const effectiveRole = resolveEffectiveRole(authUser?.rol, userRole);
+  const tenantConfig = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
+
+  // Modo PWA Standalone para Conductor / Repartidor Móvil:
+  // - Sin sesión ERP (!isAuthenticated): permite login autónomo de conductor (/repartidor -> DriverLoginView).
+  // - Con sesión ERP (isAuthenticated): exige autorización RBAC/Tenant; roles no autorizados (cajero, vendedor, contador)
+  //   continúan al shell ERP donde AppRouter renderiza HTTP 403 (data-testid="rbac-403-view").
+  if (
+    currentView === AppRouteId.DRIVER_PORTAL &&
+    (!isAuthenticated || isRouteAuthorized(AppRouteId.DRIVER_PORTAL, effectiveRole, tenantConfig))
+  ) {
     return (
       <div className="w-screen h-screen overflow-y-auto bg-slate-950 font-sans select-none">
         <DriverPortalView />
@@ -79,7 +110,7 @@ export default function App() {
   }
 
   // Guardia de Autenticación SPEC-035 / SPEC-036
-  if (authStatus === 'unauthenticated' || !authUser) {
+  if (!isAuthenticated) {
     return (
       <div className="w-screen h-screen overflow-y-auto bg-[#070A10] font-sans select-none">
         <LoginView isDevMode={import.meta.env.DEV} />
@@ -111,10 +142,10 @@ export default function App() {
         isOpen={sidebarOpen}
         onToggleOpen={toggleSidebar}
         onCloseSession={() => useAuthStore.getState().logout()}
-        userRole={userRole}
+        userRole={effectiveRole}
         onChangeRole={(r) => setUserRole(r as any)}
         pendingPrepCount={quotations.filter((q) => q.estado === 'Approved' || q.estado === 'Pausado').length}
-        activeRoutesCount={0}
+        activeRoutesCount={activeRoutesCount}
       />
 
       {/* Área de Contenido Principal con Topbar Flotante V8 */}

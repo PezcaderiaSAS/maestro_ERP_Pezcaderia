@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import Swal from 'sweetalert2';
 import { UserCheck, KeyRound, ArrowLeft, Delete, X, ShieldAlert, LogOut } from 'lucide-react';
 import { useAppStore } from '../../store/useAppStore';
@@ -145,13 +146,17 @@ export const UserSwitchModal: React.FC<UserSwitchModalProps> = ({
 
   if (!isOpen) return null;
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xl p-4 animate-in fade-in duration-200"
+      data-testid="user-switch-modal-backdrop"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xl p-4 overflow-y-auto animate-in fade-in duration-200"
     >
-      <div className="w-full max-w-md bg-slate-900 border border-cyan-500/30 rounded-3xl p-6 shadow-2xl shadow-cyan-950/50 text-slate-100 relative">
+      <div
+        data-testid="user-switch-modal-card"
+        className="w-full max-w-md max-h-[90vh] overflow-y-auto bg-slate-900 border border-cyan-500/30 rounded-3xl p-6 shadow-2xl shadow-cyan-950/50 text-slate-100 relative my-auto"
+      >
         {/* Botón cerrar / cancelar */}
         <button
           onClick={onClose}
@@ -313,4 +318,6 @@ export const UserSwitchModal: React.FC<UserSwitchModalProps> = ({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };

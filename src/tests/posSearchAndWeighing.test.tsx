@@ -65,10 +65,10 @@ describe('TASK-014-02: Búsqueda Táctil, Auto-Foco y Detección de Pesaje Manua
 
     // Botones de categoría: TODOS, PESCADOS, BEBIDAS
     const btnTodos = screen.getByRole('button', { name: /TODOS/i });
-    expect(btnTodos.className).toContain('min-h-[48px]');
+    expect(btnTodos.className).toContain('min-h-[44px]');
 
     const btnPescados = screen.getByRole('button', { name: /PESCADOS/i });
-    expect(btnPescados.className).toContain('min-h-[48px]');
+    expect(btnPescados.className).toContain('min-h-[44px]');
   });
 
   it('3. Debe distinguir productos por peso (kg) vs por unidad (und) con badges táctiles claros', () => {

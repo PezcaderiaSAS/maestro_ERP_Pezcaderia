@@ -445,7 +445,7 @@ export const PricingConfigManager: React.FC<PricingConfigManagerProps> = ({
               }
               className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
             />
-            <span>Redondeo Estricto al Peso Entero en COP (RN-06)</span>
+            <span>Redondeo Estricto al Peso Entero en COP</span>
           </label>
         </div>
 

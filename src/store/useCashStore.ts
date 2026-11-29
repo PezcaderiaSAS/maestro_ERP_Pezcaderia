@@ -29,6 +29,7 @@ interface CashState {
   registrarMovimiento: (params: { turnoId: string; cajaId: string; tipo: TurnoCaja['estado'] extends string ? any : never; metodoPago: 'EFECTIVO' | 'DATAFONO' | 'TRANSFERENCIA'; monto: number; concepto: string }) => Promise<{ ok: boolean; error?: string }>;
   loadMovimientos: (turnoId: string) => Promise<void>;
   clearError: () => void;
+  isSaldoEnmascarado: (rol?: string) => boolean;
 }
 
 export const useCashStore = create<CashState>()(
@@ -77,6 +78,10 @@ export const useCashStore = create<CashState>()(
       setTurnoActivo: (turno) => set({ turnoActivo: turno }),
       clearTurnoActivo: () => set({ turnoActivo: null }),
       clearError: () => set({ error: null }),
+      isSaldoEnmascarado: (rol?: string) => {
+        const r = (rol || '').toLowerCase();
+        return r === 'cajero';
+      },
 
       loadCajas: async () => {
         set({ isLoading: true, error: null });

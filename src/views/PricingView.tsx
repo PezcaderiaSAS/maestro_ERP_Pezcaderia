@@ -5,6 +5,7 @@ import Swal from 'sweetalert2';
 import { usePricing } from '../hooks/usePricing';
 import { usePricingEngine } from '../hooks/usePricingEngine';
 import { useAppStore } from '../store/useAppStore';
+import { useAuthStore } from '../store/useAuthStore';
 import { useInventoryStore } from '../store/useInventoryStore';
 import { CatalogTab } from './pricing/components/CatalogTab';
 import { PricingTab } from './pricing/components/PricingTab';
@@ -148,6 +149,7 @@ export function PricingView() {
   } = usePricing();
 
   const currentUserRole = useAppStore((s) => s.userRole);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
   const {
     globalConfig,
     saveGlobalConfig,
@@ -469,7 +471,7 @@ export function PricingView() {
                     setClientName={setClientName}
                     clientIdent={clientIdent}
                     setClientIdent={setClientIdent}
-                    clientType={clientType}
+                    clientType={clientType === 'ESPECIAL' ? 'MAYORISTA' : clientType}
                     setClientType={setClientType}
                     setLogisticaDireccion={setLogisticaDireccion}
                     origenPedido={origenPedido}
@@ -562,7 +564,7 @@ export function PricingView() {
               />
             </div>
           ) : quoteSubTab === 'b2b_mesa' ? (
-            <B2BQuotationView />
+            <B2BQuotationView activeTenantId={activeTenant?.id || 'tenant-01'} />
           ) : quoteSubTab === 'history' ? (
             <QuoteHistoryTab
               quotations={quotations}

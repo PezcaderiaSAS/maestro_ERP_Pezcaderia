@@ -428,7 +428,7 @@ export const cashService = new LegacyCashService();
 export class CashService {
   private callbacks: CashServiceCallbacks = {};
 
-  constructor(private dataService: IDataService = new LocalDataService()) {}
+  constructor(private dataService: IDataService = new LocalDataService()) { }
 
   public setCallbacks(cb: CashServiceCallbacks): void {
     this.callbacks = cb;
@@ -606,7 +606,110 @@ export class CashService {
   }
 }
 
-// ── Helpers Canónicos de Categorías de Gastos ─────────────────────────────────
+// ── Helpers Canónicos de Categorías de Gastos e Identidad Contable ───────────
+export interface ResumenContableTurno {
+  baseInicial: number;
+  totalIngresos: number;
+  totalEgresos: number;
+  saldoTeoricoEsperado: number;
+  cuadraIdentidad: boolean;
+}
+
+/**
+ * Calcula los totales contables de un turno excluyendo la base de apertura
+ * de los ingresos operativos (ERP-UX-013) para preservar:
+ * Base Inicial + Ingresos Operativos - Egresos = Saldo Teórico Global.
+ */
+export function calcularResumenContableTurno(
+  turno: Pick<TurnoCaja, 'baseInicial' | 'saldoTeoricoGlobal'>,
+  movimientos: readonly MovimientoCaja[]
+): ResumenContableTurno {
+  const baseInicial = turno.baseInicial ?? 0;
+  const totalIngresos = movimientos
+    .filter((m) => m.tipo.startsWith('INGRESO') && m.tipo !== 'INGRESO_BASE_INICIAL')
+    .reduce((acc, m) => acc + m.monto, 0);
+  const totalEgresos = movimientos
+    .filter((m) => m.tipo.startsWith('EGRESO'))
+    .reduce((acc, m) => acc + m.monto, 0);
+  const saldoTeoricoEsperado = baseInicial + totalIngresos - totalEgresos;
+  const cuadraIdentidad = saldoTeoricoEsperado === (turno.saldoTeoricoGlobal ?? 0);
+
+  return {
+    baseInicial,
+    totalIngresos,
+    totalEgresos,
+    saldoTeoricoEsperado,
+    cuadraIdentidad,
+  };
+}
+
+export interface AntiguedadTurno {
+  esTurnoAntiguo: boolean;
+  esMismoDiaLocal: boolean;
+  horasAbierto: number;
+  diasAbierto: number;
+  fechaAperturaFormateada: string;
+  etiquetaDias: string;
+  nivelAlerta: 'none' | 'warning' | 'critical';
+}
+
+/** Formatea una fecha en DD/MM/AAAA usando estrictamente calendario local (skill local-dates). */
+export function formatearFechaLocalDDMMAAAA(fecha: Date): string {
+  const dd = String(fecha.getDate()).padStart(2, '0');
+  const mm = String(fecha.getMonth() + 1).padStart(2, '0');
+  const yyyy = fecha.getFullYear();
+  return `${dd}/${mm}/${yyyy}`;
+}
+
+/** Compara si dos fechas caen en el mismo día calendario local (sin desfase UTC). */
+export function esMismoDiaLocal(fechaA: Date, fechaB: Date): boolean {
+  return (
+    fechaA.getFullYear() === fechaB.getFullYear() &&
+    fechaA.getMonth() === fechaB.getMonth() &&
+    fechaA.getDate() === fechaB.getDate()
+  );
+}
+
+/**
+ * Evalúa la antigüedad de un turno abierto (> 24h) y si pertenece al día local actual (ERP-UX-014).
+ */
+export function evaluarAntiguedadTurno(
+  fechaApertura: string | Date,
+  ahora: Date = new Date()
+): AntiguedadTurno {
+  const apertura = fechaApertura instanceof Date ? fechaApertura : new Date(fechaApertura);
+  if (Number.isNaN(apertura.getTime())) {
+    return {
+      esTurnoAntiguo: false,
+      esMismoDiaLocal: true,
+      horasAbierto: 0,
+      diasAbierto: 0,
+      fechaAperturaFormateada: formatearFechaLocalDDMMAAAA(ahora),
+      etiquetaDias: '0 días',
+      nivelAlerta: 'none',
+    };
+  }
+
+  const diffMs = Math.max(0, ahora.getTime() - apertura.getTime());
+  const horasAbierto = diffMs / (1000 * 60 * 60);
+  const esTurnoAntiguo = horasAbierto > 24;
+  const diasAbierto = esTurnoAntiguo ? Math.max(1, Math.floor(horasAbierto / 24)) : 0;
+  const mismoDia = esMismoDiaLocal(apertura, ahora);
+  const nivelAlerta: AntiguedadTurno['nivelAlerta'] =
+    horasAbierto > 48 ? 'critical' : esTurnoAntiguo ? 'warning' : 'none';
+  const etiquetaDias = diasAbierto === 1 ? '1 día' : `${diasAbierto} días`;
+
+  return {
+    esTurnoAntiguo,
+    esMismoDiaLocal: mismoDia,
+    horasAbierto,
+    diasAbierto,
+    fechaAperturaFormateada: formatearFechaLocalDDMMAAAA(apertura),
+    etiquetaDias,
+    nivelAlerta,
+  };
+}
+
 export const getCategoriasGastos = (tenantId?: string) => cashService.getCategoriasGastos(tenantId);
 export const crearCategoriaGasto = (params: {
   nombre: string;

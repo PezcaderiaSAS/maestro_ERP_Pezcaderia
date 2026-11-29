@@ -3,7 +3,7 @@ import type { ProductPricing } from '../../types/erp.types';
 
 export type PricingTab = 'catalog' | 'pricing' | 'quotes' | 'simulator' | 'config';
 export type QuoteSubTab = 'create' | 'history' | 'devoluciones' | 'b2b_mesa';
-export type ClientPriceType = 'POS' | 'RESTAURANTE' | 'MAYORISTA';
+export type ClientPriceType = 'POS' | 'RESTAURANTE' | 'MAYORISTA' | 'ESPECIAL';
 export type LogisticsTipo = 'EN_RUTA' | 'INMEDIATA' | 'RECOGEN';
 export type LogisticsJornada = 'MANANA' | 'TARDE';
 export type QuoteEstadoTransition = 'Sent' | 'Approved' | 'Pausado' | 'Listo' | 'Sold' | 'Expired';

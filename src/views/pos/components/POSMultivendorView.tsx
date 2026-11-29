@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useRef, useCallback } from 'react';
 import { Search, ShoppingCart } from 'lucide-react';
 import type { Product, Cliente } from '../../../types/erp.types';
 import { 
@@ -13,6 +13,11 @@ import {
 import { ManualWeightModal } from './ManualWeightModal';
 import { usePOSKeyboardShortcuts } from '../../../hooks/usePOSKeyboardShortcuts';
 import type { BodegaStockItem } from '../posWarehouseStock.utils';
+import {
+  buildProductSearchIndex,
+  getAutocompleteSuggestions,
+  focusPosSearchInput,
+} from '../../../services/productSearchService';
 
 /**
  * Función canónica para determinar si un producto es pesable (Balanza / KG)
@@ -125,6 +130,36 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
   const [mobileTab, setMobileTab] = useState<'catalogo' | 'carrito'>('catalogo');
   const [scaleModalProduct, setScaleModalProduct] = useState<Product | null>(null);
   const [isSupervisorModalOpen, setIsSupervisorModalOpen] = useState(false);
+  const internalSearchRef = useRef<HTMLInputElement>(null);
+  const activeSearchRef = searchInputRef || internalSearchRef;
+
+  const productSearchIndex = useMemo(() => buildProductSearchIndex(products), [products]);
+  const autocompleteSuggestions = useMemo(
+    () => getAutocompleteSuggestions(productSearchIndex, searchQuery, 8),
+    [productSearchIndex, searchQuery]
+  );
+
+  const refocusSearchInput = useCallback(() => {
+    focusPosSearchInput(activeSearchRef);
+  }, [activeSearchRef]);
+
+  const handleAddToCartAndFocus = useCallback(
+    (product: Product, cantidad = 1) => {
+      onAddToCart(product, cantidad);
+      refocusSearchInput();
+    },
+    [onAddToCart, refocusSearchInput]
+  );
+
+  const handleEmitirComandaAndFocus = useCallback(() => {
+    onEmitirComanda();
+    refocusSearchInput();
+  }, [onEmitirComanda, refocusSearchInput]);
+
+  const handleCobrarCajaAndFocus = useCallback(() => {
+    onCobrarCaja?.();
+    refocusSearchInput();
+  }, [onCobrarCaja, refocusSearchInput]);
 
   // Hook central de atajos de teclado POS (Hito M4: F8, Ctrl+K, F6, F4, F2, F9, Esc)
   const handleToggleViewAction = () => {
@@ -246,13 +281,25 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
         handleOpenScaleModal(found);
       } else {
         onAddToCart(found, 1);
+        refocusSearchInput();
       }
       setBarcodeInput('');
     } else {
       // Si no es coincidencia exacta, pasar al filtro de búsqueda
       setSearchQuery(barcodeInput.trim());
       setBarcodeInput('');
+      refocusSearchInput();
     }
+  };
+
+  const handleSelectAutocomplete = (product: Product) => {
+    if (isProductPesable(product)) {
+      handleOpenScaleModal(product);
+    } else {
+      onAddToCart(product, 1);
+    }
+    setSearchQuery('');
+    refocusSearchInput();
   };
 
   return (
@@ -276,6 +323,10 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
         onOpenComandasQueue={onOpenComandasQueue}
         isModoCajero={isModoCajero}
         onToggleModoCajero={onToggleModoCajero}
+        suggestions={autocompleteSuggestions}
+        onSelectSuggestion={handleSelectAutocomplete}
+        stockMap={stockMap}
+        externalSearchInputRef={activeSearchRef}
       />
 
       {/* 2. PESTAÑAS MÓVILES (Solo visibles en pantallas pequeñas < 1024px) */}
@@ -331,7 +382,7 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
               products={products}
               stockMap={stockMap}
               warehouseStockMap={warehouseStockMap}
-              onAddToCart={onAddToCart}
+              onAddToCart={handleAddToCartAndFocus}
               onOpenScaleModal={handleOpenScaleModal}
               searchFilter={searchQuery}
             />
@@ -358,8 +409,8 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
               descuentoGlobalValor={descuentoGlobalValor}
               onApplyGlobalDiscount={onApplyGlobalDiscount}
               onRemoveGlobalDiscount={onRemoveGlobalDiscount}
-              onEmitirComanda={onEmitirComanda}
-              onCobrarCaja={onCobrarCaja}
+              onEmitirComanda={handleEmitirComandaAndFocus}
+              onCobrarCaja={onCobrarCaja ? handleCobrarCajaAndFocus : undefined}
               isSubmitting={isSubmitting}
               activeVendorName={activeVendorName}
               cliente={cliente}
@@ -392,6 +443,7 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
           onConfirm={(product, pesoKg) => {
             onAddToCart(product, pesoKg);
             setScaleModalProduct(null);
+            refocusSearchInput();
           }}
         />
       )}
