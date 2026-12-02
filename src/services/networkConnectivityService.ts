@@ -6,6 +6,9 @@
 
 import { EstadoConectividad, NetworkHeartbeatStatus } from '../types/offlineSync.types';
 
+export const NETWORK_RECONNECT_DEBOUNCE_MS = 200;
+export const NETWORK_PING_TIMEOUT_MS = 800;
+
 type ConnectivityListener = (status: NetworkHeartbeatStatus) => void;
 
 export class NetworkConnectivityService {
@@ -102,7 +105,7 @@ export class NetworkConnectivityService {
         latencia = await this.customPingFn();
       } else if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 3000);
+        const timeout = setTimeout(() => controller.abort(), NETWORK_PING_TIMEOUT_MS);
 
         const res = await fetch(`${this.pingUrl}?_t=${Date.now()}`, {
           method: 'HEAD',
@@ -149,8 +152,11 @@ export class NetworkConnectivityService {
       clearTimeout(this.debounceTimer);
     }
 
-    // Si es cambio abrupto a OFFLINE por evento nativo, cambio instantáneo
-    const delay = nuevoEstado === 'OFFLINE' && typeof navigator !== 'undefined' && !navigator.onLine ? 0 : 50;
+    // Si es cambio abrupto a OFFLINE por evento nativo, cambio instantáneo; en otro caso debounce de 200ms (T-053-19)
+    const delay =
+      nuevoEstado === 'OFFLINE' && typeof navigator !== 'undefined' && !navigator.onLine
+        ? 0
+        : NETWORK_RECONNECT_DEBOUNCE_MS;
 
     this.debounceTimer = setTimeout(() => {
       this.status = {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useInventoryStore } from '../../stores/useInventoryStore';
+import { useInventoryStore } from '../../store/useInventoryStore';
 import { inventoryTransferSchema } from '../../schemas/inventory.schema';
 
 interface TransferStockModalProps {
@@ -9,7 +9,7 @@ interface TransferStockModalProps {
 }
 
 export const TransferStockModal: React.FC<TransferStockModalProps> = ({ sku, batchId, onClose }) => {
-  const { currentWarehouseId, transferStock, state, error } = useInventoryStore();
+  const { currentWarehouseId, transferStock, wmsState: state, error } = useInventoryStore();
   const [targetWarehouseId, setTargetWarehouseId] = useState('');
   const [quantity, setQuantity] = useState('');
   const [notes, setNotes] = useState('');

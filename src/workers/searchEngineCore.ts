@@ -36,6 +36,9 @@ export class SearchEngineCore {
   private wordToProducts = new Map<string, Set<LocalIndexedDbProduct>>();
   // Vocabulario único para búsqueda difusa rápida
   private vocabulary: string[] = [];
+  // Índices auxiliares de prefijo/sufijo de 3 caracteres para acotar Levenshtein (< 50 palabras)
+  private prefixMap = new Map<string, Set<string>>();
+  private suffixMap = new Map<string, Set<string>>();
 
   private clientDocumentMap = new Map<string, LocalIndexedDbClient>();
   private clientWordIndex = new Map<string, Set<LocalIndexedDbClient>>();
@@ -95,6 +98,28 @@ export class SearchEngineCore {
   }
 
   /**
+   * Registra una palabra en los índices auxiliares de prefijo y sufijo (3 caracteres)
+   */
+  private addWordToPrefixIndex(word: string): void {
+    if (word.length < 3) return;
+    const prefix = word.slice(0, 3);
+    let pSet = this.prefixMap.get(prefix);
+    if (!pSet) {
+      pSet = new Set<string>();
+      this.prefixMap.set(prefix, pSet);
+    }
+    pSet.add(word);
+
+    const suffix = word.slice(-3);
+    let sSet = this.suffixMap.get(suffix);
+    if (!sSet) {
+      sSet = new Set<string>();
+      this.suffixMap.set(suffix, sSet);
+    }
+    sSet.add(word);
+  }
+
+  /**
    * Indexa el catálogo masivo de productos (10.000 ítems en ~150ms)
    */
   public indexProducts(products: LocalIndexedDbProduct[]): void {
@@ -102,6 +127,8 @@ export class SearchEngineCore {
     this.skuMap.clear();
     this.barcodeMap.clear();
     this.wordToProducts.clear();
+    this.prefixMap.clear();
+    this.suffixMap.clear();
 
     const paretoArr: LocalIndexedDbProduct[] = [];
     const nonParetoArr: LocalIndexedDbProduct[] = [];
@@ -150,6 +177,9 @@ export class SearchEngineCore {
     }
 
     this.vocabulary = Array.from(this.wordToProducts.keys());
+    for (let v = 0; v < this.vocabulary.length; v++) {
+      this.addWordToPrefixIndex(this.vocabulary[v]);
+    }
   }
 
   /**
@@ -234,6 +264,7 @@ export class SearchEngineCore {
           set = new Set<LocalIndexedDbProduct>();
           this.wordToProducts.set(token, set);
           this.vocabulary.push(token);
+          this.addWordToPrefixIndex(token);
         }
         set.add(prod);
       }
@@ -294,32 +325,76 @@ export class SearchEngineCore {
     const exactHit = this.lookupByBarcodeOrSku(cleanQuery);
     if (exactHit && (!category || exactHit.categoria === category)) {
       resultsMap.set(exactHit, 100);
-      if (exactMatchOnly) {
+      if (exactMatchOnly || !cleanQuery.includes(' ')) {
         return [{ item: exactHit, score: 100 }];
       }
     }
 
-    // 2. Búsqueda por Tokens con Índice Invertido
-    const qTokens = this.tokenize(cleanQuery);
-    if (qTokens.length === 0) return [];
+    // 2. Búsqueda por Tokens con Índice Invertido (truncado adversarial: máx 6 tokens, <= 30 chars)
+    const rawTokens = this.tokenize(cleanQuery);
+    if (rawTokens.length === 0) return [];
+    const qTokens = rawTokens.slice(0, 6).map((tok) => (tok.length > 30 ? tok.slice(0, 30) : tok));
 
-    const candidateSetsPerToken: Map<LocalIndexedDbProduct, number>[] = [];
+    const MAX_FUZZY_CANDIDATES = 48;
+    type TokenMatch =
+      | { kind: 'exact'; set: Set<LocalIndexedDbProduct>; score: number; size: number }
+      | { kind: 'fuzzy'; map: Map<LocalIndexedDbProduct, number>; size: number };
+    const candidateSetsPerToken: TokenMatch[] = [];
 
     for (let t = 0; t < qTokens.length; t++) {
       const qToken = qTokens[t];
-      const tokenCandidates = new Map<LocalIndexedDbProduct, number>();
       const maxFuzzyDist = qToken.length <= 4 ? 1 : 2;
 
-      // a. Coincidencia exacta de palabra
+      // a. Coincidencia exacta de palabra (O(1) sin copiar el Set)
       const exactSet = this.wordToProducts.get(qToken);
       if (exactSet && exactSet.size > 0) {
-        for (const prod of exactSet) {
-          tokenCandidates.set(prod, 30);
-        }
+        candidateSetsPerToken.push({ kind: 'exact', set: exactSet, score: 30, size: exactSet.size });
       } else {
-        // b. Solo si NO hubo coincidencia exacta, buscar prefijo o fuzzy en el vocabulario único
-        for (let w = 0; w < this.vocabulary.length; w++) {
-          const vocabWord = this.vocabulary[w];
+        // b. Acotar candidatos vía prefixMap / suffixMap de 3 caracteres (< 50 palabras para Levenshtein)
+        const tokenCandidates = new Map<LocalIndexedDbProduct, number>();
+        const candidateWords: string[] = [];
+        const seenWords = new Set<string>();
+
+        if (qToken.length >= 3) {
+          const prefixBucket = this.prefixMap.get(qToken.slice(0, 3));
+          if (prefixBucket) {
+            for (const w of prefixBucket) {
+              if (!seenWords.has(w)) {
+                seenWords.add(w);
+                candidateWords.push(w);
+                if (candidateWords.length >= MAX_FUZZY_CANDIDATES) break;
+              }
+            }
+          }
+          if (qToken.length >= 4 && candidateWords.length < MAX_FUZZY_CANDIDATES) {
+            const suffixBucket = this.suffixMap.get(qToken.slice(-3));
+            if (suffixBucket) {
+              for (const w of suffixBucket) {
+                if (!seenWords.has(w)) {
+                  seenWords.add(w);
+                  candidateWords.push(w);
+                  if (candidateWords.length >= MAX_FUZZY_CANDIDATES) break;
+                }
+              }
+            }
+          }
+        } else {
+          for (const [prefix, bucket] of this.prefixMap.entries()) {
+            if (prefix.startsWith(qToken)) {
+              for (const w of bucket) {
+                if (!seenWords.has(w)) {
+                  seenWords.add(w);
+                  candidateWords.push(w);
+                  if (candidateWords.length >= MAX_FUZZY_CANDIDATES) break;
+                }
+              }
+            }
+            if (candidateWords.length >= MAX_FUZZY_CANDIDATES) break;
+          }
+        }
+
+        for (let w = 0; w < candidateWords.length; w++) {
+          const vocabWord = candidateWords[w];
 
           let matchQuality = 0;
           if (vocabWord.startsWith(qToken)) {
@@ -345,47 +420,54 @@ export class SearchEngineCore {
             }
           }
         }
-      }
 
-      candidateSetsPerToken.push(tokenCandidates);
+        candidateSetsPerToken.push({ kind: 'fuzzy', map: tokenCandidates, size: tokenCandidates.size });
+      }
     }
 
-    // Intersección optimizada: ordenar por tamaño ascendente para iterar el conjunto más pequeño
+    // Intersección optimizada: ordenar por tamaño ascendente y acotar scoring a ventana acotada
     if (candidateSetsPerToken.length > 0) {
       candidateSetsPerToken.sort((a, b) => a.size - b.size);
-      const smallestSet = candidateSetsPerToken[0];
+      const smallest = candidateSetsPerToken[0];
+      const maxScoredCandidates = Math.max(limit * 6, 180);
 
-      for (const [prod, score0] of smallestSet.entries()) {
-        if (category && prod.categoria !== category) continue;
+      const processCandidate = (prod: LocalIndexedDbProduct, score0: number): boolean => {
+        if (category && prod.categoria !== category) return false;
 
         let totalScore = score0;
-        let matchedAll = true;
-
         for (let i = 1; i < candidateSetsPerToken.length; i++) {
-          const tokenSet = candidateSetsPerToken[i];
-          const tokenScore = tokenSet.get(prod);
-          if (tokenScore === undefined) {
-            matchedAll = false;
-            break;
+          const other = candidateSetsPerToken[i];
+          if (other.kind === 'exact') {
+            if (!other.set.has(prod)) return false;
+            totalScore += other.score;
+          } else {
+            const tokenScore = other.map.get(prod);
+            if (tokenScore === undefined) return false;
+            totalScore += tokenScore;
           }
-          totalScore += tokenScore;
         }
 
-        if (matchedAll) {
-          // Bonificación si el SKU contiene la query
-          if (this.normalize(prod.sku).includes(cleanQuery)) {
-            totalScore += 30;
-          }
-          if (prod.esParetoTop100) {
-            totalScore += 5;
-          }
+        if (prod.esParetoTop100) {
+          totalScore += 5;
+        }
 
-          if (totalScore >= minScore) {
-            const existing = resultsMap.get(prod) || 0;
-            if (totalScore > existing) {
-              resultsMap.set(prod, totalScore);
-            }
+        if (totalScore >= minScore) {
+          const existing = resultsMap.get(prod) || 0;
+          if (totalScore > existing) {
+            resultsMap.set(prod, totalScore);
           }
+        }
+
+        return resultsMap.size >= maxScoredCandidates;
+      };
+
+      if (smallest.kind === 'exact') {
+        for (const prod of smallest.set) {
+          if (processCandidate(prod, smallest.score)) break;
+        }
+      } else {
+        for (const [prod, score0] of smallest.map.entries()) {
+          if (processCandidate(prod, score0)) break;
         }
       }
     }
@@ -451,6 +533,8 @@ export class SearchEngineCore {
     this.paretoTop100 = [];
     this.wordToProducts.clear();
     this.vocabulary = [];
+    this.prefixMap.clear();
+    this.suffixMap.clear();
     this.clientDocumentMap.clear();
     this.clientWordIndex.clear();
     this.paretoClientsTop100 = [];

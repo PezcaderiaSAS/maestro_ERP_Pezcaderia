@@ -28,6 +28,25 @@ interface TenantChannelContext {
   channel: any;
   status: RealtimeChannelStatus;
   subscribers: Set<RealtimeSubscriptionCallbacks>;
+  reconnectAttempt: number;
+  reconnectTimer: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * T-053-20: Calcula retardo de reconexión con backoff exponencial y factor de jitter (+/- 25%)
+ * para evitar efecto avalancha (thundering herd) sobre Supabase REST/Realtime.
+ */
+export function computeReconnectDelayWithJitter(
+  attempt: number,
+  baseMs = 1000,
+  maxMs = 30000,
+  jitterFactor = 0.25,
+  randFn: () => number = Math.random
+): number {
+  const safeAttempt = Math.max(0, attempt);
+  const expDelay = Math.min(maxMs, baseMs * Math.pow(2, safeAttempt));
+  const jitterOffset = (randFn() * 2 - 1) * jitterFactor;
+  return Math.max(250, Math.round(expDelay * (1 + jitterOffset)));
 }
 
 export class SupabaseRealtimePreventasService {
@@ -61,6 +80,8 @@ export class SupabaseRealtimePreventasService {
         channel: null,
         status: 'CONNECTING',
         subscribers: new Set(),
+        reconnectAttempt: 0,
+        reconnectTimer: null,
       };
       this.tenantChannels.set(tenantId, ctx);
       ctx.subscribers.add(callbacks);
@@ -102,6 +123,10 @@ export class SupabaseRealtimePreventasService {
     ctx.subscribers.delete(callbacks);
 
     if (ctx.subscribers.size === 0) {
+      if (ctx.reconnectTimer) {
+        clearTimeout(ctx.reconnectTimer);
+        ctx.reconnectTimer = null;
+      }
       if (ctx.channel && typeof ctx.channel.unsubscribe === 'function') {
         try {
           ctx.channel.unsubscribe();
@@ -214,6 +239,10 @@ export class SupabaseRealtimePreventasService {
 
   public cleanupAll(): void {
     for (const [, ctx] of this.tenantChannels) {
+      if (ctx.reconnectTimer) {
+        clearTimeout(ctx.reconnectTimer);
+        ctx.reconnectTimer = null;
+      }
       if (ctx.channel && typeof ctx.channel.unsubscribe === 'function') {
         try {
           ctx.channel.unsubscribe();
@@ -278,7 +307,7 @@ export class SupabaseRealtimePreventasService {
         }
       );
 
-      // 3. Suscripción con manejo de estados
+      // 3. Suscripción con manejo de estados y reconexión anti-thundering herd
       channel.subscribe((status: string) => {
         let mappedStatus: RealtimeChannelStatus = 'CONNECTING';
         if (status === 'SUBSCRIBED') mappedStatus = 'SUBSCRIBED';
@@ -288,6 +317,31 @@ export class SupabaseRealtimePreventasService {
 
         ctx.status = mappedStatus;
         this.notifySubscribers(tenantId, (cb) => cb.onStatusChange?.(mappedStatus));
+
+        if (mappedStatus === 'SUBSCRIBED') {
+          ctx.reconnectAttempt = 0;
+          if (ctx.reconnectTimer) {
+            clearTimeout(ctx.reconnectTimer);
+            ctx.reconnectTimer = null;
+          }
+        } else if (
+          (mappedStatus === 'CHANNEL_ERROR' || mappedStatus === 'TIMED_OUT') &&
+          ctx.subscribers.size > 0 &&
+          !ctx.reconnectTimer
+        ) {
+          const delayMs = computeReconnectDelayWithJitter(ctx.reconnectAttempt);
+          ctx.reconnectAttempt += 1;
+          ctx.reconnectTimer = setTimeout(() => {
+            ctx.reconnectTimer = null;
+            if (!this.tenantChannels.has(tenantId) || ctx.subscribers.size === 0) return;
+            if (ctx.channel && typeof ctx.channel.unsubscribe === 'function') {
+              try {
+                ctx.channel.unsubscribe();
+              } catch {}
+            }
+            void this.initChannel(tenantId, ctx);
+          }, delayMs);
+        }
       });
 
       ctx.channel = channel;

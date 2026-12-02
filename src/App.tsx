@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, Suspense, lazy } from 'react';
 import { useAuthStore } from './store/useAuthStore';
 import { useAppStore } from './store/useAppStore';
 import { useOrderStore } from './store/useOrderStore';
@@ -8,9 +8,15 @@ import { getMainLayoutClasses } from './components/layout/layoutModes';
 import { GlobalOmniboxModal } from './components/layout/GlobalOmniboxModal';
 import { ConsentGateModal } from './components/legal/ConsentGateModal';
 import { PwaUpdatePromptModal } from './components/pwa/PwaUpdatePromptModal';
-import { DevTestDashboard } from './dev/DevTestDashboard';
-import { DriverPortalView } from './views/driver/DriverPortalView';
+import { RouteLoadingFallback } from './components/common/RouteLoadingFallback';
 import { LoginView } from './views/auth/LoginView';
+
+const DevTestDashboard = lazy(() =>
+  import('./dev/DevTestDashboard').then((m) => ({ default: m.DevTestDashboard }))
+);
+const DriverPortalView = lazy(() =>
+  import('./views/driver/DriverPortalView').then((m) => ({ default: m.DriverPortalView }))
+);
 import { AppRouteId } from './routes/AppRoute';
 import { AppRouter } from './routes/AppRouter';
 import { useHashRouting } from './routes/useHashRouting';
@@ -48,6 +54,23 @@ export default function App() {
   useEffect(() => {
     initSession();
   }, [initSession]);
+
+  // T-053-04: Prefetching inteligente post-login de vistas críticas del mostrador e inventario
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || typeof window === 'undefined') return;
+    const prefetchCriticalRoutes = () => {
+      void import('./views/POSView');
+      void import('./views/InventoryView');
+    };
+    const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => void) | undefined;
+    if (typeof ric === 'function') {
+      ric(prefetchCriticalRoutes, { timeout: 2000 });
+      return undefined;
+    } else {
+      const timer = window.setTimeout(prefetchCriticalRoutes, 300);
+      return () => window.clearTimeout(timer);
+    }
+  }, [authStatus]);
 
   const {
     userRole,
@@ -102,9 +125,15 @@ export default function App() {
   ) {
     return (
       <div className="w-screen h-screen overflow-y-auto bg-slate-950 font-sans select-none">
-        <DriverPortalView />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <DriverPortalView />
+        </Suspense>
         <ConsentGateModal />
-        {import.meta.env.DEV && <DevTestDashboard />}
+        {import.meta.env.DEV && (
+          <Suspense fallback={null}>
+            <DevTestDashboard />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -115,7 +144,11 @@ export default function App() {
       <div className="w-screen h-screen overflow-y-auto bg-[#070A10] font-sans select-none">
         <LoginView isDevMode={import.meta.env.DEV} />
         <ConsentGateModal />
-        {import.meta.env.DEV && <DevTestDashboard />}
+        {import.meta.env.DEV && (
+          <Suspense fallback={null}>
+            <DevTestDashboard />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -178,7 +211,11 @@ export default function App() {
       />
       <ConsentGateModal />
       <PwaUpdatePromptModal />
-      {import.meta.env.DEV && <DevTestDashboard />}
+      {import.meta.env.DEV && (
+        <Suspense fallback={null}>
+          <DevTestDashboard />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -20,7 +20,7 @@ interface LineaVentaRowProps {
   onOpenKeypad?: (linea: LineaVenta) => void;
 }
 
-export const LineaVentaRow: React.FC<LineaVentaRowProps> = ({
+export const LineaVentaRow: React.FC<LineaVentaRowProps> = React.memo(({
   linea,
   stockDisponible,
   precioFinalDisplay,
@@ -356,4 +356,4 @@ export const LineaVentaRow: React.FC<LineaVentaRowProps> = ({
       </div>
     </div>
   );
-};
+});

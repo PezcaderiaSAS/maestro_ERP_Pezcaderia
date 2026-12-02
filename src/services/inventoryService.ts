@@ -163,6 +163,105 @@ export function registrarMovimientoKardex(
   }
 }
 
+export interface KardexCursor {
+  created_at: string;
+  id: string;
+}
+
+export interface KardexKeysetPage {
+  items: KardexMovement[];
+  nextCursor: KardexCursor | null;
+  hasMore: boolean;
+}
+
+function compareKardexDesc(a: KardexMovement, b: KardexMovement): number {
+  if (a.fecha > b.fecha) return -1;
+  if (a.fecha < b.fecha) return 1;
+  if (a.id > b.id) return -1;
+  if (a.id < b.id) return 1;
+  return 0;
+}
+
+/**
+ * T-053-11: Paginación Keyset Cursor (created_at, id) < (cursor_created_at, cursor_id) LIMIT K
+ * Opera en O(N) con buffer top-K acotado sin ordenar el historial completo en memoria.
+ */
+export function obtenerKardexPaginadoKeyset(filtros?: {
+  limit?: number;
+  cursor?: KardexCursor | null;
+  sku?: string;
+  producto_id?: string;
+  tipo?: TipoMovimientoKardex | string;
+  fechaInicio?: string;
+  fechaFin?: string;
+  bodega_id?: string;
+  searchTerm?: string;
+  source?: KardexMovement[];
+}): KardexKeysetPage {
+  const limit = Math.max(1, Math.min(filtros?.limit ?? 50, 200));
+  const targetSize = limit + 1;
+  const cursor = filtros?.cursor ?? null;
+  const search = filtros?.searchTerm?.trim().toLowerCase() || '';
+  const fechaInicioBound = filtros?.fechaInicio ? `${filtros.fechaInicio}T00:00:00` : '';
+  const fechaFinBound = filtros?.fechaFin ? `${filtros.fechaFin}T23:59:59` : '';
+
+  const kardex = filtros?.source ?? load<KardexMovement[]>('kardex_movements', []);
+  const topK: KardexMovement[] = [];
+
+  for (let i = 0; i < kardex.length; i++) {
+    const m = kardex[i];
+    if (filtros?.sku && m.sku !== filtros.sku) continue;
+    if (filtros?.producto_id && m.producto_id !== filtros.producto_id) continue;
+    if (filtros?.tipo && filtros.tipo !== 'TODOS' && m.tipo_movimiento !== filtros.tipo) continue;
+    if (filtros?.bodega_id && filtros.bodega_id !== 'TODAS' && m.bodega_id !== filtros.bodega_id) continue;
+    if (fechaInicioBound && m.fecha < fechaInicioBound) continue;
+    if (fechaFinBound && m.fecha > fechaFinBound) continue;
+    if (search) {
+      const matchSku = m.sku.toLowerCase().includes(search);
+      const matchNombre = m.nombre_producto.toLowerCase().includes(search);
+      const matchDoc = m.documento_referencia.toLowerCase().includes(search);
+      if (!matchSku && !matchNombre && !matchDoc) continue;
+    }
+
+    if (cursor) {
+      const isBefore =
+        m.fecha < cursor.created_at ||
+        (m.fecha === cursor.created_at && m.id < cursor.id);
+      if (!isBefore) continue;
+    }
+
+    if (topK.length === targetSize && compareKardexDesc(m, topK[targetSize - 1]) >= 0) {
+      continue;
+    }
+
+    // Inserción binaria en buffer acotado (<= 201 elementos)
+    let lo = 0;
+    let hi = topK.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compareKardexDesc(m, topK[mid]) < 0) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    topK.splice(lo, 0, m);
+    if (topK.length > targetSize) {
+      topK.pop();
+    }
+  }
+
+  const hasMore = topK.length > limit;
+  const items = hasMore ? topK.slice(0, limit) : topK;
+  const last = items.length > 0 ? items[items.length - 1] : null;
+
+  return {
+    items,
+    hasMore,
+    nextCursor: hasMore && last ? { created_at: last.fecha, id: last.id } : null,
+  };
+}
+
 /**
  * Consulta el historial de Kardex con filtros opcionales
  */

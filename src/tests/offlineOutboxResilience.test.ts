@@ -193,8 +193,8 @@ describe('SPEC-021: TASK-021-01 - OutboxSyncService & Idempotencia', () => {
       NetworkConnectivityService.setCustomPing(async () => 2700);
 
       await NetworkConnectivityService.checkNow();
-      // Esperar debounce
-      await new Promise((r) => setTimeout(r, 60));
+      // Esperar debounce (200ms)
+      await new Promise((r) => setTimeout(r, 250));
 
       const status = NetworkConnectivityService.getStatus();
       expect(status.estado).toBe('DEGRADED');
@@ -212,20 +212,20 @@ describe('SPEC-021: TASK-021-01 - OutboxSyncService & Idempotencia', () => {
 
       // Fallo 1 -> DEGRADED
       await NetworkConnectivityService.checkNow();
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 250));
       expect(NetworkConnectivityService.getStatus().estado).toBe('DEGRADED');
       expect(NetworkConnectivityService.getStatus().fallaConsecutiva).toBe(1);
 
       // Fallo 2 -> OFFLINE
       await NetworkConnectivityService.checkNow();
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 250));
       expect(NetworkConnectivityService.getStatus().estado).toBe('OFFLINE');
       expect(NetworkConnectivityService.getStatus().fallaConsecutiva).toBe(2);
 
       // Restauración de red
       NetworkConnectivityService.setCustomPing(async () => 45);
       await NetworkConnectivityService.checkNow();
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 250));
       expect(NetworkConnectivityService.getStatus().estado).toBe('ONLINE');
       expect(NetworkConnectivityService.getStatus().fallaConsecutiva).toBe(0);
     });
@@ -249,7 +249,7 @@ describe('SPEC-021: TASK-021-01 - OutboxSyncService & Idempotencia', () => {
 
       await act(async () => {
         await result.current.checkNow();
-        await new Promise((r) => setTimeout(r, 60));
+        await new Promise((r) => setTimeout(r, 250));
       });
 
       expect(result.current.isDegraded).toBe(true);
@@ -315,9 +315,9 @@ describe('SPEC-021: TASK-021-01 - OutboxSyncService & Idempotencia', () => {
         throw new Error('Sin internet');
       });
       await NetworkConnectivityService.checkNow();
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 250));
       await NetworkConnectivityService.checkNow();
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 250));
 
       expect(NetworkConnectivityService.getStatus().estado).toBe('OFFLINE');
 

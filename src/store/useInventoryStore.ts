@@ -3,9 +3,90 @@ import type { IDataService } from '../types/services.types';
 import { LocalDataService } from '../services/LocalDataService';
 import * as localDb from '../services/localDb';
 import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
+import { getSupabaseClient } from '../lib/supabase';
+import { useAuthStore } from './useAuthStore';
+import type { InventoryTransferInput, InventoryAdjustmentInput } from '../schemas/inventory.schema';
+import { L1_BROADCAST_CHANNEL_NAME, type L1CacheSyncEvent } from '../services/tenantIndexedDbService';
+
+export type WmsLifecycleState = 'IDLE' | 'LOADING_STOCK' | 'TRANSFERRING' | 'ADJUSTING';
+
+export interface WmsStockItem {
+  id: string;
+  sku: string;
+  quantity: number;
+  batch_id: string | null;
+}
 
 let dataService: IDataService = new LocalDataService();
 export const setInventoryDataService = (ds: IDataService) => { dataService = ds; };
+
+const STORE_TAB_ID = `store-${Math.random().toString(36).slice(2, 10)}`;
+let l1BroadcastChannel: BroadcastChannel | null = null;
+
+function getL1BroadcastChannel(): BroadcastChannel | null {
+  if (l1BroadcastChannel) return l1BroadcastChannel;
+  if (typeof BroadcastChannel === 'undefined') return null;
+  try {
+    l1BroadcastChannel = new BroadcastChannel(L1_BROADCAST_CHANNEL_NAME);
+    l1BroadcastChannel.onmessage = (ev: MessageEvent<L1CacheSyncEvent>) => {
+      const msg = ev.data;
+      if (!msg || msg.senderId === STORE_TAB_ID) return;
+      const activeTenantId = useAuthStore.getState().activeTenant?.id;
+      if (activeTenantId && msg.tenantId && msg.tenantId !== activeTenantId) return;
+
+      if (msg.type === 'STOCK_MUTATED') {
+        useInventoryStore.setState((state) => {
+          const wh = { ...(state.stock[msg.bodegaId] || {}), [msg.sku]: msg.quantity };
+          const nextStock = { ...state.stock, [msg.bodegaId]: wh };
+          return { stock: nextStock, stockFlatMap: buildStockFlatMap(nextStock) };
+        });
+      } else if (msg.type === 'CATALOG_INVALIDATED') {
+        void useInventoryStore.getState().loadInventory();
+      }
+    };
+    return l1BroadcastChannel;
+  } catch {
+    return null;
+  }
+}
+
+export function broadcastL1StockMutation(sku: string, bodegaId: string, quantity: number): void {
+  const ch = getL1BroadcastChannel();
+  if (!ch) return;
+  const tenantId = useAuthStore.getState().activeTenant?.id || '';
+  ch.postMessage({
+    type: 'STOCK_MUTATED',
+    tenantId,
+    sku,
+    bodegaId,
+    quantity,
+    senderId: STORE_TAB_ID,
+    ts: Date.now(),
+  } satisfies L1CacheSyncEvent);
+}
+
+// Inicializar suscripción multi-pestaña en carga de módulo
+getL1BroadcastChannel();
+
+/**
+ * T-053-06: Precomputa un mapa plano O(1) indexado por `${sku}__${warehouse_id}`
+ */
+export function buildStockFlatMap(stock: Record<string, Record<string, number>>): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const warehouseId in stock) {
+    if (!Object.prototype.hasOwnProperty.call(stock, warehouseId)) continue;
+    const skuDict = stock[warehouseId];
+    if (!skuDict || typeof skuDict !== 'object') continue;
+    for (const sku in skuDict) {
+      if (!Object.prototype.hasOwnProperty.call(skuDict, sku)) continue;
+      const qty = skuDict[sku];
+      if (typeof qty === 'number') {
+        map.set(`${sku}__${warehouseId}`, qty);
+      }
+    }
+  }
+  return map;
+}
 
 export interface Producto {
   id: string;
@@ -36,7 +117,14 @@ interface InventoryState {
   productPricings: any[];
   products: Producto[];
   stock: Record<string, Record<string, number>>;
+  stockFlatMap: Map<string, number>;
   stockReserved: Record<string, Record<string, number>>;
+  // Estado WMS unificado (T-053-13)
+  wmsState: WmsLifecycleState;
+  currentWarehouseId: string | null;
+  wmsStock: WmsStockItem[];
+  isLoading: boolean;
+  error: string | null;
   isSwitchingCatalog: boolean;
   targetCatalogName: string | null;
   setSwitchingCatalog: (isSwitching: boolean, targetName?: string | null) => void;
@@ -50,6 +138,11 @@ interface InventoryState {
   getProductoById: (id: string) => Producto | undefined;
   reservarStock: (sku: string, bodega: string, qty: number) => Promise<void>;
   confirmarDespacho: (sku: string, bodega: string, qtyTeorica: number, qtyReal: number) => Promise<void>;
+  fetchStockByWarehouse: (warehouseId: string) => Promise<void>;
+  transferStock: (payload: InventoryTransferInput) => Promise<void>;
+  adjustStock: (payload: InventoryAdjustmentInput) => Promise<void>;
+  resetError: () => void;
+  reset: () => void;
 }
 
 export const useInventoryStore = create<InventoryState>()(
@@ -58,7 +151,13 @@ export const useInventoryStore = create<InventoryState>()(
   productPricings: [],
   products: [],
   stock: {},
+  stockFlatMap: new Map<string, number>(),
   stockReserved: {},
+  wmsState: 'IDLE',
+  currentWarehouseId: null,
+  wmsStock: [],
+  isLoading: false,
+  error: null,
   isSwitchingCatalog: false,
   targetCatalogName: null,
   setSwitchingCatalog: (isSwitching: boolean, targetName: string | null = null) =>
@@ -136,10 +235,10 @@ export const useInventoryStore = create<InventoryState>()(
       // Eliminar el id para el estado interno
       const stockState = { ...migrated };
       delete stockState.id;
-      set({ stock: stockState });
+      set({ stock: stockState, stockFlatMap: buildStockFlatMap(stockState) });
     }).catch(err => {
       console.error('Error loading stock:', err);
-      set({ stock: {} });
+      set({ stock: {}, stockFlatMap: new Map<string, number>() });
     });
   },
 
@@ -194,7 +293,7 @@ export const useInventoryStore = create<InventoryState>()(
       }
     }).catch(console.error);
 
-    return { stock: newStock };
+    return { stock: newStock, stockFlatMap: buildStockFlatMap(newStock) };
   }),
 
   setStockAsync: async (stockOrUpdater: any) => {
@@ -211,7 +310,7 @@ export const useInventoryStore = create<InventoryState>()(
       await dataService.update('stock', id, payload);
     }
     
-    set({ stock: newStock });
+    set({ stock: newStock, stockFlatMap: buildStockFlatMap(newStock) });
   },
 
   getProductoById: (id) => get().products.find(p => p.id === id),
@@ -242,9 +341,152 @@ export const useInventoryStore = create<InventoryState>()(
     newStock[bodega][sku] = Math.max(0, currentReal - qtyReal);
 
     // Actualizar estados
-    set({ stockReserved: newStockReserved, stock: newStock });
+    set({ stockReserved: newStockReserved, stock: newStock, stockFlatMap: buildStockFlatMap(newStock) });
     
     // Persistir stock real asíncronamente
     await state.setStockAsync(newStock);
+  },
+
+  resetError: () => set({ error: null }),
+
+  reset: () =>
+    set({
+      productsCatalog: [],
+      productPricings: [],
+      products: [],
+      stock: {},
+      stockFlatMap: new Map<string, number>(),
+      stockReserved: {},
+      wmsState: 'IDLE',
+      currentWarehouseId: null,
+      wmsStock: [],
+      isLoading: false,
+      error: null,
+      isSwitchingCatalog: false,
+      targetCatalogName: null,
+    }),
+
+  fetchStockByWarehouse: async (warehouseId: string) => {
+    set({ wmsState: 'LOADING_STOCK', isLoading: true, error: null });
+    try {
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from('wms_stock')
+        .select('id, sku, quantity, batch_id')
+        .eq('warehouse_id', warehouseId);
+
+      if (error) throw error;
+
+      const rows: WmsStockItem[] = Array.isArray(data) ? data : [];
+      const currentStock = get().stock;
+      const nextWarehouseStock: Record<string, number> = { ...(currentStock[warehouseId] || {}) };
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        nextWarehouseStock[r.sku] = (nextWarehouseStock[r.sku] || 0) + Number(r.quantity || 0);
+      }
+      const nextStock = { ...currentStock, [warehouseId]: nextWarehouseStock };
+
+      set({
+        wmsState: 'IDLE',
+        currentWarehouseId: warehouseId,
+        wmsStock: rows,
+        stock: nextStock,
+        stockFlatMap: buildStockFlatMap(nextStock),
+        isLoading: false,
+      });
+    } catch (err: any) {
+      set({ wmsState: 'IDLE', error: err.message, isLoading: false });
+    }
+  },
+
+  transferStock: async (payload: InventoryTransferInput) => {
+    set({ wmsState: 'TRANSFERRING', isLoading: true, error: null });
+    try {
+      const authState = useAuthStore.getState();
+      const tenantId = authState.activeTenant?.id || authState.currentUser?.tenantId || null;
+      const branchId = (authState.currentUser as any)?.branchId || tenantId;
+      const actorId = authState.currentUser?.id || null;
+
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase.rpc('rpc_transfer_stock', {
+        p_tenant_id: tenantId,
+        p_branch_id: branchId,
+        p_source_warehouse_id: payload.sourceWarehouseId,
+        p_target_warehouse_id: payload.targetWarehouseId,
+        p_batch_id: payload.batchId || null,
+        p_sku: payload.sku,
+        p_quantity: payload.quantity,
+        p_actor_id: actorId,
+        p_notes: payload.notes || 'Traslado de stock',
+      });
+
+      if (error) throw error;
+      if (data && data.success === false) throw new Error(data.error);
+
+      // Reflejar traslado inmediatamente en caché L1 (stock + stockFlatMap) para POSView
+      const prevStock = get().stock;
+      const srcDict = { ...(prevStock[payload.sourceWarehouseId] || {}) };
+      const dstDict = { ...(prevStock[payload.targetWarehouseId] || {}) };
+      srcDict[payload.sku] = Math.max(0, (srcDict[payload.sku] || 0) - payload.quantity);
+      dstDict[payload.sku] = (dstDict[payload.sku] || 0) + payload.quantity;
+      const nextStock = {
+        ...prevStock,
+        [payload.sourceWarehouseId]: srcDict,
+        [payload.targetWarehouseId]: dstDict,
+      };
+      set({ stock: nextStock, stockFlatMap: buildStockFlatMap(nextStock) });
+      broadcastL1StockMutation(payload.sku, payload.sourceWarehouseId, srcDict[payload.sku]);
+      broadcastL1StockMutation(payload.sku, payload.targetWarehouseId, dstDict[payload.sku]);
+
+      const { currentWarehouseId } = get();
+      if (currentWarehouseId) {
+        await get().fetchStockByWarehouse(currentWarehouseId);
+      } else {
+        set({ wmsState: 'IDLE', isLoading: false });
+      }
+    } catch (err: any) {
+      set({ wmsState: 'IDLE', error: err.message, isLoading: false });
+    }
+  },
+
+  adjustStock: async (payload: InventoryAdjustmentInput) => {
+    set({ wmsState: 'ADJUSTING', isLoading: true, error: null });
+    try {
+      const authState = useAuthStore.getState();
+      const tenantId = authState.activeTenant?.id || authState.currentUser?.tenantId || null;
+      const branchId = (authState.currentUser as any)?.branchId || tenantId;
+      const actorId = authState.currentUser?.id || null;
+
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase.rpc('rpc_adjust_stock', {
+        p_tenant_id: tenantId,
+        p_branch_id: branchId,
+        p_warehouse_id: payload.warehouseId,
+        p_batch_id: payload.batchId || null,
+        p_sku: payload.sku,
+        p_quantity: payload.quantity,
+        p_movement_type: payload.movementType,
+        p_actor_id: actorId,
+        p_notes: payload.notes,
+      });
+
+      if (error) throw error;
+      if (data && data.success === false) throw new Error(data.error);
+
+      const prevStock = get().stock;
+      const whDict = { ...(prevStock[payload.warehouseId] || {}) };
+      whDict[payload.sku] = Math.max(0, (whDict[payload.sku] || 0) + payload.quantity);
+      const nextStock = { ...prevStock, [payload.warehouseId]: whDict };
+      set({ stock: nextStock, stockFlatMap: buildStockFlatMap(nextStock) });
+
+      const { currentWarehouseId } = get();
+      if (currentWarehouseId === payload.warehouseId) {
+        await get().fetchStockByWarehouse(currentWarehouseId);
+      } else {
+        set({ wmsState: 'IDLE', isLoading: false });
+      }
+    } catch (err: any) {
+      set({ wmsState: 'IDLE', error: err.message, isLoading: false });
+    }
   },
   })));

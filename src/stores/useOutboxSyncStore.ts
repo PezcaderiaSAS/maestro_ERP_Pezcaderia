@@ -402,13 +402,15 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
         politica = 'SERVER_WINS';
         payloadFinal = conflictInput.payloadServidor;
       }
-      // 3. Regla Determinista: Ajustes de Stock aplican delta combinado
+      // 3. Regla Determinista: Ajustes de Stock aplican delta relativo atómico en servidor (T-053-16)
       else if (conflictInput.tipoOperacion === 'ACTUALIZACION_STOCK_DELTA') {
         politica = 'MERGE_DELTA';
-        const deltaCliente = conflictInput.payloadCliente.delta || 0;
-        const stockActualServidor = conflictInput.payloadServidor.stockDisponible || 0;
+        const deltaCliente = Number(conflictInput.payloadCliente?.delta ?? 0);
+        const stockActualServidor = Number(conflictInput.payloadServidor?.stockDisponible ?? 0);
         payloadFinal = {
           ...conflictInput.payloadServidor,
+          delta: deltaCliente,
+          mode: 'RELATIVE_ATOMIC_DELTA',
           stockDisponible: stockActualServidor + deltaCliente,
         };
       }

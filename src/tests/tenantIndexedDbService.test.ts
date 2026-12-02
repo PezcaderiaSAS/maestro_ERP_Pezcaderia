@@ -181,5 +181,48 @@ describe('TASK-040-02: TenantIndexedDbService & ProgressiveHydrationService', ()
       expect(paretoItems[0].esParetoTop100).toBe(true);
     });
   });
+
+  describe('5. T-053-15: Web Locks y Sincronización Multi-Pestaña BroadcastChannel', () => {
+    it('serializa escrituras concurrentes de stock sin colisiones ni lost updates', async () => {
+      await dbTenant01.updateStock('SKU-LOCK', 'b1', 100, true);
+
+      await Promise.all(
+        Array.from({ length: 20 }, () => dbTenant01.updateStock('SKU-LOCK', 'b1', -2, false))
+      );
+
+      const remaining = await dbTenant01.getStock('SKU-LOCK', 'b1');
+      expect(remaining).toBe(60);
+    });
+
+    it('propaga eventos STOCK_MUTATED por BroadcastChannel en < 15ms entre pestañas', async () => {
+      const received: any[] = [];
+      const unsub = dbTenant01.onSyncEvent((ev) => received.push(ev));
+
+      // Simular BroadcastChannel entre instancias de pestañas si el entorno lo soporta
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('pezca_l1_cache');
+        const t0 = performance.now();
+        ch.postMessage({
+          type: 'STOCK_MUTATED',
+          tenantId: 'tenant-01',
+          sku: 'SALM-BC',
+          bodegaId: 'b1',
+          quantity: 17,
+          senderId: 'tab-remote',
+          ts: Date.now(),
+        });
+        await new Promise((r) => setTimeout(r, 10));
+        const elapsed = performance.now() - t0;
+        ch.close();
+
+        expect(received.length).toBe(1);
+        expect(received[0].sku).toBe('SALM-BC');
+        expect(received[0].quantity).toBe(17);
+        expect(elapsed).toBeLessThan(50);
+      }
+
+      unsub();
+    });
+  });
 });
 

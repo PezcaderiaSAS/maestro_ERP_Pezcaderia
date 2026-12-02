@@ -1,5 +1,5 @@
 import React from 'react';
-import { useInventoryStore } from '../../stores/useInventoryStore';
+import { useInventoryStore } from '../../store/useInventoryStore';
 
 interface InventoryDataTableProps {
   onTransfer: (sku: string, batchId: string | null) => void;
@@ -7,7 +7,8 @@ interface InventoryDataTableProps {
 }
 
 export const InventoryDataTable: React.FC<InventoryDataTableProps> = ({ onTransfer, onAdjust }) => {
-  const { stock, isLoading } = useInventoryStore();
+  const { wmsStock, stock: legacyStock, isLoading } = useInventoryStore();
+  const stock = wmsStock.length > 0 ? wmsStock : Array.isArray(legacyStock) ? legacyStock : [];
 
   if (isLoading) {
     return (

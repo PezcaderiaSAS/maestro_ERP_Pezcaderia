@@ -2,8 +2,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Swal from 'sweetalert2';
 import { POSTopBar } from './POSTopBar';
 import { POSCategoryTabs } from './POSCategoryTabs';
-import { POSProductGrid } from './POSProductGrid';
-import { POSPagination } from './POSPagination';
+import { VirtualCatalogGrid } from './VirtualCatalogGrid';
 import { CrearProductoRapidoModal } from '../../inventory/components/CrearProductoRapidoModal';
 import {
   buildProductSearchIndex,
@@ -30,7 +29,7 @@ const PAGE_SIZE = 18;
  * Panel de Búsqueda y Navegación de Catálogo POS (Benchmark SaaS Maduro)
  * Arquitectura modular: POSTopBar, POSCategoryTabs, POSProductGrid (grid-cols-2 a grid-cols-6), POSProductCard (pos-product-card) y POSPagination.
  */
-export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
+export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = React.memo(({
   activeProducts,
   dynamicFields,
   cliente,
@@ -45,25 +44,23 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
   const [barcodeInput, setBarcodeInput] = useState('');
   const [hideOutOfStock, setHideOutOfStock] = useState(true);
   const [showTopSellers, setShowTopSellers] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [expandedStockSkus, setExpandedStockSkus] = useState<Record<string, boolean>>({});
   const [showFallbackCrearModal, setShowFallbackCrearModal] = useState(false);
 
   const searchRef = useRef<HTMLInputElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const toggleStockDetails = (sku: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    setExpandedStockSkus((prev) => ({ ...prev, [sku]: !prev[sku] }));
-  };
 
   const handleSearchChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const val = e.target.value;
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
       setSearchTerm(val);
-      setCurrentPage(1);
-    }, 200);
+    }, 50);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -85,13 +82,11 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
     const selNorm = normalizeSearchText(selectedCategory);
     if (selNorm && selNorm !== 'todos' && !CATEGORIAS.some((c) => normalizeSearchText(c) === selNorm)) {
       setSelectedCategory('TODOS');
-      setCurrentPage(1);
     }
   }, [CATEGORIAS, selectedCategory]);
 
   const handleSelectCategory = (cat: string) => {
     setSelectedCategory(cat);
-    setCurrentPage(1);
   };
 
   const handleAddAndRefocus = useCallback(
@@ -179,9 +174,10 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
       category: selectedCategory,
     });
     let list = matchedByText.filter((p) => {
+      if (!hideOutOfStock) return true;
       const totalStock =
         getProductStock(p.sku, 'Bodega Principal') + getProductStock(p.sku, 'Bodega Secundaria');
-      return !hideOutOfStock || totalStock > 0;
+      return totalStock > 0;
     });
 
     if (showTopSellers || (searchTerm === '' && selectedCategory === 'TODOS' && list.length < 500)) {
@@ -196,15 +192,7 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
     return list;
   }, [productSearchIndex, searchTerm, selectedCategory, hideOutOfStock, showTopSellers, getProductStock]);
 
-  // Paginación de catálogo: 18 productos por página
-  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / PAGE_SIZE));
-  const validCurrentPage = Math.min(currentPage, totalPages);
-
-  const paginatedProducts = useMemo(() => {
-    const start = (validCurrentPage - 1) * PAGE_SIZE;
-    return filteredProducts.slice(start, start + PAGE_SIZE);
-  }, [filteredProducts, validCurrentPage]);
-
+  // T-053-07: Grilla virtualizada (12-24 tarjetas visibles en DOM, < 200 nodos DOM)
   return (
     <div className="pos-catalog flex-1 flex flex-col overflow-hidden min-h-0 min-w-0 w-full bg-slate-900/80">
       {/* 1. Barra Superior con Buscador, Código de Barras y + Crear Producto */}
@@ -230,26 +218,13 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
         onSelectCategory={handleSelectCategory}
       />
 
-      {/* 3. Cuadrícula de Productos de 6 Columnas (18 Productos / Página) */}
-      <POSProductGrid
-        products={paginatedProducts}
-        cliente={cliente}
-        dynamicFields={dynamicFields}
-        expandedStockSkus={expandedStockSkus}
-        onToggleStock={toggleStockDetails}
+      {/* 3. Cuadrícula Virtualizada de Productos (60-120 FPS, máx 12-24 tarjetas en DOM) */}
+      <VirtualCatalogGrid
+        products={filteredProducts}
         getProductPrice={getProductPrice}
         getProductStock={getProductStock}
         onAddProduct={handleAddAndRefocus}
         hasWeighingScale={hasWeighingScale}
-      />
-
-      {/* 4. Paginador de Catálogo */}
-      <POSPagination
-        currentPage={validCurrentPage}
-        totalPages={totalPages}
-        onPageChange={setCurrentPage}
-        totalItems={filteredProducts.length}
-        pageSize={PAGE_SIZE}
       />
 
       {/* Modal Fallback para Creación Rápida si se usa en aislamiento */}
@@ -266,4 +241,4 @@ export const ProductSearchPanel: React.FC<ProductSearchPanelProps> = ({
       )}
     </div>
   );
-};
+});

@@ -14,8 +14,10 @@ import {
   Scale,
   TrendingUp,
 } from 'lucide-react';
-import jsPDF from 'jspdf';
-import { obtenerKardex } from '../../../services/inventoryService';
+import {
+  obtenerKardexPaginadoKeyset,
+  type KardexCursor,
+} from '../../../services/inventoryService';
 import type { KardexMovement, TipoMovimientoKardex } from '../../../types/erp.types';
 
 interface KardexTableProps {
@@ -50,43 +52,49 @@ export const KardexTable: React.FC<KardexTableProps> = ({
     }
   };
 
-  // Cargar movimientos desde el servicio
-  const allMovements = useMemo(() => {
-    return obtenerKardex();
-  }, []);
+  // T-053-11: Paginación Keyset Cursor (created_at, id) LIMIT 50 (sin cargar/ordenar 100k registros síncronos)
+  const [extraMovements, setExtraMovements] = useState<KardexMovement[]>([]);
+  const [extraCursor, setExtraCursor] = useState<KardexCursor | null>(null);
+  const [extraHasMore, setExtraHasMore] = useState<boolean | null>(null);
 
-  // Filtrado reactivo inmutable
+  const initialKeysetPage = useMemo(() => {
+    setExtraMovements([]);
+    setExtraCursor(null);
+    setExtraHasMore(null);
+    return obtenerKardexPaginadoKeyset({
+      limit: 50,
+      cursor: null,
+      searchTerm,
+      tipo: selectedTipo !== 'TODOS' ? selectedTipo : undefined,
+      bodega_id: selectedBodega !== 'TODAS' ? selectedBodega : undefined,
+      fechaInicio: fechaInicio || undefined,
+      fechaFin: fechaFin || undefined,
+    });
+  }, [searchTerm, selectedTipo, selectedBodega, fechaInicio, fechaFin]);
+
   const filteredMovements = useMemo(() => {
-    return allMovements
-      .filter((m) => {
-        if (searchTerm.trim()) {
-          const term = searchTerm.toLowerCase();
-          const matchSku = m.sku.toLowerCase().includes(term);
-          const matchNombre = m.nombre_producto.toLowerCase().includes(term);
-          const matchDoc = m.documento_referencia.toLowerCase().includes(term);
-          if (!matchSku && !matchNombre && !matchDoc) return false;
-        }
+    if (extraMovements.length === 0) return initialKeysetPage.items;
+    return [...initialKeysetPage.items, ...extraMovements];
+  }, [initialKeysetPage.items, extraMovements]);
 
-        if (selectedTipo !== 'TODOS' && m.tipo_movimiento !== selectedTipo) {
-          return false;
-        }
+  const hasMoreKeyset = extraHasMore !== null ? extraHasMore : initialKeysetPage.hasMore;
+  const activeNextCursor = extraCursor !== null ? extraCursor : initialKeysetPage.nextCursor;
 
-        if (selectedBodega !== 'TODAS' && m.bodega_id !== selectedBodega) {
-          return false;
-        }
-
-        if (fechaInicio && m.fecha < `${fechaInicio}T00:00:00`) {
-          return false;
-        }
-
-        if (fechaFin && m.fecha > `${fechaFin}T23:59:59`) {
-          return false;
-        }
-
-        return true;
-      })
-      .sort((a, b) => new Date(b.fecha).getTime() - new Date(a.fecha).getTime());
-  }, [allMovements, searchTerm, selectedTipo, selectedBodega, fechaInicio, fechaFin]);
+  const handleLoadMoreKeyset = () => {
+    if (!activeNextCursor) return;
+    const nextPage = obtenerKardexPaginadoKeyset({
+      limit: 50,
+      cursor: activeNextCursor,
+      searchTerm,
+      tipo: selectedTipo !== 'TODOS' ? selectedTipo : undefined,
+      bodega_id: selectedBodega !== 'TODAS' ? selectedBodega : undefined,
+      fechaInicio: fechaInicio || undefined,
+      fechaFin: fechaFin || undefined,
+    });
+    setExtraMovements((prev) => [...prev, ...nextPage.items]);
+    setExtraCursor(nextPage.nextCursor);
+    setExtraHasMore(nextPage.hasMore);
+  };
 
   // Resumen métrico del período filtrado
   const metricas = useMemo(() => {
@@ -182,9 +190,10 @@ export const KardexTable: React.FC<KardexTableProps> = ({
   };
 
   // Exportar a PDF empresarial limpio
-  const handleExportPDF = () => {
+  const handleExportPDF = async () => {
     if (filteredMovements.length === 0) return;
 
+    const { default: jsPDF } = await import('jspdf');
     const doc = new jsPDF('landscape');
     const pageWidth = doc.internal.pageSize.getWidth();
 
@@ -617,31 +626,45 @@ export const KardexTable: React.FC<KardexTableProps> = ({
         </div>
 
         {/* Paginador */}
-        {totalPages > 1 && (
-          <div className="p-3.5 border-t border-white/10 bg-slate-950/40 flex items-center justify-between text-xs text-slate-400">
+        {(totalPages > 1 || hasMoreKeyset) && (
+          <div className="p-3.5 border-t border-white/10 bg-slate-950/40 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span>
               Mostrando {Math.min(filteredMovements.length, (page - 1) * itemsPerPage + 1)} a{' '}
               {Math.min(filteredMovements.length, page * itemsPerPage)} de {filteredMovements.length} movimientos
             </span>
 
             <div className="flex items-center gap-1.5">
-              <button
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                disabled={page === 1}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors"
-              >
-                Anterior
-              </button>
-              <span className="px-2 font-mono text-slate-200">
-                {page} / {totalPages}
-              </span>
-              <button
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                disabled={page === totalPages}
-                className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors"
-              >
-                Siguiente
-              </button>
+              {hasMoreKeyset && (
+                <button
+                  type="button"
+                  data-testid="btn-kardex-load-more"
+                  onClick={handleLoadMoreKeyset}
+                  className="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-semibold transition-colors cursor-pointer"
+                >
+                  Cargar 50 más
+                </button>
+              )}
+              {totalPages > 1 && (
+                <>
+                  <button
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page === 1}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors"
+                  >
+                    Anterior
+                  </button>
+                  <span className="px-2 font-mono text-slate-200">
+                    {page} / {totalPages}
+                  </span>
+                  <button
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page === totalPages}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed text-white transition-colors"
+                  >
+                    Siguiente
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}

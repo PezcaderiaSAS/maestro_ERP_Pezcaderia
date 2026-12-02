@@ -57,4 +57,4 @@
 - [x] **Tarea 6.2:** Ejecutar la suite global de pruebas `npx vitest run` y confirmar 100% verde (321 tests pasando en 49 archivos).
 - [x] **Tarea 6.3:** Auditar en vivo con Chrome DevTools MCP en `http://127.0.0.1:3000/` en resolución de escritorio (1280x800) y móvil (375x812) confirmando 0 errores y 0 warnings en consola JS.
 - [x] **Tarea 6.4:** Actualizar `MEMORY.md` y `CHANGELOG_AGENTS.md`.
-- [ ] **Tarea 6.5:** Confirmar con el usuario, realizar commit convencional y push a GitHub (`origin/main`).
+- [x] **Tarea 6.5:** Confirmar con el usuario, realizar commit convencional y push a GitHub (`origin/main`).

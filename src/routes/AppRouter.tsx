@@ -1,33 +1,60 @@
-import DashboardView from '../views/DashboardView';
-import POSView from '../views/POSView';
-import InventoryView from '../views/InventoryView';
-import HRView from '../views/HRView';
-import PricingView from '../views/PricingView';
-import ARView from '../views/ARView';
-import ClientsView from '../views/ClientsView';
-import SuppliersView from '../views/SuppliersView';
-import OrderKanbanView from '../views/OrderKanbanView';
-import { CashierKanbanView } from '../views/pos/components/CashierKanbanView';
-import PayrollView from '../views/PayrollView';
-import CRMView from '../views/CRMView';
-import CashFlowView from '../views/cash/CashFlowView';
-import { AlistamientoBodegaView } from '../views/inventory/AlistamientoBodegaView';
-import { DispatchView } from '../views/inventory/DispatchView';
-import AccountingView from '../views/AccountingView';
-import { ColdStorageRentalView } from '../views/coldStorageRental/ColdStorageRentalView';
-import { B2BExternalSalesView } from '../views/b2b/B2BExternalSalesView';
-import { PurchasesReceivingView } from '../views/purchases/PurchasesReceivingView';
-import { DriverPortalView } from '../views/driver/DriverPortalView';
-import { OtifDashboardView } from '../views/logistics/OtifDashboardView';
-import { B2BCustomerPortalView } from '../views/b2b/portal/B2BCustomerPortalView';
-import { SuperAdminMasterView } from '../views/admin/SuperAdminMasterView';
-import { MostradorView } from '../views/mostrador/MostradorView';
-import { PosDashboard } from '../components/pos/PosDashboard';
+import React, { Suspense, lazy } from 'react';
+import { RouteLoadingFallback } from '../components/common/RouteLoadingFallback';
 import { useAppStore } from '../store/useAppStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { getTenantConfig } from '../config/tenantConfig';
 import { isRouteAuthorized, resolveEffectiveRole } from '../services/menuService';
 import { AppRouteId } from './AppRoute';
+
+const DashboardView = lazy(() => import('../views/DashboardView'));
+const POSView = lazy(() => import('../views/POSView'));
+const InventoryView = lazy(() => import('../views/InventoryView'));
+const HRView = lazy(() => import('../views/HRView'));
+const PricingView = lazy(() => import('../views/PricingView'));
+const ARView = lazy(() => import('../views/ARView'));
+const ClientsView = lazy(() => import('../views/ClientsView'));
+const SuppliersView = lazy(() => import('../views/SuppliersView'));
+const OrderKanbanView = lazy(() => import('../views/OrderKanbanView'));
+const CashierKanbanView = lazy(() =>
+  import('../views/pos/components/CashierKanbanView').then((m) => ({ default: m.CashierKanbanView }))
+);
+const PayrollView = lazy(() => import('../views/PayrollView'));
+const CRMView = lazy(() => import('../views/CRMView'));
+const CashFlowView = lazy(() => import('../views/cash/CashFlowView'));
+const AlistamientoBodegaView = lazy(() =>
+  import('../views/inventory/AlistamientoBodegaView').then((m) => ({ default: m.AlistamientoBodegaView }))
+);
+const DispatchView = lazy(() =>
+  import('../views/inventory/DispatchView').then((m) => ({ default: m.DispatchView }))
+);
+const AccountingView = lazy(() => import('../views/AccountingView'));
+const ColdStorageRentalView = lazy(() =>
+  import('../views/coldStorageRental/ColdStorageRentalView').then((m) => ({ default: m.ColdStorageRentalView }))
+);
+const B2BExternalSalesView = lazy(() =>
+  import('../views/b2b/B2BExternalSalesView').then((m) => ({ default: m.B2BExternalSalesView }))
+);
+const PurchasesReceivingView = lazy(() =>
+  import('../views/purchases/PurchasesReceivingView').then((m) => ({ default: m.PurchasesReceivingView }))
+);
+const DriverPortalView = lazy(() =>
+  import('../views/driver/DriverPortalView').then((m) => ({ default: m.DriverPortalView }))
+);
+const OtifDashboardView = lazy(() =>
+  import('../views/logistics/OtifDashboardView').then((m) => ({ default: m.OtifDashboardView }))
+);
+const B2BCustomerPortalView = lazy(() =>
+  import('../views/b2b/portal/B2BCustomerPortalView').then((m) => ({ default: m.B2BCustomerPortalView }))
+);
+const SuperAdminMasterView = lazy(() =>
+  import('../views/admin/SuperAdminMasterView').then((m) => ({ default: m.SuperAdminMasterView }))
+);
+const MostradorView = lazy(() =>
+  import('../views/mostrador/MostradorView').then((m) => ({ default: m.MostradorView }))
+);
+const PosDashboard = lazy(() =>
+  import('../components/pos/PosDashboard').then((m) => ({ default: m.PosDashboard }))
+);
 
 export interface AppRouterProps {
   handleCancelarPedidoDigital: (logId: string) => void;
@@ -63,82 +90,86 @@ export function AppRouter({ handleCancelarPedidoDigital, handleAprobarPedidoManu
     );
   }
 
-  switch (currentView) {
-    case 'dashboard':
-      return <DashboardView />;
-    case 'pos':
-      return (
-        <POSView
-          handleCancelarPedidoDigital={handleCancelarPedidoDigital}
-          handleAprobarPedidoManual={handleAprobarPedidoManual}
-        />
-      );
-    case 'pos_offline':
-      return <PosDashboard />;
-    case 'inventario':
-      return <InventoryView />;
-    case 'configuracion_bodegas':
-      return <InventoryView initialViewMode="configuracion_bodegas" />;
-    case 'kardex':
-      return <InventoryView initialViewMode="kardex" />;
-    case 'compras_muelle':
-      return <PurchasesReceivingView />;
-    case 'despiece':
-      return <InventoryView initialViewMode="despiece" />;
-    case 'alistamiento':
-      return <AlistamientoBodegaView />;
-    case 'despachos':
-      return <DispatchView />;
-    case 'metricas_otif':
-      return <OtifDashboardView />;
-    case 'precios':
-      return <PricingView />;
-    case 'rrhh':
-      return <HRView />;
-    case 'nomina':
-      return <PayrollView />;
-    case 'cartera':
-      return <ARView />;
-    case 'clientes':
-      return <ClientsView />;
-    case 'compras':
-      return <SuppliersView />;
-    case 'comandas_kanban':
-      return <CashierKanbanView />;
-    case 'kanban':
-      return (
-        <OrderKanbanView
-          onEditOrder={(quote) => {
-            setCurrentView('pos');
-            setTimeout(() => {
-              const btn = document.getElementById(`quote-btn-${quote.id}`);
-              if (btn) btn.click();
-            }, 500);
-          }}
-        />
-      );
-    case 'crm':
-      return <CRMView />;
-    case 'caja':
-      if (effectiveRole === 'vendedor') {
+  const renderView = () => {
+    switch (currentView) {
+      case 'dashboard':
+        return <DashboardView />;
+      case 'pos':
+        return (
+          <POSView
+            handleCancelarPedidoDigital={handleCancelarPedidoDigital}
+            handleAprobarPedidoManual={handleAprobarPedidoManual}
+          />
+        );
+      case 'pos_offline':
+        return <PosDashboard />;
+      case 'inventario':
+        return <InventoryView />;
+      case 'configuracion_bodegas':
+        return <InventoryView initialViewMode="configuracion_bodegas" />;
+      case 'kardex':
+        return <InventoryView initialViewMode="kardex" />;
+      case 'compras_muelle':
+        return <PurchasesReceivingView />;
+      case 'despiece':
+        return <InventoryView initialViewMode="despiece" />;
+      case 'alistamiento':
+        return <AlistamientoBodegaView />;
+      case 'despachos':
+        return <DispatchView />;
+      case 'metricas_otif':
+        return <OtifDashboardView />;
+      case 'precios':
+        return <PricingView />;
+      case 'rrhh':
+        return <HRView />;
+      case 'nomina':
+        return <PayrollView />;
+      case 'cartera':
+        return <ARView />;
+      case 'clientes':
+        return <ClientsView />;
+      case 'compras':
+        return <SuppliersView />;
+      case 'comandas_kanban':
         return <CashierKanbanView />;
-      }
-      return <CashFlowView />;
-    case 'contabilidad':
-      return <AccountingView />;
-    case 'alquiler_cf':
-      return <ColdStorageRentalView />;
-    case 'ventas_b2b':
-      return <B2BExternalSalesView onNavigateToKanban={() => setCurrentView(AppRouteId.ORDERS_KANBAN)} />;
-    case 'portal_b2b':
-      return <B2BCustomerPortalView />;
-    case 'repartidor':
-      return <DriverPortalView />;
-    case 'superadmin':
-      return <SuperAdminMasterView />;
-    case 'mostrador':
-      return <MostradorView />;
-    default:
-      return <DashboardView />;
-  }
+      case 'kanban':
+        return (
+          <OrderKanbanView
+            onEditOrder={(quote) => {
+              setCurrentView('pos');
+              setTimeout(() => {
+                const btn = document.getElementById(`quote-btn-${quote.id}`);
+                if (btn) btn.click();
+              }, 500);
+            }}
+          />
+        );
+      case 'crm':
+        return <CRMView />;
+      case 'caja':
+        if (effectiveRole === 'vendedor') {
+          return <CashierKanbanView />;
+        }
+        return <CashFlowView />;
+      case 'contabilidad':
+        return <AccountingView />;
+      case 'alquiler_cf':
+        return <ColdStorageRentalView />;
+      case 'ventas_b2b':
+        return <B2BExternalSalesView onNavigateToKanban={() => setCurrentView(AppRouteId.ORDERS_KANBAN)} />;
+      case 'portal_b2b':
+        return <B2BCustomerPortalView />;
+      case 'repartidor':
+        return <DriverPortalView />;
+      case 'superadmin':
+        return <SuperAdminMasterView />;
+      case 'mostrador':
+        return <MostradorView />;
+      default:
+        return <DashboardView />;
+    }
+  };
+
+  return <Suspense fallback={<RouteLoadingFallback />}>{renderView()}</Suspense>;
 }

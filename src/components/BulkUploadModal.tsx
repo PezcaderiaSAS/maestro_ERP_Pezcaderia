@@ -1,7 +1,6 @@
 import React, { useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { UploadCloud, X, CheckCircle, AlertCircle, FileSpreadsheet, Upload } from 'lucide-react';
-import ExcelJS from 'exceljs';
 import {
   BulkUploadService,
   type BulkRowValidationError,
@@ -86,7 +85,8 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({ isOpen, onClos
           rows = parsedCsv.rows;
         } else {
           const buffer = await readSelectedFileAsBuffer(selectedFile);
-          const workbook = new ExcelJS.Workbook();
+          const ExcelJSModule = (await import('exceljs')).default || (await import('exceljs'));
+          const workbook = new ExcelJSModule.Workbook();
           await workbook.xlsx.load(buffer);
           const worksheet = workbook.worksheets[0];
           if (!worksheet) {

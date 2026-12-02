@@ -58,6 +58,9 @@ describe('Integración Operativa POS — Ferretería Josase (tenant-03)', () => 
   });
 
   it('3. Permite buscar productos ferreteros por SKU o Nombre instantáneamente', async () => {
+    if (useInventoryStore.getState().products.length === 0) {
+      await ferreteriaJosaseService.applyToStores();
+    }
     const inv = useInventoryStore.getState();
     const productos = inv.products;
 

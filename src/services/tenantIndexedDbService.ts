@@ -9,11 +9,34 @@ import type {
 } from '../types/indexedDb.types';
 import type { PreventaSync, SyncConflict } from '../types/deltaSync.schema';
 
+export type L1CacheSyncEvent =
+  | {
+      type: 'STOCK_MUTATED';
+      tenantId: string;
+      sku: string;
+      bodegaId: string;
+      quantity: number;
+      senderId: string;
+      ts: number;
+    }
+  | {
+      type: 'CATALOG_INVALIDATED';
+      tenantId: string;
+      senderId: string;
+      ts: number;
+    };
+
+export const L1_BROADCAST_CHANNEL_NAME = 'pezca_l1_cache';
+
 export class TenantIndexedDbService {
   private tenantId = '';
   private dbName = '';
   private db: IDBDatabase | null = null;
   private isFallbackInMemory = false;
+  private tabId = `tab-${Math.random().toString(36).slice(2, 10)}`;
+  private broadcastChannel: BroadcastChannel | null = null;
+  private syncListeners = new Set<(event: L1CacheSyncEvent) => void>();
+  private writeQueue: Promise<unknown> = Promise.resolve();
 
   // Adaptador de memoria volátil transparente (para tests, SSR o modo incógnito restringido)
   private memoryProducts = new Map<string, LocalIndexedDbProduct>();
@@ -33,6 +56,7 @@ export class TenantIndexedDbService {
 
     this.tenantId = tenantId;
     this.dbName = `PezcaderiaERP_${tenantId}`;
+    this.initBroadcastChannel();
 
     // Detectar si IndexedDB nativo está disponible en el entorno
     const hasIndexedDb = typeof window !== 'undefined' && 'indexedDB' in window && !!window.indexedDB;
@@ -124,19 +148,24 @@ export class TenantIndexedDbService {
    * Inserción masiva de productos (bulkUpsert)
    */
   public async bulkUpsertProducts(products: LocalIndexedDbProduct[]): Promise<number> {
-    if (this.isFallbackInMemory || !this.db) {
-      products.forEach((p) => this.memoryProducts.set(p.sku, p));
-      return products.length;
-    }
+    return this.withWriteLock('productos', async () => {
+      let count = 0;
+      if (this.isFallbackInMemory || !this.db) {
+        products.forEach((p) => this.memoryProducts.set(p.sku, p));
+        count = products.length;
+      } else {
+        count = await new Promise<number>((resolve, reject) => {
+          const tx = this.db!.transaction('productos', 'readwrite');
+          const store = tx.objectStore('productos');
 
-    return new Promise((resolve, reject) => {
-      const tx = this.db!.transaction('productos', 'readwrite');
-      const store = tx.objectStore('productos');
+          products.forEach((prod) => store.put(prod));
 
-      products.forEach((prod) => store.put(prod));
-
-      tx.oncomplete = () => resolve(products.length);
-      tx.onerror = () => reject(tx.error);
+          tx.oncomplete = () => resolve(products.length);
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+      this.publishSyncEvent({ type: 'CATALOG_INVALIDATED' });
+      return count;
     });
   }
 
@@ -287,32 +316,104 @@ export class TenantIndexedDbService {
     });
   }
 
-  /**
-   * Actualización o ajuste atómico de Stock por Bodega
-   */
-  public async updateStock(sku: string, bodegaKey: string, deltaOCantidad: number, esAbsoluto = false): Promise<void> {
-    const key = `${sku}__${bodegaKey}`;
+  private initBroadcastChannel(): void {
+    if (this.broadcastChannel || typeof BroadcastChannel === 'undefined') return;
+    try {
+      const ch = new BroadcastChannel(L1_BROADCAST_CHANNEL_NAME);
+      ch.onmessage = (ev: MessageEvent<L1CacheSyncEvent>) => {
+        const msg = ev.data;
+        if (!msg || msg.senderId === this.tabId) return;
+        if (this.tenantId && msg.tenantId !== this.tenantId) return;
+        for (const cb of this.syncListeners) {
+          cb(msg);
+        }
+      };
+      this.broadcastChannel = ch;
+    } catch {
+      // Ignorar si BroadcastChannel no está soportado en el entorno actual
+    }
+  }
 
-    if (this.isFallbackInMemory || !this.db) {
-      const actual = this.memoryStock.get(key) || 0;
-      const nuevo = esAbsoluto ? deltaOCantidad : actual + deltaOCantidad;
-      this.memoryStock.set(key, nuevo);
-      return;
+  public onSyncEvent(cb: (event: L1CacheSyncEvent) => void): () => void {
+    this.syncListeners.add(cb);
+    return () => {
+      this.syncListeners.delete(cb);
+    };
+  }
+
+  public publishSyncEvent(
+    event:
+      | { type: 'STOCK_MUTATED'; sku: string; bodegaId: string; quantity: number }
+      | { type: 'CATALOG_INVALIDATED' }
+  ): void {
+    if (!this.broadcastChannel) return;
+    const payload: L1CacheSyncEvent = {
+      ...event,
+      tenantId: this.tenantId,
+      senderId: this.tabId,
+      ts: Date.now(),
+    } as L1CacheSyncEvent;
+    this.broadcastChannel.postMessage(payload);
+  }
+
+  /**
+   * Ejecuta operaciones de escritura física bajo Web Locks (navigator.locks) o cola mutex local
+   */
+  public async withWriteLock<T>(resource: string, fn: () => Promise<T>): Promise<T> {
+    const nav = typeof navigator !== 'undefined' ? (navigator as any) : null;
+    if (nav?.locks && typeof nav.locks.request === 'function') {
+      return nav.locks.request(`pezca_idb_${this.tenantId || 'default'}_${resource}`, fn);
     }
 
-    return new Promise((resolve, reject) => {
-      const tx = this.db!.transaction('stock', 'readwrite');
-      const store = tx.objectStore('stock');
-      const getReq = store.get(key);
+    const prev = this.writeQueue;
+    let release!: () => void;
+    this.writeQueue = new Promise<void>((r) => {
+      release = r;
+    });
+    await prev;
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
 
-      getReq.onsuccess = () => {
-        const actual = getReq.result ? getReq.result.cantidad : 0;
-        const nuevo = esAbsoluto ? deltaOCantidad : actual + deltaOCantidad;
-        store.put({ sku_bodega: key, sku, bodegaKey, cantidad: nuevo });
-      };
+  /**
+   * Actualización o ajuste atómico de Stock por Bodega (protegido por Web Locks + BroadcastChannel)
+   */
+  public async updateStock(sku: string, bodegaKey: string, deltaOCantidad: number, esAbsoluto = false): Promise<void> {
+    return this.withWriteLock('stock', async () => {
+      const key = `${sku}__${bodegaKey}`;
+      let finalQty = 0;
 
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      if (this.isFallbackInMemory || !this.db) {
+        const actual = this.memoryStock.get(key) || 0;
+        finalQty = esAbsoluto ? deltaOCantidad : actual + deltaOCantidad;
+        this.memoryStock.set(key, finalQty);
+      } else {
+        finalQty = await new Promise<number>((resolve, reject) => {
+          const tx = this.db!.transaction('stock', 'readwrite');
+          const store = tx.objectStore('stock');
+          const getReq = store.get(key);
+          let computed = 0;
+
+          getReq.onsuccess = () => {
+            const actual = getReq.result ? getReq.result.cantidad : 0;
+            computed = esAbsoluto ? deltaOCantidad : actual + deltaOCantidad;
+            store.put({ sku_bodega: key, sku, bodegaKey, cantidad: computed });
+          };
+
+          tx.oncomplete = () => resolve(computed);
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+
+      this.publishSyncEvent({
+        type: 'STOCK_MUTATED',
+        sku,
+        bodegaId: bodegaKey,
+        quantity: finalQty,
+      });
     });
   }
 
@@ -723,6 +824,11 @@ export class TenantIndexedDbService {
    * Cierra la conexión de base de datos
    */
   public async close(): Promise<void> {
+    if (this.broadcastChannel) {
+      this.broadcastChannel.close();
+      this.broadcastChannel = null;
+    }
+    this.syncListeners.clear();
     if (this.db) {
       this.db.close();
       this.db = null;

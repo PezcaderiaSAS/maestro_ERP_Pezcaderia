@@ -1073,12 +1073,21 @@ export const coldStorageRentalService = {
     let totalBultos = 0;
     let totalPeso = 0;
 
+    const rpcItemsPayload: Array<{
+      movimiento_id: string;
+      inventario_id: string;
+      bultos_a_retirar: number;
+      peso_neto_a_retirar: number;
+      es_retiro_total: boolean;
+    }> = [];
+
     for (const item of validated.items) {
       totalBultos += item.bultos_a_retirar;
       totalPeso = Math.round((totalPeso + item.peso_neto_a_retirar + Number.EPSILON) * 100) / 100;
 
+      const movId = crypto.randomUUID();
       const movItem: MovimientoCustodiaItem = {
-        id: crypto.randomUUID(),
+        id: movId,
         empresa_id: DEFAULT_EMPRESA_ID,
         inventario_custodia_id: item.inventario_id,
         tipo_movimiento: 'SALIDA',
@@ -1097,66 +1106,34 @@ export const coldStorageRentalService = {
       };
 
       movimientosCreados.push(movItem);
+      rpcItemsPayload.push({
+        movimiento_id: movId,
+        inventario_id: item.inventario_id,
+        bultos_a_retirar: item.bultos_a_retirar,
+        peso_neto_a_retirar: item.peso_neto_a_retirar,
+        es_retiro_total: Boolean(item.es_retiro_total),
+      });
+    }
 
-      // Intentar actualizar en Supabase si está disponible
-      if (sb) {
-        try {
-          if (item.es_retiro_total) {
-            await sb
-              .from('inventario_custodia')
-              .update({
-                bultos_actuales: 0,
-                peso_neto_actual_kg: 0,
-                activo: false,
-                actualizado_en: ahoraIso,
-              })
-              .eq('id', item.inventario_id);
-          } else {
-            // Descuento parcial
-            const { data: invRow } = await sb
-              .from('inventario_custodia')
-              .select('bultos_actuales, peso_neto_actual_kg')
-              .eq('id', item.inventario_id)
-              .single();
+    // T-053-10: Ejecutar despacho completo en 1 solo RTT atómico (RPC PostgreSQL)
+    if (sb && typeof sb.rpc === 'function') {
+      const { error: rpcError } = await sb.rpc('rpc_wms_despacho_custodia_batch', {
+        p_empresa_id: DEFAULT_EMPRESA_ID,
+        p_items: rpcItemsPayload,
+        p_actor_id: null,
+        p_consecutivo_acta: consecutivoActa,
+        p_transportador_nombre: validated.transportador_nombre ?? null,
+        p_transportador_cedula: validated.transportador_cedula ?? null,
+        p_placa_vehiculo: validated.placa_vehiculo ?? null,
+        p_observaciones: validated.observaciones ?? null,
+      });
 
-            if (invRow) {
-              const nuevosBultos = Math.max(0, invRow.bultos_actuales - item.bultos_a_retirar);
-              const nuevoPeso = Math.max(
-                0,
-                Math.round((invRow.peso_neto_actual_kg - item.peso_neto_a_retirar + Number.EPSILON) * 100) / 100
-              );
-              await sb
-                .from('inventario_custodia')
-                .update({
-                  bultos_actuales: nuevosBultos,
-                  peso_neto_actual_kg: nuevoPeso,
-                  activo: nuevoPeso > 0 && nuevosBultos > 0,
-                  actualizado_en: ahoraIso,
-                })
-                .eq('id', item.inventario_id);
-            }
-          }
-
-          await sb.from('movimientos_custodia').insert({
-            id: movItem.id,
-            empresa_id: movItem.empresa_id,
-            inventario_custodia_id: movItem.inventario_custodia_id,
-            tipo_movimiento: movItem.tipo_movimiento,
-            consecutivo_acta: movItem.consecutivo_acta,
-            fecha_movimiento: movItem.fecha_movimiento,
-            bultos: movItem.bultos,
-            peso_bruto_kg: movItem.peso_bruto_kg,
-            peso_tara_kg: 0,
-            peso_neto_kg: movItem.peso_neto_kg,
-            merma_kg: 0,
-            transportador_nombre: movItem.transportador_nombre,
-            transportador_cedula: movItem.transportador_cedula,
-            placa_vehiculo: movItem.placa_vehiculo,
-            observaciones: movItem.observaciones,
-          } as any);
-        } catch (err) {
-          console.warn('[coldStorageRentalService] Supabase no disponible para despacho múltiple:', err);
+      if (rpcError) {
+        const msg = String(rpcError.message || '');
+        if (msg.includes('SALDO_INSUFICIENTE') || msg.includes('INVENTARIO_NOT_FOUND')) {
+          throw new Error(msg);
         }
+        console.warn('[coldStorageRentalService] Supabase RPC no disponible para despacho múltiple:', rpcError);
       }
     }
 

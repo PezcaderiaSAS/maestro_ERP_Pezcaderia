@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useInventoryStore } from '../../stores/useInventoryStore';
+import { useInventoryStore } from '../../store/useInventoryStore';
 import { inventoryAdjustmentSchema } from '../../schemas/inventory.schema';
 
 interface ScrapAdjustmentModalProps {
@@ -9,7 +9,7 @@ interface ScrapAdjustmentModalProps {
 }
 
 export const ScrapAdjustmentModal: React.FC<ScrapAdjustmentModalProps> = ({ sku, batchId, onClose }) => {
-  const { currentWarehouseId, adjustStock, state, error } = useInventoryStore();
+  const { currentWarehouseId, adjustStock, wmsState: state, error } = useInventoryStore();
   const [quantity, setQuantity] = useState('');
   const [notes, setNotes] = useState('');
   const [movementType, setMovementType] = useState<'SCRAP' | 'COUNT_ADJUSTMENT'>('SCRAP');

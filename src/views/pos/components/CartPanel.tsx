@@ -78,7 +78,7 @@ export interface CartPanelProps {
   onTogglePaymentDrawer?: (open: boolean) => void;
 }
 
-export const CartPanel: React.FC<CartPanelProps> = ({
+export const CartPanel: React.FC<CartPanelProps> = React.memo(({
   lineas,
   cliente,
   descuentoGlobalPct,
@@ -956,4 +956,4 @@ export const CartPanel: React.FC<CartPanelProps> = ({
 
       </GlassCard>
   );
-};
+});

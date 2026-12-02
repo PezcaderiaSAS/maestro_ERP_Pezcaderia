@@ -151,7 +151,7 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
     expect(parseHashToRoute('#/no-existe-en-erp')).toBeNull();
   });
 
-  it('6. AppRouter bloquea URL forzada con HTTP 403 (rbac-403-view) y permite a cajero abrir CashFlowView', () => {
+  it('6. AppRouter bloquea URL forzada con HTTP 403 (rbac-403-view) y permite a cajero abrir CashFlowView', async () => {
     // Cajero forzando #/nomina (useAppStore colapsado a 'vendedor', authUser conserva 'cajero')
     useAuthStore.setState({
       currentUser: { id: 'u-cajero', email: 'c@pez.co', nombre: 'Cajero', authProvider: 'mock', rol: 'cajero' },
@@ -173,7 +173,7 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
         handleAprobarPedidoManual: vi.fn(),
       })
     );
-    expect(screen.getByTestId('mock-cash-flow-view')).toBeInTheDocument();
+    expect(await screen.findByTestId('mock-cash-flow-view')).toBeInTheDocument();
 
     // Vendedor forzando #/compras_muelle -> 403
     useAuthStore.setState({
@@ -247,7 +247,7 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
     expect(window.location.hash).toBe('#/pos?quoteId=q-9');
   });
 
-  it('9. App bloquea repartidor con RBAC 403 para cajero autenticado y mantiene driver-pwa-shell sin sesión', () => {
+  it('9. App bloquea repartidor con RBAC 403 para cajero autenticado y mantiene driver-pwa-shell sin sesión', async () => {
     const originalInitSession = useAuthStore.getState().initSession;
     useAuthStore.setState({ initSession: vi.fn().mockResolvedValue(undefined) });
 
@@ -272,7 +272,9 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
       useAppStore.setState({ currentView: AppRouteId.DRIVER_PORTAL });
 
       rerender(React.createElement(App));
-      expect(screen.getByTestId('driver-pwa-shell')).toBeInTheDocument();
+      expect(
+        await screen.findByTestId('driver-pwa-shell', {}, { timeout: 5000 })
+      ).toBeInTheDocument();
       expect(screen.queryByTestId('rbac-403-view')).toBeNull();
     } finally {
       useAuthStore.setState({ initSession: originalInitSession });

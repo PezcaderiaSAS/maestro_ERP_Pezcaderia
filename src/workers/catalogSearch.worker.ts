@@ -49,7 +49,12 @@ self.onmessage = (event: MessageEvent) => {
     case 'SEARCH_PRODUCTS': {
       const start = performance.now();
       const { queryId, query, options } = payload;
-      const results = engine.searchProducts(query, options);
+      const boundedOptions = {
+        ...(options || {}),
+        limit: Math.min(options?.limit ?? 30, 30),
+      };
+      const rawResults = engine.searchProducts(query, boundedOptions);
+      const results: string[] = rawResults.map((r) => r.item.sku);
       const durationMs = performance.now() - start;
 
       self.postMessage({

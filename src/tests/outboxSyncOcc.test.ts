@@ -224,5 +224,65 @@ describe('TASK-041-02: useOutboxSyncStore & Manejador de Conflictos OCC', () => 
       expect(reintentada?.payload.nitValido).toBe('900123456-1');
     });
   });
+
+  describe('T-053-18: Web Worker de Sincronización Off-Thread', () => {
+    it('ejecuta lotes off-thread con fetch, DLQ y reporta progreso/throughput vía postMessage', async () => {
+      const { executeOffThreadSyncBatch } = await import('../workers/syncWorker.worker');
+      const posted: Array<{ type: string; payload: any }> = [];
+
+      const fetchSpy = vi
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'invalid' }), { status: 422 }));
+
+      const batch = [
+        {
+          id: 'tx-w-1',
+          tenantId: 'tenant-01',
+          tipo: 'VENTA_POS_DIRECTA',
+          tipoOperacion: 'VENTA_POS_DIRECTA',
+          entidadId: 'v-1',
+          payload: {},
+          versionEntidad: 1,
+          idempotencyKey: 'k-1',
+          estado: 'PENDIENTE',
+          intentos: 0,
+          creadoEn: '2026-12-02T10:00:00.000Z',
+        },
+        {
+          id: 'tx-w-2',
+          tenantId: 'tenant-01',
+          tipo: 'VENTA_POS_DIRECTA',
+          tipoOperacion: 'VENTA_POS_DIRECTA',
+          entidadId: 'v-2',
+          payload: {},
+          versionEntidad: 1,
+          idempotencyKey: 'k-2',
+          estado: 'PENDIENTE',
+          intentos: 0,
+          creadoEn: '2026-12-02T10:00:00.000Z',
+        },
+      ] as any[];
+
+      const metrics = await executeOffThreadSyncBatch(
+        {
+          tenantId: 'tenant-01',
+          batch,
+          endpointUrl: 'https://example.supabase.co/rest/v1/rpc/rpc_bulk_sync_outbox',
+          rpcBatchSize: 1,
+        },
+        (msg) => posted.push(msg)
+      );
+
+      fetchSpy.mockRestore();
+
+      expect(metrics.processed).toBe(2);
+      expect(metrics.succeeded).toBe(1);
+      expect(metrics.dlqCount).toBe(1);
+      expect(metrics.throughputOpsPerSec).toBeGreaterThan(0);
+      expect(posted.some((m) => m.type === 'SYNC_BATCH_PROGRESS')).toBe(true);
+      expect(posted.some((m) => m.type === 'SYNC_BATCH_COMPLETE')).toBe(true);
+    });
+  });
 });
 

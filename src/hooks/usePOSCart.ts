@@ -1,6 +1,6 @@
 // src/hooks/usePOSCart.ts
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useCallback } from 'react';
 import type { LineaVenta } from '../types/pos.types';
 import type { Producto } from '../types/inventory.types';
 import { calcularTotalLinea, calcularTotalesPedido } from '../services/posService';
@@ -29,10 +29,10 @@ export function usePOSCart(initialCliente: ClientePOS | null = null) {
   const [descuentoGlobalPct, setDescuentoGlobalPct] = useState<number>(0);
   const [descuentoGlobalValor, setDescuentoGlobalValor] = useState<number>(0);
 
-  const setCliente = (value: ClientePOS | null) => {
+  const setCliente = useCallback((value: ClientePOS | null) => {
     if (value) log.info('setCliente', { clienteId: value.id, nombre: value.nombre, tipoPrecio: value.tipoPrecio });
     setClienteState(value);
-  };
+  }, []);
 
   // Recálculo automático de totales reactivos
   const totales = useMemo(() => {
@@ -43,7 +43,7 @@ export function usePOSCart(initialCliente: ClientePOS | null = null) {
     return { ...calc.data, error: null };
   }, [lineas, descuentoGlobalPct, descuentoGlobalValor]);
 
-  const agregarProducto = (producto: Producto, cantidad: number = 1, esPesoManual: boolean = false) => {
+  const agregarProducto = useCallback((producto: Producto, cantidad: number = 1, esPesoManual: boolean = false) => {
     log.info('agregarProducto', { sku: producto.sku, nombre: producto.nombre, cantidad });
     // Resolver precio de venta según el tipo de cliente (siempre entero en COP)
     let precioLista = Math.round(Number((producto as any).precio_venta_pos ?? producto.precioVentaPOS) || 0);
@@ -109,9 +109,14 @@ export function usePOSCart(initialCliente: ClientePOS | null = null) {
       };
       return [...prev, nuevaLinea];
     });
-  };
+  }, [cliente]);
 
-  const actualizarCantidad = (productoId: string, cantidad: number) => {
+  const removerProducto = useCallback((productoId: string) => {
+    log.info('removerProducto', { productoId });
+    setLineas((prev) => prev.filter((l) => l.productoId !== productoId));
+  }, []);
+
+  const actualizarCantidad = useCallback((productoId: string, cantidad: number) => {
     if (cantidad <= 0) {
       log.info('actualizarCantidad', { productoId, cantidad: 0 });
       removerProducto(productoId);
@@ -135,9 +140,9 @@ export function usePOSCart(initialCliente: ClientePOS | null = null) {
         return l;
       })
     );
-  };
+  }, [removerProducto]);
 
-  const actualizarDescuentoLinea = (productoId: string, descuentoPct: number) => {
+  const actualizarDescuentoLinea = useCallback((productoId: string, descuentoPct: number) => {
     if (descuentoPct < 0 || descuentoPct > 100) return;
 
     log.info('actualizarDescuentoLinea', { productoId, descuentoPct });
@@ -157,9 +162,9 @@ export function usePOSCart(initialCliente: ClientePOS | null = null) {
         return l;
       })
     );
-  };
+  }, []);
 
-  const updateItemPrice = (productoId: string, newPrice: number) => {
+  const updateItemPrice = useCallback((productoId: string, newPrice: number) => {
     if (newPrice < 0) return;
     const cleanPrice = Math.round(newPrice);
 
@@ -180,9 +185,9 @@ export function usePOSCart(initialCliente: ClientePOS | null = null) {
         return l;
       })
     );
-  };
+  }, []);
 
-  const resetItemPrice = (productoId: string) => {
+  const resetItemPrice = useCallback((productoId: string) => {
     log.info('resetItemPrice', { productoId });
     setLineas((prev) =>
       prev.map((l) => {
@@ -202,19 +207,14 @@ export function usePOSCart(initialCliente: ClientePOS | null = null) {
         return l;
       })
     );
-  };
+  }, []);
 
-  const removerProducto = (productoId: string) => {
-    log.info('removerProducto', { productoId });
-    setLineas((prev) => prev.filter((l) => l.productoId !== productoId));
-  };
-
-  const limpiarCarrito = () => {
-    log.info('limpiarCarrito', { lineasPrevias: lineas.length });
+  const limpiarCarrito = useCallback(() => {
+    log.info('limpiarCarrito');
     setLineas([]);
     setDescuentoGlobalPct(0);
     setDescuentoGlobalValor(0);
-  };
+  }, []);
 
   return {
     lineas,

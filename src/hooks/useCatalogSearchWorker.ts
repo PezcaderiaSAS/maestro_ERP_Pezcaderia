@@ -27,6 +27,13 @@ export function useCatalogSearchWorker(
   const workerRef = useRef<Worker | null>(null);
   const fallbackEngineRef = useRef<SearchEngineCore>(new SearchEngineCore());
   const pendingQueriesRef = useRef(new Map<string, (results: LocalIndexedDbProduct[]) => void>());
+  const skuIndexMapRef = useRef<Map<string, LocalIndexedDbProduct>>(
+    new Map(initialProducts.map((p) => [p.sku, p]))
+  );
+  const latestQuerySeqRef = useRef<number>(0);
+  const latestQueryIdRef = useRef<string>('');
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Inicialización segura del Web Worker
   useEffect(() => {
@@ -44,10 +51,28 @@ export function useCatalogSearchWorker(
             setIsIndexing(false);
           } else if (type === 'SEARCH_PRODUCTS_RESULT') {
             const { queryId, results, durationMs } = payload;
+            // Descartar respuestas obsoletas fuera de orden
+            if (queryId !== latestQueryIdRef.current) {
+              pendingQueriesRef.current.delete(queryId);
+              return;
+            }
+
             setSearchLatencyMs(durationMs);
             setIsSearching(false);
 
-            const prods = results.map((r: any) => r.item);
+            const prods: LocalIndexedDbProduct[] = [];
+            const rawList = Array.isArray(results) ? results : [];
+            for (let i = 0; i < rawList.length; i++) {
+              const entry = rawList[i];
+              if (typeof entry === 'string') {
+                const resolved =
+                  skuIndexMapRef.current.get(entry) ||
+                  fallbackEngineRef.current.getProductBySku(entry);
+                if (resolved) prods.push(resolved);
+              } else if (entry?.item) {
+                prods.push(entry.item);
+              }
+            }
             setSearchResults(prods);
 
             const resolver = pendingQueriesRef.current.get(queryId);
@@ -65,6 +90,12 @@ export function useCatalogSearchWorker(
     }
 
     return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+      }
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
       if (workerRef.current) {
         workerRef.current.terminate();
         workerRef.current = null;
@@ -76,6 +107,12 @@ export function useCatalogSearchWorker(
   const indexCatalog = useCallback(
     (products: LocalIndexedDbProduct[], clients: LocalIndexedDbClient[] = []) => {
       setIsIndexing(true);
+
+      const nextMap = new Map<string, LocalIndexedDbProduct>();
+      for (let i = 0; i < products.length; i++) {
+        nextMap.set(products[i].sku, products[i]);
+      }
+      skuIndexMapRef.current = nextMap;
 
       // Si hay Worker disponible, enviar mensaje al hilo secundario
       if (workerRef.current) {
@@ -98,26 +135,49 @@ export function useCatalogSearchWorker(
     []
   );
 
-  // Ejecutar búsqueda reactiva
+  // Ejecutar búsqueda reactiva con debounce de 50ms, AbortController y token de secuencia
   const search = useCallback((query: string, options: SearchOptions = {}) => {
-    setIsSearching(true);
-    const queryId = `q-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`;
-
-    if (workerRef.current) {
-      workerRef.current.postMessage({
-        type: 'SEARCH_PRODUCTS',
-        payload: { queryId, query, options },
-      });
-    } else {
-      // Fallback síncrono si no hay Worker
-      const start = performance.now();
-      const results = fallbackEngineRef.current.searchProducts(query, options);
-      const duration = performance.now() - start;
-
-      setSearchLatencyMs(duration);
-      setIsSearching(false);
-      setSearchResults(results.map((r) => r.item));
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
     }
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    latestQuerySeqRef.current += 1;
+    const queryId = `q-${latestQuerySeqRef.current}`;
+    latestQueryIdRef.current = queryId;
+    setIsSearching(true);
+
+    debounceTimerRef.current = setTimeout(() => {
+      if (controller.signal.aborted || latestQueryIdRef.current !== queryId) return;
+
+      const boundedOptions: SearchOptions = {
+        ...options,
+        limit: Math.min(options.limit ?? 30, 30),
+      };
+
+      if (workerRef.current) {
+        workerRef.current.postMessage({
+          type: 'SEARCH_PRODUCTS',
+          payload: { queryId, query, options: boundedOptions },
+        });
+      } else {
+        // Fallback síncrono si no hay Worker
+        const start = performance.now();
+        const results = fallbackEngineRef.current.searchProducts(query, boundedOptions);
+        const duration = performance.now() - start;
+
+        if (controller.signal.aborted || latestQueryIdRef.current !== queryId) return;
+
+        setSearchLatencyMs(duration);
+        setIsSearching(false);
+        setSearchResults(results.map((r) => r.item));
+      }
+    }, 50);
   }, []);
 
   // Búsqueda de clientes síncrona/fallback

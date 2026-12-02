@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { Plus, X, Check, CreditCard, FileText, Truck, RefreshCw, AlertTriangle, AlertCircle, Menu, Trash2, Edit2, UserCheck, Search, ShoppingCart, Zap, Receipt } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { AppRouteId } from '../routes/AppRoute';
@@ -95,7 +95,7 @@ export default function POSView({
   handleAprobarPedidoManual = () => {},
 }: POSViewProps) {
   const products = useInventoryStore((s) => s.products) as Product[];
-  const { stock, setStock } = useInventoryStore();
+  const { stock, stockFlatMap, setStock } = useInventoryStore();
   const publishEvent = useEventStore((s) => s.publishEvent);
   const userRole = useAppStore((s) => s.userRole);
   const currentUser = useAppStore((s) => s.currentUser);
@@ -605,6 +605,19 @@ export default function POSView({
   const bodegaActivaId = activaId || getPrimaryBodega()?.id || 'b1';
   const bodegaActivaNombre = getPrimaryBodega()?.nombre || 'Bodega Principal';
 
+  // T-053-06: Índice O(1) id/nombre de bodega -> warehouse_id para evitar .find() por cada tarjeta
+  const warehouseAliasMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (let i = 0; i < bodegas.length; i++) {
+      const b = bodegas[i];
+      if (b?.id) {
+        map.set(b.id, b.id);
+        if (b.nombre) map.set(b.nombre, b.id);
+      }
+    }
+    return map;
+  }, [bodegas]);
+
   // Filtrar productos activos y deduplicar por SKU (TASK-066-06 / ERP-UX-006)
   const activeProducts = useMemo(() => {
     const seen = new Set<string>();
@@ -659,9 +672,17 @@ export default function POSView({
   const totalFinal = cartTotales.totalFinal;
 
 
-  // Mapeo de compatibilidad para el carrito legado
-  const cart = cartLineas.map(linea => {
-    const product = activeProducts.find(p => p.id === linea.productoId) || {
+  // Mapeo de compatibilidad memoizado para el carrito legado (T-053-08)
+  const activeProductsById = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (let i = 0; i < activeProducts.length; i++) {
+      map.set(activeProducts[i].id, activeProducts[i]);
+    }
+    return map;
+  }, [activeProducts]);
+
+  const cart = useMemo(() => cartLineas.map(linea => {
+    const product = activeProductsById.get(linea.productoId) || {
       id: linea.productoId,
       sku: linea.sku,
       nombre: linea.nombre,
@@ -677,15 +698,15 @@ export default function POSView({
       cantidad: linea.cantidad,
       precioOverride: linea.precioFinal
     };
-  });
+  }), [cartLineas, activeProductsById]);
 
-  const getClienteDeuda = (cId: string) => {
+  const getClienteDeuda = useCallback((cId: string) => {
     return cartera
       .filter(inv => inv.clienteId === cId)
       .reduce((sum, inv) => sum + inv.saldo, 0);
-  };
+  }, [cartera]);
 
-  const getProductPrice = (product: Product) => {
+  const getProductPrice = useCallback((product: Product) => {
     if (cliente) {
       const clientKey = (cliente.identificacion || '').trim().toLowerCase();
       if (lastClientPrices[clientKey] && lastClientPrices[clientKey][product.sku] !== undefined) {
@@ -699,9 +720,9 @@ export default function POSView({
       }
     }
     return product.precio_venta_pos;
-  };
+  }, [cliente, lastClientPrices]);
 
-  const handleAddProduct = (product: Product, cantidadPrevia?: number) => {
+  const handleAddProduct = useCallback((product: Product, cantidadPrevia?: number) => {
     // TASK-066-06 / ERP-UX-006: Bloqueo de facturación de productos en $0
     const price = getProductPrice(product);
     if (!price || price <= 0) {
@@ -744,7 +765,11 @@ export default function POSView({
         if (searchInput) searchInput.focus();
       }, 50);
     }
-  };
+  }, [getProductPrice, agregarProducto]);
+
+  const handleOpenCrearProducto = useCallback(() => {
+    setShowCrearProductoModal(true);
+  }, []);
 
   const handleAgregarCliente = async () => {
     const { value: selectedCliente } = await Swal.fire({
@@ -1190,13 +1215,18 @@ export default function POSView({
     });
   };
 
-  // Helper to query stock for a given product and warehouse
-  const getProductStock = (sku: string, bodegaKey: string) => {
-    const bodegas = useWarehouseStore.getState().bodegas;
-    const bodega = bodegas.find(b => b.id === bodegaKey || b.nombre === bodegaKey);
-    const targetKey = bodega ? bodega.id : bodegaKey;
-    return stock[targetKey]?.[sku] || stock[bodegaKey]?.[sku] || 0;
-  };
+  // Helper O(1) para consultar stock por SKU y bodega usando caché plano `${sku}__${warehouse_id}` (T-053-06)
+  const getProductStock = useCallback(
+    (sku: string, bodegaKey: string) => {
+      const targetKey = warehouseAliasMap.get(bodegaKey) ?? bodegaKey;
+      const direct = stockFlatMap.get(`${sku}__${targetKey}`);
+      if (direct !== undefined) return direct;
+      const fallback = stockFlatMap.get(`${sku}__${bodegaKey}`);
+      if (fallback !== undefined) return fallback;
+      return stock[targetKey]?.[sku] || stock[bodegaKey]?.[sku] || 0;
+    },
+    [warehouseAliasMap, stockFlatMap, stock]
+  );
 
   const handlePagar = async (
     pagos: { metodo: MetodoCobroPos; monto: number }[],
@@ -3155,7 +3185,7 @@ export default function POSView({
                     getProductPrice={getProductPrice} 
                     getProductStock={getProductStock} 
                     onAddProduct={handleAddProduct} 
-                    onOpenCrearProducto={() => setShowCrearProductoModal(true)}
+                    onOpenCrearProducto={handleOpenCrearProducto}
                     hasWeighingScale={!isFerreteria}
                   />
                 </GlassCard>

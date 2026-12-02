@@ -188,5 +188,49 @@ describe('TASK-041-03: Web Worker SyncWorker & Motor de Búsqueda Sub-2ms', () =
       expect(searchRes[0].item.sku).toBe('SKU-NUEVO-001');
     });
   });
+
+  describe('3. T-053-17: Pipelining Concurrente Acotado (Chunking 500, RPC <= 100 y Causalidad FIFO)', () => {
+    it('segmenta 1,750 transacciones en [500, 500, 500, 250], limita RPC a <= 100 txs, respeta FIFO causal y supera 150 ops/sec', async () => {
+      const syncService = new SyncWorkerService();
+      const batchSizes: number[] = [];
+      const executedOrderForLot1: string[] = [];
+
+      const txs: OutboxTransaction[] = Array.from({ length: 1750 }, (_, i) => ({
+        id: `tx-${i + 1}`,
+        tenantId: 'tenant-01',
+        tipo: i % 2 === 0 ? 'ACTUALIZACION_STOCK_DELTA' : 'VENTA_POS_DIRECTA',
+        tipoOperacion: i % 2 === 0 ? 'ACTUALIZACION_STOCK_DELTA' : 'VENTA_POS_DIRECTA',
+        entidadId: i < 2 ? 'LOT-CAUSAL-01' : `ent-${i}`,
+        payload: { seq: i + 1 },
+        versionEntidad: 1,
+        idempotencyKey: `idem-${i + 1}`,
+        estado: 'PENDIENTE',
+        intentos: 0,
+        creadoEn: '2026-12-02T10:00:00.000Z',
+      }));
+
+      const t0 = performance.now();
+      const result = await syncService.transmitCausalPipelined(
+        txs,
+        async (batch) => {
+          batchSizes.push(batch.length);
+          for (const item of batch) {
+            if (item.entidadId === 'LOT-CAUSAL-01') {
+              executedOrderForLot1.push(item.id);
+            }
+          }
+        },
+        { concurrency: 4 }
+      );
+      const elapsedSec = Math.max(0.001, (performance.now() - t0) / 1000);
+      const opsPerSec = result.succeeded.length / elapsedSec;
+
+      expect(result.chunkSizes).toEqual([500, 500, 500, 250]);
+      expect(batchSizes.every((len) => len <= 100)).toBe(true);
+      expect(result.succeeded).toHaveLength(1750);
+      expect(executedOrderForLot1).toEqual(['tx-1', 'tx-2']);
+      expect(opsPerSec).toBeGreaterThanOrEqual(150);
+    });
+  });
 });
 

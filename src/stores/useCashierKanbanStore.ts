@@ -101,7 +101,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
         onStatusChange: (status) => {
           set({ realtimeStatus: status });
 
-          // Gestión de Fallback Heartbeat interna en segundo plano (sin re-renders reactivos)
+          // Gestión de Fallback Heartbeat interna en segundo plano (15s degradado, 0 polling cuando socket activo)
           if (status === 'SUBSCRIBED') {
             if (fallbackHeartbeatInterval) {
               clearInterval(fallbackHeartbeatInterval);
@@ -111,7 +111,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
             if (!fallbackHeartbeatInterval) {
               fallbackHeartbeatInterval = setInterval(() => {
                 get().cargarPreventas(tenantId);
-              }, 10000);
+              }, 15000);
             }
           }
         },

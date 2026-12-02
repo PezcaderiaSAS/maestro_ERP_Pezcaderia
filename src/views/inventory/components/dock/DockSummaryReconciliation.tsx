@@ -15,6 +15,7 @@ import {
   ArrowRight,
   ShieldAlert,
 } from 'lucide-react';
+import { registrarConciliacionMuelleACID } from '../../../../services/fishYieldProductionService';
 
 export type MermaSemaforo = 'NORMAL' | 'ALERTA' | 'CRITICA';
 
@@ -392,7 +393,18 @@ export const DockSummaryReconciliation: React.FC<DockSummaryReconciliationProps>
         <div className="flex justify-end pt-2">
           <button
             type="button"
-            onClick={() => onConfirmReconciliation(summary)}
+            onClick={() => {
+              void registrarConciliacionMuelleACID({
+                kilosGuia: summary.kilosGuia,
+                kilosBascula: summary.kilosBascula,
+                mermaKilos: summary.mermaKilos,
+                mermaPct: summary.mermaPct,
+                costoPuestoEnPlanta: summary.costoPuestoEnPlanta,
+                costoRealKiloPlanta: summary.costoRealKiloPlanta,
+                semaforo: summary.semaforo,
+              });
+              onConfirmReconciliation(summary);
+            }}
             className="min-h-[48px] px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm flex items-center gap-2 shadow-lg shadow-emerald-950/50 transition-all active:scale-[0.98]"
           >
             <span>Confirmar Liquidación</span>

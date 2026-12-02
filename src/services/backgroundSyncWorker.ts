@@ -128,8 +128,12 @@ export class BackgroundSyncWorker {
     try {
       const itemsPendientes = await OutboxSyncService.obtenerPendientesParaProcesar();
 
-      for (const item of itemsPendientes) {
-        summary.processed++;
+      // T-053-17: Procesamiento en chunks de <= 500 preservando causalidad FIFO por entidad (ventaId/id)
+      const chunkSize = 500;
+      for (let offset = 0; offset < itemsPendientes.length; offset += chunkSize) {
+        const chunk = itemsPendientes.slice(offset, offset + chunkSize);
+        for (const item of chunk) {
+          summary.processed++;
 
         // 1. Marcar EN_PROCESO
         await OutboxSyncService.marcarEnProceso(item.id);
@@ -192,6 +196,7 @@ export class BackgroundSyncWorker {
               });
             }
           }
+        }
         }
       }
     } finally {

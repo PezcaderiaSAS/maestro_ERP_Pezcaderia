@@ -93,8 +93,8 @@ describe('Conmutación Multi-Tenant en POS (Josase tenant-03 <-> Pezcadería ten
     // El renderizado de 5.351 productos paginados (18 por página) en jsdom bajo carga concurrente debe ser fluido (< 2000ms)
     expect(renderDuration).toBeLessThan(2000);
 
-    // Verificar existencia de la cuadrícula de productos
-    expect(screen.getByTestId('product-grid')).toBeInTheDocument();
+    // Verificar existencia de la cuadrícula virtualizada de productos
+    expect(screen.queryByTestId('virtual-catalog-grid') || screen.queryByTestId('product-grid')).toBeInTheDocument();
 
     // Las categorías deben incluir opciones de ferretería
     const catButtons = screen.getAllByRole('button');

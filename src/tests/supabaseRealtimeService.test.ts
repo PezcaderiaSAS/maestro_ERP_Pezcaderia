@@ -178,4 +178,49 @@ describe('TASK-045-02: Servicio Central de Suscripción Resiliente de Canales Su
     expect(service.getActiveSubscriberCount('tenant-03')).toBe(0);
     expect(service.hasActiveChannel('tenant-03')).toBe(false);
   });
+
+  it('8. T-053-20: 20 clientes reconectándose distribuyen retardos con backoff + jitter (+/-25%) y propagan en < 75ms', async () => {
+    const { computeReconnectDelayWithJitter } = await import(
+      '../services/supabaseRealtimePreventasService'
+    );
+
+    const delaysAttempt0 = Array.from({ length: 20 }, () =>
+      computeReconnectDelayWithJitter(0, 1000, 30000, 0.25)
+    );
+    const minDelay = Math.min(...delaysAttempt0);
+    const maxDelay = Math.max(...delaysAttempt0);
+    expect(minDelay).toBeGreaterThanOrEqual(750);
+    expect(maxDelay).toBeLessThanOrEqual(1250);
+    expect(new Set(delaysAttempt0).size).toBeGreaterThan(10);
+
+    // Backoff exponencial en intento 2 (~4000ms +/-25% -> [3000, 5000])
+    const delayAttempt2 = computeReconnectDelayWithJitter(2, 1000, 30000, 0.25);
+    expect(delayAttempt2).toBeGreaterThanOrEqual(3000);
+    expect(delayAttempt2).toBeLessThanOrEqual(5000);
+
+    // Propagación tras reconexión exitosa en < 75ms
+    let receivedLatency = 0;
+    const unsub = await service.subscribe('tenant-03', {
+      onInsert: () => {
+        receivedLatency = performance.now();
+      },
+    });
+    service.simulateStatusChange('tenant-03', 'CHANNEL_ERROR');
+    service.simulateStatusChange('tenant-03', 'SUBSCRIBED');
+    const t0 = performance.now();
+    service.simulateIncomingEvent('tenant-03', {
+      eventType: 'INSERT_PREVENTA',
+      tenantId: 'tenant-03',
+      prefacturaId: 'pref-reconn',
+      codigoPreventa: 'PRE-REC-1',
+      vendedorId: 'v-1',
+      vendedorNombre: 'Vendedor',
+      totalFinal: 15000,
+      itemsCount: 1,
+      estado: 'PENDIENTE_CAJA',
+      timestamp: new Date().toISOString(),
+    });
+    expect(receivedLatency - t0).toBeLessThan(75);
+    unsub();
+  });
 });

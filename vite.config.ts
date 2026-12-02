@@ -4,6 +4,33 @@ import react from '@vitejs/plugin-react';
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('react-dom') || id.includes('/react/') || id.includes('\\react\\')) {
+            return 'vendor-react';
+          }
+          if (id.includes('zustand')) {
+            return 'vendor-state';
+          }
+          if (id.includes('@supabase')) {
+            return 'vendor-supabase';
+          }
+          if (id.includes('lucide-react')) {
+            return 'vendor-ui-icons';
+          }
+          if (id.includes('sweetalert2')) {
+            return 'vendor-swal';
+          }
+          if (id.includes('zod') || id.includes('date-fns') || id.includes('clsx') || id.includes('tailwind-merge')) {
+            return 'vendor-utils';
+          }
+        },
+      },
+    },
+  },
   server: {
     port: 3000,
     open: true,

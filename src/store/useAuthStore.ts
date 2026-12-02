@@ -24,6 +24,39 @@ import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
 import { getSupabaseClient } from '../lib/supabase';
 import { assertAdminClientPermission } from '../utils/clientRbacGuard';
 import { getTenantConfig } from '../config/tenantConfig';
+import { useInventoryStore } from './useInventoryStore';
+import { tenantIndexedDb } from '../services/tenantIndexedDbService';
+import { upstashCacheService } from '../services/upstashCacheService';
+
+/**
+ * T-053-19: Purga hermética síncrona de todos los niveles de caché (L1 Zustand, L2 IndexedDB,
+ * L3 metadata y canales WebSocket Realtime) al cambiar de inquilino.
+ */
+export function resetAllStores(): void {
+  try {
+    useInventoryStore.getState().reset();
+  } catch {
+    // Store aún no inicializado en boot
+  }
+  try {
+    upstashCacheService.clearLocalMeta();
+  } catch {
+    // Ignorar
+  }
+  try {
+    void tenantIndexedDb.close();
+  } catch {
+    // Ignorar
+  }
+  try {
+    const sb = getSupabaseClient() as any;
+    if (sb && typeof sb.removeAllChannels === 'function') {
+      void sb.removeAllChannels();
+    }
+  } catch {
+    // Offline / test environment
+  }
+}
 
 /**
  * Traduce el rol RBAC granular de SPEC-035 al UserRole operativo canónico de useAppStore
@@ -601,6 +634,9 @@ export const useAuthStore = create<AuthState>()(
         set({ error: perm.error || 'HTTP 403 Forbidden', isTenantSelectorOpen: false });
         return;
       }
+
+      // Purga total síncrona antes de cargar el inquilino entrante (T-053-19)
+      resetAllStores();
 
       const tenantRubro = (tenantInput as any).rubro;
       const normTenant: TenantData = {

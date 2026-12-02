@@ -59,5 +59,5 @@
 - [x] **Tarea 6.3**: Semáforo visual de cartera y envejecimiento de deuda (`evaluarCarteraYVencimiento`).
 - [x] **Tarea 6.4**: Generación de Recibo Oficial de Caja (Carta) y Ticket Térmico 80mm POS en `coldStoragePdfService`.
 - [x] **Tarea 6.5**: Integración de cobro en caja con `cashService.registrarMovimiento`.
-- [ ] **Tarea 6.6**: Rediseño de UI con "Asistente Operativo 1-2-3-4" en `ColdStorageRentalView.tsx` (Light Mode, WCAG AA+, tarjetas táctiles).
-- [ ] **Tarea 6.7**: Verificación en vivo con Chrome DevTools (0 errores JS, vista 375px móvil y escritorio).
+- [x] **Tarea 6.6**: Rediseño de UI con "Asistente Operativo 1-2-3-4" en `ColdStorageRentalView.tsx` (Light Mode, WCAG AA+, tarjetas táctiles).
+- [x] **Tarea 6.7**: Verificación en vivo con Chrome DevTools (0 errores JS, vista 375px móvil y escritorio).
