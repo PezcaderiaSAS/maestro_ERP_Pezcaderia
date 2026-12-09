@@ -3,6 +3,7 @@ import { PackagePlus, X, Save, FolderPlus } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { CategoriaWizardModal } from './CategoriaWizardModal';
 import { useCategoryStore, getCategoryPath } from '../../../store/useCategoryStore';
+import { useAuthStore } from '../../../store/useAuthStore';
 import * as localDb from '../../../services/localDb';
 
 interface Props {
@@ -71,16 +72,27 @@ export function CrearProductoRapidoModal({ isOpen, onClose, onProductCreated, ca
       actualizadoPor: 'admin'
     };
 
-    // Persistir en localDb ANTES de llamar al callback
+    // Persistir en localDb namespaced por tenant ANTES de llamar al callback
     // (setProductsCatalog en el store llama loadInventory() que recarga desde localDb,
     //  si el producto no está ya persistido, se pierde en esa recarga)
-    const existingCatalog = localDb.load<any[]>('productsCatalog', []);
-    const safeCatalog = Array.isArray(existingCatalog) ? existingCatalog : [];
-    localDb.save('productsCatalog', [...safeCatalog, newCatalogProduct]);
+    const activeTenantId = useAuthStore.getState().activeTenant?.id;
+    if (activeTenantId) {
+      const existingCatalog = localDb.loadForTenant<any[]>('productsCatalog', activeTenantId, []);
+      const safeCatalog = Array.isArray(existingCatalog) ? existingCatalog : [];
+      localDb.saveForTenant('productsCatalog', activeTenantId, [...safeCatalog, newCatalogProduct]);
 
-    const existingPricings = localDb.load<any[]>('productPricings', []);
-    const safePricings = Array.isArray(existingPricings) ? existingPricings : [];
-    localDb.save('productPricings', [...safePricings, newPricingProduct]);
+      const existingPricings = localDb.loadForTenant<any[]>('productPricings', activeTenantId, []);
+      const safePricings = Array.isArray(existingPricings) ? existingPricings : [];
+      localDb.saveForTenant('productPricings', activeTenantId, [...safePricings, newPricingProduct]);
+    } else {
+      const existingCatalog = localDb.load<any[]>('productsCatalog', []);
+      const safeCatalog = Array.isArray(existingCatalog) ? existingCatalog : [];
+      localDb.save('productsCatalog', [...safeCatalog, newCatalogProduct]);
+
+      const existingPricings = localDb.load<any[]>('productPricings', []);
+      const safePricings = Array.isArray(existingPricings) ? existingPricings : [];
+      localDb.save('productPricings', [...safePricings, newPricingProduct]);
+    }
 
     onProductCreated(newCatalogProduct);
 

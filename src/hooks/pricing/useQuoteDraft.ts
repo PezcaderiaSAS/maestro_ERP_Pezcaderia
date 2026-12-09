@@ -1,10 +1,159 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import type React from 'react';
 import { generateId } from '../../lib/utils';
 import type { ClientPriceType, QuoteItem, QuoteEstadoTransition } from './pricing.types';
 import { useQuoteLogistics } from './useQuoteLogistics';
 import { useProductLineModal } from './useProductLineModal';
 import { useQuoteCalculations } from './useQuoteCalculations';
+import { useAuthStore } from '../../store/useAuthStore';
+import { useOrderStore } from '../../store/useOrderStore';
+import { useCashStore } from '../../store/useCashStore';
+import { useWarehouseStore } from '../../store/useWarehouseStore';
+import { useOutboxSyncStore } from '../../stores/useOutboxSyncStore';
+import * as localDb from '../../services/localDb';
+import { cashService } from '../../services/cashService';
+import { saleLifecycleService } from '../../services/saleLifecycleService';
+import { getSupabaseClient } from '../../lib/supabase';
+import { isValidUuid, resolveTenantUuid, toCanonicalUuid } from '../../utils/canonicalUuid';
+import { resolveWarehouseKey } from '../../utils/warehouseKeyResolver';
+
+function getNextQuoteDraftSeq(tenantId: string): number {
+  const safeTenant = (tenantId || 'tenant-01').trim();
+  const seqStorageKey = `pezcaderia_quote_draft_seq::${safeTenant}`;
+  let persistedSeq = 1000;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(seqStorageKey);
+      if (raw) {
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed)) persistedSeq = parsed;
+      }
+    }
+  } catch {
+    // Ignorar
+  }
+  const existingQuotes = localDb.loadForTenant<any[]>('quotations', safeTenant, []);
+  const year = new Date().getFullYear();
+  const seqRegex = new RegExp(`^COT-${year}-(\\d+)$`);
+  let maxSeq = persistedSeq;
+
+  for (const q of existingQuotes) {
+    const code = q?.no || q?.codigoCotizacion;
+    if (typeof code !== 'string') continue;
+    const match = code.match(seqRegex);
+    if (match) {
+      const parsed = parseInt(match[1], 10);
+      if (Number.isFinite(parsed) && parsed > maxSeq) {
+        maxSeq = parsed;
+      }
+    }
+  }
+
+  const nextSeq = maxSeq + 1;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(seqStorageKey, String(nextSeq));
+    }
+  } catch {
+    // Ignorar
+  }
+  return nextSeq;
+}
+
+function mergePreservingB2BServiceQuotes(tenantId: string, wizardAndPortalQuotes: any[]): any[] {
+  const existing = localDb.loadForTenant<any[]>('quotations', tenantId, []);
+  const seenIds = new Set(wizardAndPortalQuotes.filter((u) => u?.id).map((u) => u.id));
+  const b2bServiceOnly = existing.filter(
+    (q) => q && q.codigoCotizacion && !seenIds.has(q.id)
+  );
+  return [...wizardAndPortalQuotes, ...b2bServiceOnly];
+}
+
+async function persistQuoteToTenantAndSupabase(tenantId: string, updatedList: any[], targetQuote?: any): Promise<void> {
+  try {
+    localDb.saveForTenant('quotations', tenantId, mergePreservingB2BServiceQuotes(tenantId, updatedList));
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+
+  if (!targetQuote) return;
+  if (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test') return;
+
+  try {
+    const supabase = getSupabaseClient();
+    const tenantUuid = resolveTenantUuid(tenantId);
+    if (!supabase || !tenantUuid) return;
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (!sessionData?.session?.user?.id) return;
+
+    const cotUuid = isValidUuid(targetQuote.id)
+      ? targetQuote.id
+      : toCanonicalUuid(String(targetQuote.id), 'cotizaciones');
+    const clienteUuid = targetQuote.clienteId
+      ? toCanonicalUuid(String(targetQuote.clienteId), 'clientes')
+      : null;
+
+    const { error } = await supabase.from('cotizaciones').upsert(
+      {
+        id: cotUuid,
+        tenant_id: tenantUuid,
+        legacy_id: String(targetQuote.id),
+        no: targetQuote.no || String(targetQuote.id),
+        cliente_id: clienteUuid,
+        client_name: targetQuote.clientName || '',
+        client_ident: targetQuote.clientIdent || '',
+        client_type: targetQuote.clientType || 'POS',
+        origen_pedido: targetQuote.origenPedido || 'WHATSAPP',
+        factura_electronica: Boolean(targetQuote.facturaElectronica),
+        forma_pago: targetQuote.formaPago || 'CREDITO',
+        descuento_global: Number(targetQuote.descuentoGlobal || 0),
+        subtotal: Number(targetQuote.subtotal || 0),
+        descuentos: Number(targetQuote.descuentos || 0),
+        total: Number(targetQuote.total || 0),
+        estado: targetQuote.estado || 'Creado',
+        observaciones: targetQuote.observaciones || null,
+        fecha: targetQuote.fecha || new Date().toISOString(),
+        vencimiento: targetQuote.vencimiento || null,
+        logistica: targetQuote.logistica || null,
+      } as any,
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      await useOutboxSyncStore.getState().encolarTransaccion('COTIZACION_B2B', targetQuote.id, targetQuote);
+      return;
+    }
+
+    await supabase.from('cotizaciones_items').delete().eq('cotizacion_id', cotUuid);
+    const items = Array.isArray(targetQuote.items) ? targetQuote.items : [];
+    if (items.length > 0) {
+      const itemRows = items.map((it: any) => ({
+        tenant_id: tenantUuid,
+        cotizacion_id: cotUuid,
+        sku: String(it.sku || it.productoId || 'SKU-GEN'),
+        nombre: String(it.nombre || 'Producto'),
+        cantidad: Math.max(0.001, Number(it.cantidad || 1)),
+        cantidad_real: it.cantidad_real !== undefined ? Number(it.cantidad_real) : null,
+        precio: Math.max(0, Number(it.precio || 0)),
+        descuento: Math.max(0, Number(it.descuento || 0)),
+        detalle: String(it.detalle || ''),
+        listo: Boolean(it.listo),
+        es_devolucion: Boolean(it.esDevolucion),
+        devolucion_id: String(it.devolucionId || ''),
+      }));
+      const { error: itemsErr } = await supabase.from('cotizaciones_items').insert(itemRows as any);
+      if (itemsErr) {
+        await useOutboxSyncStore.getState().encolarTransaccion('COTIZACION_B2B', targetQuote.id, targetQuote);
+      }
+    }
+  } catch {
+    try {
+      await useOutboxSyncStore.getState().encolarTransaccion('COTIZACION_B2B', targetQuote.id, targetQuote);
+    } catch {
+      // Ignorar si store outbox no inicializado
+    }
+  }
+}
 
 export interface UseQuoteDraftProps {
   clientType: ClientPriceType;
@@ -62,6 +211,97 @@ export function useQuoteDraft({
     getQuoteItemUnitPrice,
   });
 
+  const activeTenantId = useAuthStore((s) => s.activeTenant?.id);
+
+  // Hidratar cotizaciones aisladas por tenant (localDb + Supabase) preservando B2BQuotationService
+  useEffect(() => {
+    if (!activeTenantId) return;
+
+    const localTenantQuotes = localDb.loadForTenant<any[]>('quotations', activeTenantId, []);
+    const wizardQuotes = localTenantQuotes.filter((q) => q && !q.codigoCotizacion);
+    if (wizardQuotes.length > 0) {
+      setQuotations(() => wizardQuotes);
+    }
+
+    if (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test') return;
+
+    const tenantUuid = resolveTenantUuid(activeTenantId);
+    const supabase = getSupabaseClient();
+    if (!supabase || !tenantUuid) return;
+
+    void supabase.auth.getSession().then(async ({ data: sessionData }) => {
+      if (!sessionData?.session?.user?.id) return;
+      const { data: rows } = await supabase
+        .from('cotizaciones')
+        .select('*, cotizaciones_items(*)')
+        .eq('tenant_id', tenantUuid)
+        .is('deleted_at', null)
+        .order('creado_en', { ascending: false })
+        .limit(100);
+
+      if (!Array.isArray(rows) || rows.length === 0) return;
+
+      const latestLocal = localDb.loadForTenant<any[]>('quotations', activeTenantId, []);
+      const b2bServiceIds = new Set(
+        latestLocal.filter((lq) => lq && lq.codigoCotizacion).map((lq) => lq.id)
+      );
+
+      const mappedRemote = rows
+        .filter((r: any) => {
+          const rowId = r.legacy_id || r.id;
+          if (b2bServiceIds.has(rowId)) return false;
+          // Distinguir filas del cotizador/wizard (poseen client_type u origen_pedido) de B2BQuotationService
+          return Boolean(r.client_type || r.origen_pedido || r.logistica);
+        })
+        .map((r: any) => ({
+          id: r.legacy_id || r.id,
+          tenantId: activeTenantId,
+          no: r.no,
+          clienteId: r.cliente_id,
+          clientName: r.client_name,
+          clientIdent: r.client_ident,
+          clientType: r.client_type || 'POS',
+          origenPedido: r.origen_pedido || 'WHATSAPP',
+          facturaElectronica: Boolean(r.factura_electronica),
+          formaPago: r.forma_pago || 'CREDITO',
+          descuentoGlobal: Number(r.descuento_global || 0),
+          subtotal: Number(r.subtotal || 0),
+          descuentos: Number(r.descuentos || 0),
+          total: Number(r.total || 0),
+          estado: r.estado || 'Creado',
+          observaciones: r.observaciones || '',
+          fecha: r.fecha || '',
+          vencimiento: r.vencimiento || '',
+          logistica: r.logistica || undefined,
+          items: Array.isArray(r.cotizaciones_items)
+            ? r.cotizaciones_items.map((it: any) => ({
+                sku: it.sku,
+                nombre: it.nombre,
+                cantidad: Number(it.cantidad || 1),
+                cantidad_real: it.cantidad_real !== null && it.cantidad_real !== undefined ? Number(it.cantidad_real) : undefined,
+                precio: Number(it.precio || 0),
+                descuento: Number(it.descuento || 0),
+                detalle: it.detalle || '',
+                listo: Boolean(it.listo),
+                esDevolucion: Boolean(it.es_devolucion),
+                devolucionId: it.devolucion_id || '',
+              }))
+            : [],
+        }));
+
+      if (mappedRemote.length === 0) return;
+
+      setQuotations((prev: any[]) => {
+        const byId = new Map<string, any>();
+        (prev || []).filter((p) => p?.id && !p.codigoCotizacion).forEach((p) => byId.set(p.id, p));
+        mappedRemote.forEach((m) => m?.id && byId.set(m.id, m));
+        const merged = Array.from(byId.values());
+        localDb.saveForTenant('quotations', activeTenantId, mergePreservingB2BServiceQuotes(activeTenantId, merged));
+        return merged;
+      });
+    });
+  }, [activeTenantId, setQuotations]);
+
   // Guardar o actualizar cotización
   const handleSaveQuotation = useCallback(
     (callbacks: {
@@ -77,7 +317,9 @@ export function useQuoteDraft({
         return;
       }
 
-      const randomNo = 'COT-' + Math.floor(100000 + Math.random() * 900000);
+      const activeTenantId = useAuthStore.getState().activeTenant?.id || 'tenant-01';
+      const seqNum = editingQuoteId ? 0 : getNextQuoteDraftSeq(activeTenantId);
+      const sequentialNo = `COT-${new Date().getFullYear()}-${String(seqNum).padStart(5, '0')}`;
       const normalizedIdent = (clientIdent || '').trim().toLowerCase();
       const normalizedName = (clientName || '').trim().toLowerCase();
       const clienteRegistrado = clientes.find(
@@ -95,8 +337,9 @@ export function useQuoteDraft({
       const origenFinal = origenPedido === 'OTRO' ? nuevoOrigen : origenPedido;
 
       if (editingQuoteId) {
-        setQuotations((prev: any[]) =>
-          prev.map((q: any) => {
+        let updatedTargetQuote: any = null;
+        setQuotations((prev: any[]) => {
+          const next = prev.map((q: any) => {
             if (q.id === editingQuoteId) {
               publishEvent(
                 'QUOTE_STATUS_CHANGED',
@@ -104,8 +347,9 @@ export function useQuoteDraft({
                 `Pedido ${q.no} editado y actualizado por ${userRole}`,
                 { quoteId: q.id, total: Math.round(calculations.quoteTotalFinal) }
               );
-              return {
+              updatedTargetQuote = {
                 ...q,
+                tenantId: activeTenantId,
                 clienteId: clienteRegistrado?.id || null,
                 clientName,
                 clientIdent,
@@ -143,17 +387,21 @@ export function useQuoteDraft({
                     conductores.find((c) => c.id === logistics.logisticaConductorId)?.nombre || '',
                 },
               };
+              return updatedTargetQuote;
             }
             return q;
-          })
-        );
+          });
+          void persistQuoteToTenantAndSupabase(activeTenantId, next, updatedTargetQuote);
+          return next;
+        });
         const finalId = editingQuoteId;
         setEditingQuoteId(null);
         callbacks.onSuccess(true, finalId, estadoCalculado);
       } else {
         const newQuote = {
           id: generateId('q'),
-          no: randomNo,
+          tenantId: activeTenantId,
+          no: sequentialNo,
           clienteId: clienteRegistrado?.id || null,
           clientName,
           clientIdent,
@@ -194,15 +442,19 @@ export function useQuoteDraft({
           },
         };
 
-        setQuotations((prev: any[]) => [newQuote, ...prev]);
+        setQuotations((prev: any[]) => {
+          const next = [newQuote, ...prev];
+          void persistQuoteToTenantAndSupabase(activeTenantId, next, newQuote);
+          return next;
+        });
 
         publishEvent(
           'QUOTE_STATUS_CHANGED',
           userRole,
-          `Nuevo pedido ${randomNo} creado en estado ${estadoCalculado} para ${clientName}`,
+          `Nuevo pedido ${sequentialNo} creado en estado ${estadoCalculado} para ${clientName}`,
           { quoteId: newQuote.id, total: newQuote.total }
         );
-        callbacks.onSuccess(false, randomNo, estadoCalculado);
+        callbacks.onSuccess(false, sequentialNo, estadoCalculado);
       }
 
       // Reset
@@ -345,8 +597,129 @@ export function useQuoteDraft({
         }
       }
 
-      setQuotations((prev: any[]) =>
-        prev.map((q: any) => {
+      const activeTenantId = useAuthStore.getState().activeTenant?.id || 'tenant-01';
+
+      if (nuevoEstado === 'Sold') {
+        const storeQuotes = useOrderStore.getState().quotations || [];
+        const localQuotes = localDb.loadForTenant<any[]>('quotations', activeTenantId, []);
+        const targetQuote =
+          storeQuotes.find((q: any) => q.id === quoteId) ||
+          localQuotes.find((q: any) => q.id === quoteId);
+
+        if (!targetQuote) {
+          callbacks.onWarn('Pedido no encontrado', 'No se encontró la cotización para facturar.');
+          return;
+        }
+
+        const currentUser = useAuthStore.getState().currentUser;
+        const actorId = currentUser?.id || 'usr-pricing';
+        const actorNombre = currentUser?.nombre || userRole || 'Asesor';
+        const whState = useWarehouseStore.getState();
+        const resolvedWh = resolveWarehouseKey(whState.getPrimaryBodega(), whState.bodegas);
+        const cashState = useCashStore.getState();
+        const activeTurno =
+          (cashState.turnoActivo && cashState.turnoActivo.estado === 'ABIERTO'
+            ? cashState.turnoActivo
+            : null) ||
+          cashService.getTurnos().find((t) => t.estado === 'ABIERTO') ||
+          null;
+
+        const saleItems = (targetQuote.items || [])
+          .filter((it: any) => !it.esDevolucion && Number(it.cantidad_real ?? it.cantidad ?? 0) > 0)
+          .map((it: any) => {
+            const matchedProd = products.find((p) => p.sku === it.sku || p.id === it.sku);
+            const qty = Number(it.cantidad_real !== undefined ? it.cantidad_real : it.cantidad || 1);
+            const unitPrice = Number(it.precio || 0);
+            const lineDiscount = Number(it.descuento || 0);
+            return {
+              productoId: matchedProd?.id || it.sku,
+              sku: it.sku,
+              nombre: it.nombre,
+              cantidad: qty,
+              precioLista: unitPrice,
+              descuentoPct: 0,
+              precioFinal: unitPrice,
+              subtotal: Math.max(0, Math.round(unitPrice * qty - lineDiscount)),
+              costoUnitario: Number(matchedProd?.precio_compra || 0),
+              unidad: (matchedProd?.unidadMedida || 'kg') as any,
+            };
+          });
+
+        const totalSale = Number(targetQuote.total || 0);
+        const metodo = targetQuote.formaPago === 'CREDITO' ? 'CREDITO' : 'EFECTIVO';
+
+        void (async () => {
+          const saleRes = await saleLifecycleService.confirmarVentaUnificada({
+            idempotencyKey: `quote-sold-${targetQuote.id}`,
+            tenantId: activeTenantId,
+            origen: 'POS_B2B_INLINE',
+            bodegaId: resolvedWh.bodegaId,
+            bodegaNombre: resolvedWh.bodegaNombre,
+            cajaId: activeTurno?.cajaId,
+            turnoId: activeTurno?.id,
+            vendedorId: actorId,
+            vendedorNombre: actorNombre,
+            cajeroId: actorId,
+            cajeroNombre: actorNombre,
+            clienteId: targetQuote.clienteId || null,
+            clienteNombre: targetQuote.clientName || 'Cliente B2B',
+            clienteIdentificacion: targetQuote.clientIdent || '22222222',
+            cotizacionId: targetQuote.id,
+            items: saleItems,
+            subtotal: Number(targetQuote.subtotal || totalSale),
+            descuentoTotal: Number(targetQuote.descuentos || 0),
+            totalFinal: totalSale,
+            pagos: [{ metodoPago: metodo, monto: totalSale }],
+            observaciones: `Cotización ${targetQuote.no} facturada`,
+            requiereFacturaElectronica: Boolean(targetQuote.facturaElectronica),
+            isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
+          });
+
+          if (!saleRes.ok) {
+            callbacks.onWarn('No se pudo facturar', saleRes.error || 'Error al registrar la venta.');
+            return;
+          }
+
+          const clientKey = (targetQuote.clientIdent || targetQuote.clientName || '').trim().toLowerCase();
+          (targetQuote.items || []).forEach((item: any) => {
+            if (clientKey && item.sku) {
+              updateLastClientPrice(clientKey, item.sku, item.precio);
+            }
+          });
+
+          let transitionedQuote: any = null;
+          setQuotations((prev: any[]) => {
+            const next = prev.map((q: any) => {
+              if (q.id === quoteId) {
+                transitionedQuote = { ...q, estado: 'Sold', ventaId: saleRes.ventaId };
+                return transitionedQuote;
+              }
+              return q;
+            });
+            void persistQuoteToTenantAndSupabase(activeTenantId, next, transitionedQuote);
+            return next;
+          });
+
+          publishEvent(
+            'QUOTE_STATUS_CHANGED',
+            userRole,
+            `Cotización ${targetQuote.no} cambió de estado ${targetQuote.estado} a Sold`,
+            { quoteId, oldEstado: targetQuote.estado, nuevoEstado: 'Sold' }
+          );
+          publishEvent(
+            'SALE_COMPLETED',
+            userRole,
+            `Cotización aprobada ${targetQuote.no} ha sido facturada (${saleRes.consecutivoFactura || 'Venta Realizada'})`,
+            { quoteNo: targetQuote.no, clientName: targetQuote.clientName, total: totalSale }
+          );
+          callbacks.onSuccess('Sold');
+        })();
+        return;
+      }
+
+      let transitionedQuote: any = null;
+      setQuotations((prev: any[]) => {
+        const next = prev.map((q: any) => {
           if (q.id === quoteId) {
             publishEvent(
               'QUOTE_STATUS_CHANGED',
@@ -355,46 +728,18 @@ export function useQuoteDraft({
               { quoteId, oldEstado: q.estado, nuevoEstado }
             );
 
-            if (nuevoEstado === 'Sold') {
-              setStock((prevStock: any) => {
-                const newStock = { ...prevStock };
-                const mainBodega = 'Bodega Principal';
-                if (newStock[mainBodega]) {
-                  newStock[mainBodega] = { ...newStock[mainBodega] };
-                  q.items.forEach((quoteItem: any) => {
-                    const sku = quoteItem.sku;
-                    if (newStock[mainBodega][sku] !== undefined) {
-                      const cantADescontar =
-                        quoteItem.cantidad_real !== undefined ? quoteItem.cantidad_real : quoteItem.cantidad;
-                      newStock[mainBodega][sku] = Math.max(0, newStock[mainBodega][sku] - cantADescontar);
-                    }
-                  });
-                }
-                return newStock;
-              });
-
-              const clientKey = (q.clientIdent || q.clientName).trim().toLowerCase();
-              q.items.forEach((item: any) => {
-                updateLastClientPrice(clientKey, item.sku, item.precio);
-              });
-
-              publishEvent(
-                'SALE_COMPLETED',
-                userRole,
-                `Cotización aprobada ${q.no} ha sido facturada (Venta Realizada) y se actualizó el stock`,
-                { quoteNo: q.no, clientName: q.clientName, total: q.total }
-              );
-            }
-
-            return { ...q, estado: nuevoEstado };
+            transitionedQuote = { ...q, estado: nuevoEstado };
+            return transitionedQuote;
           }
           return q;
-        })
-      );
+        });
+        void persistQuoteToTenantAndSupabase(activeTenantId, next, transitionedQuote);
+        return next;
+      });
 
       callbacks.onSuccess(nuevoEstado);
     },
-    [userRole, setQuotations, publishEvent, setStock, updateLastClientPrice]
+    [userRole, setQuotations, publishEvent, products, updateLastClientPrice]
   );
 
   return {

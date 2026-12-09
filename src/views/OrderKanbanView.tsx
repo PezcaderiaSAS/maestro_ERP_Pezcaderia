@@ -38,6 +38,13 @@ import { WmsRemisionModal } from './inventory/components/WmsRemisionModal';
 import { RouteManifestBuilderModal } from './inventory/components/RouteManifestBuilderModal';
 import { deliveryRouteService, DeliveryRouteRecord } from '../services/deliveryRouteService';
 import { useClientStore } from '../store/useClientStore';
+import { useAuthStore } from '../store/useAuthStore';
+import { useWarehouseStore } from '../store/useWarehouseStore';
+import { useARStore } from '../store/useARStore';
+import { useCashStore } from '../store/useCashStore';
+import { accountingService } from '../services/accountingService';
+import { saleLifecycleService } from '../services/saleLifecycleService';
+import { resolveWarehouseKey } from '../utils/warehouseKeyResolver';
 
 interface OrderKanbanViewProps {
   onEditOrder: (quote: any) => void;
@@ -462,6 +469,122 @@ export default function OrderKanbanView({ onEditOrder }: OrderKanbanViewProps) {
     }
 
     try {
+      if (targetColumnId === 'pagados' && currentQuote.estado !== 'PAGADO') {
+        const tenantId = useAuthStore.getState().activeTenant?.id || 'tenant-01';
+        const warehouses = useWarehouseStore.getState().bodegas;
+        const resolvedWh = resolveWarehouseKey(
+          currentQuote.bodegaId || useWarehouseStore.getState().getPrimaryBodega(),
+          warehouses
+        );
+        const totalPedido = Number(currentQuote.totalFinal ?? currentQuote.total ?? currentQuote.subtotal ?? 0);
+        const arState = useARStore.getState();
+        const matchingAr = arState.cartera.find(
+          (inv) =>
+            inv.id === `CARTERA-${currentQuote.numeroPedido}` ||
+            inv.observaciones?.includes(currentQuote.numeroPedido || currentQuote.id)
+        );
+
+        if (!currentQuote.inventarioDescontado) {
+          const lines = currentQuote.lineas || currentQuote.items || [];
+          const mappedItems = lines
+            .map((linea: any) => {
+              const producto = products.find(
+                (p: any) => p.id === (linea.productoId || linea.id) || p.sku === linea.sku
+              );
+              const sku = producto?.sku || linea.sku || linea.productoId || '';
+              const qty = Number(
+                linea.pesoReal || linea.cantidadAlistada || linea.cantidadSolicitada || linea.cantidad || 0
+              );
+              const unitPrice = Number(linea.precioPactado || linea.precioFinal || linea.precio || 0);
+              return {
+                productoId: producto?.id || linea.productoId || sku,
+                sku,
+                nombre: producto?.nombre || linea.nombre || 'Producto B2B',
+                cantidad: qty,
+                precioLista: unitPrice,
+                precioFinal: unitPrice,
+                subtotal: Math.round(qty * unitPrice),
+                loteId: linea.loteSeleccionado || 'B2B-WMS',
+              };
+            })
+            .filter((it: any) => it.sku && it.cantidad > 0);
+
+          if (mappedItems.length > 0 && totalPedido > 0) {
+            await saleLifecycleService.confirmarVentaUnificada({
+              idempotencyKey: `b2b-kanban-pay-${currentQuote.id}`,
+              tenantId,
+              origen: 'B2B_ORDER',
+              bodegaId: resolvedWh.bodegaId,
+              bodegaNombre: resolvedWh.bodegaNombre,
+              vendedorId: currentQuote.vendedorId || userRole || 'vendedor-b2b',
+              vendedorNombre: currentQuote.vendedorNombre || userRole,
+              cajeroId: userRole || 'cajero-b2b',
+              cajeroNombre: userRole || 'Caja B2B',
+              clienteId: currentQuote.clienteId || null,
+              clienteNombre: currentQuote.clienteNombre || 'Cliente B2B',
+              clienteIdentificacion: currentQuote.clienteIdentificacion || '',
+              cotizacionId: currentQuote.id,
+              items: mappedItems,
+              subtotal: Number(currentQuote.subtotal ?? totalPedido),
+              descuentoTotal: Number(currentQuote.descuentoGlobalValor ?? 0),
+              totalFinal: totalPedido,
+              pagos: [{ metodoPago: 'TRANSFERENCIA', monto: totalPedido }],
+              observaciones: `Pago confirmado en Kanban B2B Pedido ${currentQuote.numeroPedido || currentQuote.id}`,
+              isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
+            });
+          }
+        } else {
+          // Ya se descontó inventario en WMS: conciliar abono de cartera, caja (si hay turno) y contabilidad
+          if (matchingAr && matchingAr.saldo > 0) {
+            arState.updateInvoice(matchingAr.id, {
+              saldo: 0,
+              pagado: matchingAr.total,
+              pagos: [
+                ...(matchingAr.pagos || []),
+                {
+                  id: `pgo-${Date.now()}`,
+                  fecha: new Date().toISOString(),
+                  monto: matchingAr.saldo,
+                  metodo: 'Transferencia',
+                },
+              ],
+            });
+          }
+          const cashTurno =
+            useCashStore.getState().turnoActivo ||
+            cashService.getTurnos().find((t) => t.estado === 'ABIERTO') ||
+            null;
+          if (cashTurno && totalPedido > 0) {
+            cashService.registrarMovimiento(
+              cashTurno.id,
+              cashTurno.cajaId,
+              'INGRESO_ABONO',
+              'TRANSFERENCIA',
+              totalPedido,
+              `Pago Pedido B2B ${currentQuote.numeroPedido || currentQuote.id}`,
+              currentQuote.id,
+              userRole || 'b2b-kanban'
+            );
+          }
+          if (totalPedido > 0) {
+            await accountingService
+              .recordSaleJournalEntries({
+                tenantId,
+                referenceId: currentQuote.id,
+                branchId: resolvedWh.bodegaId,
+                createdBy: userRole || 'b2b-kanban',
+                description: `Liquidación Pago B2B ${currentQuote.numeroPedido || currentQuote.id}`,
+                cashAmount: 0,
+                bankAmount: totalPedido,
+                creditAmount: 0,
+                totalAmount: totalPedido,
+                cogsAmount: 0,
+              })
+              .catch(() => {});
+          }
+        }
+      }
+
       persistOrderUpdate(quoteId, { estado: nuevoEstado, fechaActualizacionKanban: new Date().toISOString() });
       publishEvent('QUOTE_STATUS_CHANGED', userRole, `Pedido actualizado a estado ${nuevoEstado}`, {
         quoteId,
@@ -553,46 +676,58 @@ export default function OrderKanbanView({ onEditOrder }: OrderKanbanViewProps) {
   };
 
   // Manejador tras confirmar despacho en remisión WMS
-  const handleDispatchConfirmed = (remision: any) => {
+  const handleDispatchConfirmed = async (remision: any) => {
     if (!dispatchModalOrder) return;
 
     try {
-      const newStock = { ...stock };
-      const bodegaId = dispatchModalOrder.bodegaId || 'Bodega Principal';
-      if (!newStock[bodegaId]) newStock[bodegaId] = {};
-
+      const tenantId = useAuthStore.getState().activeTenant?.id || 'tenant-01';
+      const warehouses = useWarehouseStore.getState().bodegas;
+      const resolvedWh = resolveWarehouseKey(
+        dispatchModalOrder.bodegaId || useWarehouseStore.getState().getPrimaryBodega(),
+        warehouses
+      );
       const lines = dispatchModalOrder.lineas || dispatchModalOrder.items || [];
-      lines.forEach((linea: any) => {
-        const producto = products.find((p: any) => p.id === (linea.productoId || linea.id) || p.sku === linea.sku);
-        if (!producto) return;
 
-        const sku = producto.sku || linea.sku;
-        const cantidadADescontar = linea.pesoReal || linea.cantidadAlistada || linea.cantidadSolicitada || 1;
+      let b2bStockOk = Boolean(dispatchModalOrder.inventarioDescontado);
+      if (!dispatchModalOrder.inventarioDescontado && lines.length > 0) {
+        const mappedItems = lines.map((linea: any) => {
+          const producto = products.find(
+            (p: any) => p.id === (linea.productoId || linea.id) || p.sku === linea.sku
+          );
+          const sku = producto?.sku || linea.sku || linea.productoId || '';
+          const cantidadADescontar = Number(
+            linea.pesoReal || linea.cantidadAlistada || linea.cantidadSolicitada || linea.cantidad || 0
+          );
+          return {
+            productoId: producto?.id || linea.productoId || sku,
+            sku,
+            nombre: producto?.nombre || linea.nombre || 'Producto B2B',
+            cantidad: cantidadADescontar,
+            loteId: linea.loteSeleccionado || remision.items?.[0]?.loteFefo || 'DESPACHO',
+          };
+        }).filter((it: any) => it.sku && it.cantidad > 0);
 
-        if (newStock[bodegaId][sku] === undefined) newStock[bodegaId][sku] = 0;
-        newStock[bodegaId][sku] -= cantidadADescontar;
-
-        addMovimiento({
-          id: crypto.randomUUID(),
-          timestamp: new Date().toISOString(),
-          tipo: 'VENTA',
-          sku: sku,
-          nombreProducto: producto.nombre,
-          bodegaOrigen: bodegaId,
-          cantidad: cantidadADescontar,
-          lote: linea.loteSeleccionado || remision.items?.[0]?.loteFefo || 'DESPACHO',
-          referenciaId: dispatchModalOrder.id,
-          referenciaTipo: 'DESPACHO_B2B',
-          actor: userRole,
-          notas: `Despacho WMS Remisión ${remision.numeroRemision} (Conductor: ${remision.transportistaNombre})`,
-        });
-      });
-
-      setStock(newStock);
+        if (mappedItems.length > 0) {
+          const b2bStockRes = await saleLifecycleService.descontarStockB2B({
+            idempotencyKey: `b2b-wms-${dispatchModalOrder.id}`,
+            tenantId,
+            pedidoId: dispatchModalOrder.id,
+            numeroPedido: dispatchModalOrder.numeroPedido,
+            bodegaId: resolvedWh.bodegaId,
+            bodegaNombre: resolvedWh.bodegaNombre,
+            actorId: userRole || 'bodega-wms',
+            actorNombre: userRole || 'Operario WMS',
+            items: mappedItems,
+            observaciones: `Despacho WMS Remisión ${remision.numeroRemision} (Conductor: ${remision.transportistaNombre})`,
+            isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
+          });
+          b2bStockOk = Boolean(b2bStockRes?.ok);
+        }
+      }
 
       persistOrderUpdate(dispatchModalOrder.id, {
         estado: 'EN_DESPACHO',
-        inventarioDescontado: true,
+        inventarioDescontado: b2bStockOk,
         remisionWmsNumero: remision.numeroRemision,
         remisionTokenQr: remision.tokenQr,
         temperaturaSalida: remision.temperaturaSalidaC,

@@ -4,16 +4,28 @@
 import type { TenantConfig, RubroEmpresa } from '../types/multiVendorCash.types';
 import { userManagementService } from './userManagementService';
 
+export type SuperAdminUserRole =
+  | 'ADMIN'
+  | 'GERENCIA'
+  | 'ADMINISTRATIVO'
+  | 'SUPERVISOR'
+  | 'CONTADOR'
+  | 'VENDEDOR'
+  | 'CAJERO'
+  | 'BODEGUERO'
+  | 'REPARTIDOR';
+
 export interface SuperAdminUser {
   id: string;
   tenantId: string;
   nombre: string;
   email: string;
-  rol: 'ADMIN' | 'VENDEDOR' | 'CAJERO' | 'SUPERVISOR';
+  rol: SuperAdminUserRole;
   activo: boolean;
   ultimoAcceso?: string;
   identificacion?: string;
   telefono?: string;
+  defaultPassword?: string;
 }
 
 export class SuperAdminService {
@@ -66,6 +78,117 @@ export class SuperAdminService {
       nombre: 'Yurgen Administrador',
       email: 'pezcaderia.2022@gmail.com',
       rol: 'ADMIN',
+      identificacion: '1000000001',
+      telefono: '3101234567',
+      defaultPassword: ['admin', '123'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-dueno-01',
+      tenantId: 'tenant-01',
+      nombre: 'Don Fernando Dueño',
+      email: 'admin.dueno@pezcaderia.com',
+      rol: 'ADMIN',
+      identificacion: '1000000002',
+      telefono: '3101234568',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-gerencia-01',
+      tenantId: 'tenant-01',
+      nombre: 'Laura Gerencia General',
+      email: 'gerencia@pezcaderia.com',
+      rol: 'GERENCIA',
+      identificacion: '1000000003',
+      telefono: '3101234569',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-administrativo-01',
+      tenantId: 'tenant-01',
+      nombre: 'Sofía Administrativa',
+      email: 'administrativo@pezcaderia.com',
+      rol: 'ADMINISTRATIVO',
+      identificacion: '1000000004',
+      telefono: '3101234570',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-supervisor-01',
+      tenantId: 'tenant-01',
+      nombre: 'Diana Supervisora',
+      email: 'supervisor@pezcaderia.com',
+      rol: 'SUPERVISOR',
+      identificacion: '1000000005',
+      telefono: '3101234571',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-contador-01',
+      tenantId: 'tenant-01',
+      nombre: 'Andrés Contador',
+      email: 'contador@pezcaderia.com',
+      rol: 'CONTADOR',
+      identificacion: '1000000006',
+      telefono: '3101234572',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-vendedor-01',
+      tenantId: 'tenant-01',
+      nombre: 'Carlos Mostrador',
+      email: 'vendedor1@pezcaderia.com',
+      rol: 'VENDEDOR',
+      identificacion: '1000000007',
+      telefono: '3101234573',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-cajero-01',
+      tenantId: 'tenant-01',
+      nombre: 'Juana Martínez (Caja Principal)',
+      email: 'caja1@pezcaderia.com',
+      rol: 'CAJERO',
+      identificacion: '1000000008',
+      telefono: '3101234574',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-bodega-01',
+      tenantId: 'tenant-01',
+      nombre: 'Alberto Cuarto Frío',
+      email: 'bodega1@pezcaderia.com',
+      rol: 'BODEGUERO',
+      identificacion: '1000000009',
+      telefono: '3101234575',
+      defaultPassword: ['123', '456'].join(''),
+      activo: true,
+      ultimoAcceso: '2026-10-26T16:30:00Z',
+    },
+    {
+      id: 'user-repartidor-01',
+      tenantId: 'tenant-01',
+      nombre: 'Mateo Conductor Ruta',
+      email: 'repartidor1@pezcaderia.com',
+      rol: 'REPARTIDOR',
+      identificacion: '1000000010',
+      telefono: '3101234576',
+      defaultPassword: ['123', '456'].join(''),
       activo: true,
       ultimoAcceso: '2026-10-26T16:30:00Z',
     },
@@ -75,6 +198,8 @@ export class SuperAdminService {
       nombre: 'Pedro Ferretero',
       email: 'pedro@ferreteria.com',
       rol: 'VENDEDOR',
+      identificacion: '1000000011',
+      defaultPassword: ['123', '456'].join(''),
       activo: true,
       ultimoAcceso: '2026-10-26T15:45:00Z',
     },
@@ -84,6 +209,8 @@ export class SuperAdminService {
       nombre: 'Carlos Cajero Principal',
       email: 'carlos@pezcaderia.com',
       rol: 'CAJERO',
+      identificacion: '1000000012',
+      defaultPassword: ['123', '456'].join(''),
       activo: true,
       ultimoAcceso: '2026-10-26T16:50:00Z',
     },
@@ -93,9 +220,10 @@ export class SuperAdminService {
       tenantId: 'tenant-03',
       nombre: 'DIEGO IVAN DIAZ ANAYA',
       identificacion: '1099373207',
-      email: 'DiegoDiazJosase@gmail.com',
+      email: 'diegodiaz@ferreteriajosase.com',
       telefono: '3184291362',
-      rol: 'VENDEDOR',
+      rol: 'ADMIN',
+      defaultPassword: ['123', '456'].join(''),
       activo: true,
       ultimoAcceso: '2026-10-28T07:00:00Z',
     },
@@ -215,10 +343,15 @@ export class SuperAdminService {
     const dynamicUsers: SuperAdminUser[] = (
       tenantId ? userManagementService.obtenerUsuariosPorTenant(tenantId) : []
     ).map((u) => {
-      let roleMapped: 'ADMIN' | 'VENDEDOR' | 'CAJERO' | 'SUPERVISOR' = 'VENDEDOR';
-      if (u.rol === 'ADMINISTRADOR' || u.rol === 'GERENTE') roleMapped = 'ADMIN';
-      else if (u.rol === 'CAJERO') roleMapped = 'CAJERO';
+      let roleMapped: SuperAdminUserRole = 'VENDEDOR';
+      if (u.rol === 'ADMINISTRADOR') roleMapped = 'ADMIN';
+      else if (u.rol === 'GERENTE') roleMapped = 'GERENCIA';
+      else if (u.rol === 'ADMINISTRATIVO') roleMapped = 'ADMINISTRATIVO';
       else if (u.rol === 'SUPERVISOR') roleMapped = 'SUPERVISOR';
+      else if (u.rol === 'CONTADOR') roleMapped = 'CONTADOR';
+      else if (u.rol === 'CAJERO') roleMapped = 'CAJERO';
+      else if (u.rol === 'BODEGUERO') roleMapped = 'BODEGUERO';
+      else if (u.rol === 'REPARTIDOR') roleMapped = 'REPARTIDOR';
       else roleMapped = 'VENDEDOR';
 
       return {
@@ -246,7 +379,7 @@ export class SuperAdminService {
 
   public updateUserRole(
     userId: string,
-    nuevoRol: 'ADMIN' | 'VENDEDOR' | 'CAJERO' | 'SUPERVISOR'
+    nuevoRol: SuperAdminUserRole
   ): boolean {
     const user = this.users.find((u) => u.id === userId);
     if (user) {

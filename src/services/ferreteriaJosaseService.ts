@@ -129,25 +129,31 @@ export class FerreteriaJosaseService {
     clientesCount: number;
     itemsCount: number;
     stockAsignado: number;
+    aborted?: boolean;
   }> {
-    if (this.inFlightApply) {
+    const startEpoch = useAuthStore.getState().tenantSwitchEpoch || 0;
+    if (this.inFlightApply && (this as any).lastApplyEpoch === startEpoch) {
       return this.inFlightApply;
     }
+    (this as any).lastApplyEpoch = startEpoch;
 
-    this.inFlightApply = (async () => {
+    const promise = (async () => {
       try {
         const data = await this.loadData();
 
-        // Seguridad multi-tenant: si el usuario cambió de tenant mientras cargaba, no pisar stores
-        const currentTenant = useAuthStore.getState().activeTenant;
+        // Seguridad multi-tenant y prevención de carreras (R3): abortar si cambió el epoch o el vertical
+        const authSnapshot = useAuthStore.getState();
+        const currentTenant = authSnapshot.activeTenant;
         if (
-          currentTenant &&
-          getTenantConfig(currentTenant.id, (currentTenant as any).rubro).vertical !== 'hardware'
+          (authSnapshot.tenantSwitchEpoch || 0) !== startEpoch ||
+          (currentTenant &&
+            getTenantConfig(currentTenant.id, (currentTenant as any).rubro).vertical !== 'hardware')
         ) {
           return {
-            clientesCount: data.clientes.length,
-            itemsCount: data.items.length,
+            clientesCount: 0,
+            itemsCount: 0,
             stockAsignado: 0,
+            aborted: true,
           };
         }
 
@@ -185,50 +191,57 @@ export class FerreteriaJosaseService {
           vigenciaDesde: new Date().toISOString(),
         }));
 
-        // 4. Aplicar Ítems, Catálogo y Stock atómicamente en useInventoryStore
-        const inventoryStore = useInventoryStore.getState();
+        // 4. Aplicar Ítems, Catálogo y Stock atómicamente en useInventoryStore (sin arrastrar stock de otro tenant)
+        const targetTenantId = currentTenant?.id || 'tenant-03';
         const stockJosase = data.stock[bodegaKey] || data.stock['bodega-josase-01'] || {};
-        const currentStock = {
-          ...inventoryStore.stock,
+        const josaseStock: Record<string, Record<string, number>> = {
           ...data.stock,
-          'Bodega Principal': { ...(inventoryStore.stock['Bodega Principal'] || {}), ...stockJosase },
-          'Bodega Secundaria': { ...(inventoryStore.stock['Bodega Secundaria'] || {}), ...stockJosase },
-          'b-1': { ...(inventoryStore.stock['b-1'] || {}), ...stockJosase },
-          'bodega-josase-01': stockJosase,
+          'Bodega Principal': { ...stockJosase },
+          'Bodega Secundaria': { ...stockJosase },
+          'b-1': { ...stockJosase },
+          'bodega-josase-01': { ...stockJosase },
         };
 
         useInventoryStore.setState({
           productsCatalog: enrichedItems,
           productPricings: pricings,
           products: enrichedItems as any,
-          stock: currentStock,
+          stock: josaseStock,
+          stockReserved: {},
         });
 
-        // 5. Almacenamiento seguro en LocalDb (muestra ligera sin provocar QuotaExceededError)
+        // 5. Almacenamiento seguro en LocalDb scoped por tenant (sin sobrescribir claves globales)
         try {
-          localDb.save('clientes', data.clientes.slice(0, 50));
-          localDb.save('productsCatalog', enrichedItems.slice(0, 50));
-          localDb.save('productPricings', pricings.slice(0, 50));
+          localDb.saveForTenant('clientes', targetTenantId, data.clientes.slice(0, 50));
+          localDb.saveForTenant('productsCatalog', targetTenantId, enrichedItems.slice(0, 50));
+          localDb.saveForTenant('productPricings', targetTenantId, pricings.slice(0, 50));
         } catch (quotaErr) {
           console.warn('LocalStorage saturado, continuando con IndexedDB como fuente primaria:', quotaErr);
         }
 
         // 6. Sincronización masiva en IndexedDB en background (sin bloquear el hilo de la UI)
-        this.applyToIndexedDb('tenant-03').catch((idbErr) => {
+        this.applyToIndexedDb(targetTenantId).catch((idbErr) => {
           console.warn('Advertencia en sincronización diferida de IndexedDB:', idbErr);
         });
+
+        useInventoryStore.getState().setSwitchingCatalog(false, null);
+        useAuthStore.setState({ isSwitchingCatalog: false });
 
         return {
           clientesCount: data.clientes.length,
           itemsCount: enrichedItems.length,
           stockAsignado: Object.keys(stockJosase).length,
+          aborted: false,
         };
       } finally {
-        this.inFlightApply = null;
+        if ((this as any).lastApplyEpoch === startEpoch) {
+          this.inFlightApply = null;
+        }
       }
     })();
 
-    return this.inFlightApply;
+    this.inFlightApply = promise;
+    return promise;
   }
 
   /**
@@ -301,27 +314,33 @@ export class FerreteriaJosaseService {
   public restorePezcaderiaStores(userRole = 'admin', targetTenantId = 'tenant-01'): Promise<{
     clientesCount: number;
     itemsCount: number;
+    aborted?: boolean;
   }> {
-    if (this.inFlightRestore) {
+    const startEpoch = useAuthStore.getState().tenantSwitchEpoch || 0;
+    if (this.inFlightRestore && (this as any).lastRestoreEpoch === startEpoch) {
       return this.inFlightRestore;
     }
+    (this as any).lastRestoreEpoch = startEpoch;
 
-    this.inFlightRestore = (async () => {
+    const promise = (async () => {
       try {
         const { INITIAL_PRODUCTS, INITIAL_CLIENTS, migrateProductsToCatalogAndPricing } = await import(
           '../data/appSeedData'
         );
         const { catalog, pricings } = migrateProductsToCatalogAndPricing(INITIAL_PRODUCTS, userRole);
 
-        // Seguridad multi-tenant: si el usuario cambió a vertical hardware mientras cargaba, no pisar stores
-        const currentTenant = useAuthStore.getState().activeTenant;
+        // Seguridad multi-tenant y prevención de carreras (R3): abortar si cambió el epoch o el vertical
+        const authSnapshot = useAuthStore.getState();
+        const currentTenant = authSnapshot.activeTenant;
         if (
-          currentTenant &&
-          getTenantConfig(currentTenant.id, (currentTenant as any).rubro).vertical === 'hardware'
+          (authSnapshot.tenantSwitchEpoch || 0) !== startEpoch ||
+          (currentTenant &&
+            getTenantConfig(currentTenant.id, (currentTenant as any).rubro).vertical === 'hardware')
         ) {
           return {
             clientesCount: 0,
             itemsCount: 0,
+            aborted: true,
           };
         }
 
@@ -421,16 +440,23 @@ export class FerreteriaJosaseService {
           console.warn('Advertencia guardando catálogo pesquero en localDb:', err);
         }
 
+        useInventoryStore.getState().setSwitchingCatalog(false, null);
+        useAuthStore.setState({ isSwitchingCatalog: false });
+
         return {
           clientesCount: cleanClients.length,
           itemsCount: catalog.length,
+          aborted: false,
         };
       } finally {
-        this.inFlightRestore = null;
+        if ((this as any).lastRestoreEpoch === startEpoch) {
+          this.inFlightRestore = null;
+        }
       }
     })();
 
-    return this.inFlightRestore;
+    this.inFlightRestore = promise;
+    return promise;
   }
 }
 

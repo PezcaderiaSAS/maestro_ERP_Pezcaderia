@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { DollarSign, FileText, ShoppingCart, Calculator, Sliders } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import Swal from 'sweetalert2';
@@ -6,7 +6,6 @@ import { usePricing } from '../hooks/usePricing';
 import { usePricingEngine } from '../hooks/usePricingEngine';
 import { useAppStore } from '../store/useAppStore';
 import { useAuthStore } from '../store/useAuthStore';
-import { useInventoryStore } from '../store/useInventoryStore';
 import { CatalogTab } from './pricing/components/CatalogTab';
 import { PricingTab } from './pricing/components/PricingTab';
 import { QuoteWizardStep1 } from './pricing/components/QuoteWizardStep1';

@@ -87,8 +87,9 @@ export function resolveEffectiveRole(
 ): EffectiveRole {
   const raw = (authRole || fallbackRole || 'vendedor').trim().toLowerCase();
   if (raw === 'bodega') return 'bodeguero';
-  if (raw === 'superadmin' || raw === 'administrador') return 'admin';
+  if (raw === 'superadmin' || raw === 'super_admin' || raw === 'administrador') return 'admin';
   if (raw === 'gerente') return 'gerencia';
+  if (raw === 'conductor') return 'repartidor';
   if (VALID_EFFECTIVE_ROLES.has(raw as EffectiveRole)) {
     return raw as EffectiveRole;
   }

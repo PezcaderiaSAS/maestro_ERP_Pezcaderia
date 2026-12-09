@@ -5,12 +5,20 @@ import { UserCheck, KeyRound, ArrowLeft, Delete, X, ShieldAlert, LogOut } from '
 import { useAppStore } from '../../store/useAppStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useEmployeeStore } from '../../store/useEmployeeStore';
+import { useMultiVendorPosStore } from '../../stores/useMultiVendorPosStore';
+import { useMostradorStore } from '../../store/useMostradorStore';
+import { useCashierKanbanStore } from '../../stores/useCashierKanbanStore';
+import { useDriverDeliveryPwaStore } from '../../store/useDriverDeliveryPwaStore';
+import { authService } from '../../services/authService';
+import { superAdminService } from '../../services/superAdminService';
 import {
   type ActiveUserSession,
   DEFAULT_INITIAL_SELLERS,
   mapRolAccesoToUserRole,
+  mapRolAccesoToRoleRbac,
   getInitials,
 } from '../../utils/roleMapper';
+import * as localDb from '../../services/localDb';
 
 interface UserSwitchModalProps {
   isOpen: boolean;
@@ -33,7 +41,9 @@ export const UserSwitchModal: React.FC<UserSwitchModalProps> = ({
   const [isError, setIsError] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
 
-  // Construir la lista de usuarios elegibles
+  const activeTenantId = useAuthStore((s) => s.activeTenant?.id || 'tenant-01');
+
+  // Construir la lista de usuarios elegibles conservando los 9 roles canónicos
   const availableUsers: ActiveUserSession[] = useMemo(() => {
     if (empleados && empleados.length > 0) {
       return empleados.map((emp) => ({
@@ -42,12 +52,40 @@ export const UserSwitchModal: React.FC<UserSwitchModalProps> = ({
         identificacion: emp.identificacion,
         cargo: emp.cargo || 'Colaborador',
         rol: mapRolAccesoToUserRole(emp.rolAcceso),
+        rolRbac: mapRolAccesoToRoleRbac(emp.rolAcceso),
         avatarColor: emp.avatarColor || 'from-indigo-600 to-blue-700',
         turnoIniciadoAt: new Date().toISOString(),
       }));
     }
-    return DEFAULT_INITIAL_SELLERS;
-  }, [empleados]);
+
+    const baseSellers: ActiveUserSession[] = DEFAULT_INITIAL_SELLERS.map((seller) => ({
+      ...seller,
+      rolRbac: seller.rolRbac || (seller.rol === 'bodega' ? 'bodeguero' : seller.rol),
+    }));
+
+    const seenNames = new Set(baseSellers.map((s) => s.nombre.toLowerCase()));
+    const seenRoles = new Set(baseSellers.map((s) => s.rolRbac));
+    const tenantUsers = superAdminService.getUsersByTenant(activeTenantId);
+
+    for (const u of tenantUsers) {
+      const rbac = mapRolAccesoToRoleRbac(u.rol);
+      if (seenNames.has(u.nombre.toLowerCase()) || seenRoles.has(rbac)) continue;
+      seenNames.add(u.nombre.toLowerCase());
+      seenRoles.add(rbac);
+      baseSellers.push({
+        empleadoId: u.id,
+        nombre: u.nombre,
+        identificacion: u.identificacion || u.id,
+        cargo: u.rol,
+        rol: mapRolAccesoToUserRole(u.rol),
+        rolRbac: rbac,
+        avatarColor: 'from-cyan-600 to-indigo-700',
+        turnoIniciadoAt: new Date().toISOString(),
+      });
+    }
+
+    return baseSellers;
+  }, [empleados, activeTenantId]);
 
   // Resetear estados al abrir/cerrar
   useEffect(() => {
@@ -72,24 +110,47 @@ export const UserSwitchModal: React.FC<UserSwitchModalProps> = ({
         const correctPin = empOriginal?.pinAcceso || '1234';
 
         if (nextPin === correctPin) {
+          // Limpiar estado transaccional de operador previo (carritos en curso / portal conductor)
+          try {
+            useMultiVendorPosStore.setState({ cartItems: [], descuentoGlobal: null });
+            useMostradorStore.setState({ lineas: [], descuento: 0, cobrandoAbierto: false });
+            useCashierKanbanStore.setState({
+              preventaSeleccionada: null,
+              focusedPrefacturaId: null,
+              isModalCobroOpen: false,
+            });
+            useDriverDeliveryPwaStore.getState().logout();
+          } catch {
+            // Ignorar si algún store aún no está montado
+          }
+
           // Éxito: fijar usuario activo en useAppStore
           setCurrentUser(selectedSeller);
 
-          // Sincronizar también useAuthStore para coherencia RBAC transversal
+          // Sincronizar también useAuthStore y authService conservando la identidad granular de los 9 roles
           const authState = useAuthStore.getState();
           if (authState.currentUser) {
+            const exactRbacRole = empOriginal
+              ? mapRolAccesoToRoleRbac(empOriginal.rolAcceso)
+              : selectedSeller.rolRbac ||
+                (selectedSeller.rol === 'bodega' ? 'bodeguero' : selectedSeller.rol);
+            const updatedAuthUser = {
+              ...authState.currentUser,
+              id: selectedSeller.empleadoId,
+              nombre: selectedSeller.nombre,
+              rol: exactRbacRole,
+            };
+            authService.setUsuarioActivo(updatedAuthUser);
             useAuthStore.setState({
-              currentUser: {
-                ...authState.currentUser,
-                id: selectedSeller.empleadoId,
-                nombre: selectedSeller.nombre,
-                rol: (selectedSeller.rol === 'vendedor'
-                  ? 'vendedor'
-                  : selectedSeller.rol === 'bodega'
-                  ? 'bodega'
-                  : 'admin') as any,
-              },
+              currentUser: updatedAuthUser,
             });
+            if (authState.status === 'authenticated') {
+              localDb.save('auth_session', {
+                currentUser: updatedAuthUser,
+                activeTenant: authState.activeTenant,
+                status: authState.status,
+              });
+            }
           }
 
           onClose();
@@ -98,7 +159,7 @@ export const UserSwitchModal: React.FC<UserSwitchModalProps> = ({
             position: 'top-end',
             icon: 'success',
             title: `Sesión iniciada: ${selectedSeller.nombre}`,
-            text: `Rol: ${selectedSeller.rol.toUpperCase()}`,
+            text: `Rol: ${(selectedSeller.rolRbac || selectedSeller.rol).toUpperCase()}`,
             showConfirmButton: false,
             timer: 2000,
             timerProgressBar: true,
@@ -208,7 +269,7 @@ export const UserSwitchModal: React.FC<UserSwitchModalProps> = ({
                       {user.nombre}
                     </span>
                     <span className="text-[11px] font-mono text-cyan-400 font-semibold uppercase mt-0.5">
-                      {user.rol}
+                      {user.rolRbac || user.rol}
                     </span>
                   </button>
                 );

@@ -3,11 +3,14 @@ import type { RoleRbac } from '../types/auth.types';
 
 export const SUPPORTED_RBAC_ROLES: RoleRbac[] = [
   'admin',
+  'gerencia',
+  'administrativo',
+  'supervisor',
+  'contador',
   'vendedor',
   'cajero',
   'bodeguero',
-  'supervisor',
-  'contador',
+  'repartidor',
 ];
 
 /**
@@ -166,7 +169,17 @@ export const UserCreationSchema = z.object({
     .min(7, 'El teléfono debe tener mínimo 7 dígitos')
     .max(20, 'El teléfono es demasiado largo'),
   rol: z.enum(
-    ['ADMINISTRADOR', 'VENDEDOR', 'CAJERO', 'BODEGUERO', 'SUPERVISOR', 'CONTADOR', 'GERENTE'],
+    [
+      'ADMINISTRADOR',
+      'VENDEDOR',
+      'CAJERO',
+      'BODEGUERO',
+      'SUPERVISOR',
+      'CONTADOR',
+      'GERENTE',
+      'ADMINISTRATIVO',
+      'REPARTIDOR',
+    ],
     { errorMap: () => ({ message: 'El rol especificado no es válido en el sistema' }) }
   ),
   permisosPersonalizados: z.record(z.string(), z.boolean()).optional().default({}),

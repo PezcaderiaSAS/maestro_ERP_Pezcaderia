@@ -42,8 +42,10 @@ const ROLES_DISPONIBLES: Array<UserCreationInput['rol']> = [
   'VENDEDOR',
   'CAJERO',
   'BODEGUERO',
+  'REPARTIDOR',
   'SUPERVISOR',
   'CONTADOR',
+  'ADMINISTRATIVO',
   'GERENTE',
   'ADMINISTRADOR',
 ];

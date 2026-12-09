@@ -93,6 +93,8 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
   const [isUserSwitchOpen, setIsUserSwitchOpen] = useState(false);
 
   const currentUser = useAppStore((s) => s.currentUser);
+  const authUser = useAuthStore((s) => s.currentUser);
+  const displayRole = authUser?.rol || currentUser?.rolRbac || currentUser?.rol || 'vendedor';
 
   const currentThemeConfig = THEMES_CONFIG.find((t) => t.id === theme) || THEMES_CONFIG[0];
   const breadcrumb = getRouteBreadcrumbs(currentView as AppRouteId);
@@ -314,27 +316,27 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
           aria-label={`Perfil de usuario: ${currentUser?.nombre || 'Usuario'}`}
           onClick={() => setIsUserSwitchOpen(true)}
           className="flex items-center gap-2 p-1 pl-1.5 pr-2.5 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 transition-all cursor-pointer shadow-xs active:scale-95 group shrink-0 whitespace-nowrap"
-          title={`Usuario activo: ${currentUser?.nombre || 'Desconocido'} (${currentUser?.rol || 'Sin Rol'}). Clic para cambiar de usuario.`}
+          title={`Usuario activo: ${currentUser?.nombre || authUser?.nombre || 'Desconocido'} (${displayRole}). Clic para cambiar de usuario.`}
         >
           <div
             data-testid="topbar-user-avatar"
             className={`w-7 h-7 rounded-full bg-gradient-to-tr ${currentUser?.avatarColor || 'from-indigo-600 to-blue-700'
               } text-white font-bold text-xs flex items-center justify-center ring-2 ring-white/20 shrink-0 shadow-sm group-hover:scale-105 transition-transform`}
           >
-            {getInitials(currentUser?.nombre || 'US')}
+            {getInitials(currentUser?.nombre || authUser?.nombre || 'US')}
           </div>
           <div className="hidden xl:flex flex-col text-left leading-none pr-1">
             <span
               data-testid="topbar-user-name"
               className="text-xs font-bold text-white truncate max-w-[76px]"
             >
-              {currentUser?.nombre ? currentUser.nombre.split(' ')[0] : 'Usuario'}
+              {(currentUser?.nombre || authUser?.nombre) ? (currentUser?.nombre || authUser?.nombre || '').split(' ')[0] : 'Usuario'}
             </span>
             <span
               data-testid="topbar-user-role"
               className="text-[10px] font-mono text-cyan-400 font-bold uppercase mt-0.5"
             >
-              {currentUser?.rol || 'vendedor'}
+              {displayRole}
             </span>
           </div>
         </button>

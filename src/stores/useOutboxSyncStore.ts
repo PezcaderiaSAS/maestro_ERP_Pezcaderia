@@ -5,6 +5,9 @@ import { create } from 'zustand';
 import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
 import { TenantIndexedDbService, tenantIndexedDb } from '../services/tenantIndexedDbService';
 import { NetworkConnectivityService } from '../services/networkConnectivityService';
+import { PosDraftService } from '../services/posDraftService';
+import { syncWorkerService, calcularBackoffMs } from '../workers/syncWorkerService';
+import type { EstadoPrefactura } from '../types/prefactura.types';
 import type {
   PreventaSync,
   OutboxTransaction,
@@ -13,6 +16,32 @@ import type {
 } from '../types/deltaSync.schema';
 import { generarIdempotencyKey } from '../types/deltaSync.schema';
 import type { PendingOrderComanda } from '../views/pos/components/PendingOrdersDrawer';
+
+export type EstadoPreventaLocal = EstadoPrefactura;
+
+export type PreventaLocalSync = PreventaSync;
+
+export function normalizePreventaLocalEstado(rawEstado?: string | null): EstadoPreventaLocal {
+  const upper = String(rawEstado || 'PENDIENTE_COBRO').trim().toUpperCase();
+  switch (upper) {
+    case 'PAGADO':
+    case 'COBRADO':
+    case 'PAGADA':
+      return 'PAGADA';
+    case 'ANULADO':
+    case 'ANULADA':
+      return 'ANULADA';
+    case 'EN_PROCESO':
+    case 'EN_COBRO':
+      return 'EN_COBRO';
+    case 'DESPACHADA':
+    case 'DESPACHADO':
+      return 'DESPACHADA';
+    case 'PENDIENTE_COBRO':
+    default:
+      return 'PENDIENTE_COBRO';
+  }
+}
 
 export interface ConflictoOccInput {
   outboxTransactionId: string;
@@ -35,13 +64,14 @@ interface OutboxSyncState {
   networkStatus: 'ONLINE' | 'OFFLINE' | 'DEGRADED';
   activeTransactions: OutboxTransaction[];
   dlqTransactions: OutboxTransaction[];
-  preventasLocales: PreventaSync[];
+  preventasLocales: PreventaLocalSync[];
   conflicts: SyncConflict[];
   isSyncing: boolean;
 
   // Acciones de Inicialización
   init: (tenantId: string, customDb?: TenantIndexedDbService) => Promise<void>;
   setTenantId: (tenantId: string) => void;
+  reset: () => void;
 
   // Flujo Multivendedor con Caja Única de Recaudo
   emitirPreventaVendedor: (
@@ -55,12 +85,16 @@ interface OutboxSyncState {
       | 'updatedAt'
       | 'estado'
     >
-  ) => Promise<{ ok: boolean; preventa?: PreventaSync; error?: string }>;
+  ) => Promise<{ ok: boolean; preventa?: PreventaLocalSync; error?: string }>;
   getComandasCajaUnica: () => PendingOrderComanda[];
   cobrarComandaCajaUnica: (
     prefacturaId: string,
     cobroData: { cajeroId: string; turnoCentralId?: string; metodoPago: string }
   ) => Promise<{ ok: boolean; error?: string }>;
+  reconciliarPreventaPagada: (
+    prefacturaIdOrCodigo: string,
+    cobroMeta?: { cajeroId?: string; turnoCentralId?: string; metodoPago?: string }
+  ) => Promise<void>;
 
   // Cola Outbox & Resiliencia
   encolarTransaccion: (
@@ -69,6 +103,12 @@ interface OutboxSyncState {
     payload: any,
     versionEntidad?: number
   ) => Promise<string>;
+  sincronizarPendientes: () => Promise<{
+    processed: number;
+    succeeded: number;
+    dlq: number;
+    retriable: number;
+  }>;
   marcarTransaccionSincronizada: (id: string) => Promise<void>;
   marcarTransaccionError: (id: string, error: string, fatal?: boolean) => Promise<void>;
   getTransaccionesActivas: () => OutboxTransaction[];
@@ -83,6 +123,49 @@ interface OutboxSyncState {
 
 let dbInstance: TenantIndexedDbService = tenantIndexedDb;
 let consecutivoCounter = 1000;
+let connectivityUnsubscribe: (() => void) | null = null;
+
+function getOutboxSeqKey(tenantId: string): string {
+  return `pezcaderia_outbox_pref_seq::${(tenantId || 'tenant-01').trim()}`;
+}
+
+function hydrateConsecutivoCounter(tenantId: string, preventas: PreventaLocalSync[]): void {
+  const year = new Date().getFullYear();
+  const seqRegex = new RegExp(`^PRE-${year}-(\\d+)$`);
+  let maxSeq = consecutivoCounter;
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(getOutboxSeqKey(tenantId));
+      if (raw) {
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed) && parsed > maxSeq) maxSeq = parsed;
+      }
+    }
+  } catch {
+    // Ignorar
+  }
+
+  for (const p of preventas) {
+    const m = p?.codigoPreventa?.match(seqRegex);
+    if (m) {
+      const seq = parseInt(m[1], 10);
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  }
+
+  consecutivoCounter = maxSeq;
+}
+
+function persistConsecutivoCounter(tenantId: string, value: number): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(getOutboxSeqKey(tenantId), String(value));
+    }
+  } catch {
+    // Ignorar
+  }
+}
 
 export const useOutboxSyncStore = create<OutboxSyncState>()(
   zustandConsoleMiddleware((set, get) => ({
@@ -104,16 +187,24 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
 
       set({ tenantId });
 
-      // Suscripción a cambios de conectividad
-      NetworkConnectivityService.subscribe((status) => {
+      // Suscripción única a cambios de conectividad
+      if (connectivityUnsubscribe) {
+        connectivityUnsubscribe();
+      }
+      connectivityUnsubscribe = NetworkConnectivityService.subscribe((status) => {
         set({ networkStatus: status.estado });
       });
 
       // Hidratar preventas locales y transacciones de outbox
       try {
-        const preventas = await dbInstance.getPreventasLocales();
+        const preventasRaw = await dbInstance.getPreventasLocales();
+        const preventas: PreventaLocalSync[] = preventasRaw.map((p) => ({
+          ...p,
+          estado: normalizePreventaLocalEstado(p.estado),
+        }));
         const allOutbox = await dbInstance.getAllOutboxTransactions();
         const conflicts = await dbInstance.getSyncConflicts();
+        hydrateConsecutivoCounter(tenantId, preventas);
 
         const activeTransactions = allOutbox.filter((t) => t.estado !== 'ERROR_FATAL_DATOS');
         const dlqTransactions = allOutbox.filter((t) => t.estado === 'ERROR_FATAL_DATOS');
@@ -133,6 +224,16 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
       set({ tenantId });
     },
 
+    reset: () => {
+      set({
+        activeTransactions: [],
+        dlqTransactions: [],
+        preventasLocales: [],
+        conflicts: [],
+        isSyncing: false,
+      });
+    },
+
     // ==========================================
     // FLUJO MULTIVENDEDOR CON CAJA ÚNICA (SPEC-041)
     // ==========================================
@@ -141,22 +242,25 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
       try {
         const { tenantId, preventasLocales } = get();
         const id = `pref-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+        const targetTenantId = data.tenantId || tenantId;
+        hydrateConsecutivoCounter(targetTenantId, preventasLocales);
         consecutivoCounter += 1;
+        persistConsecutivoCounter(targetTenantId, consecutivoCounter);
         const year = new Date().getFullYear();
         const codigoPreventa = `PRE-${year}-${String(consecutivoCounter).padStart(5, '0')}`;
         const now = new Date().toISOString();
 
         const idempotencyKey = await generarIdempotencyKey({
-          tenantId: data.tenantId || tenantId,
+          tenantId: targetTenantId,
           tipoOperacion: 'EMITIR_PREVENTA_MULTIVENDEDOR',
           entidadId: id,
           creadoEn: now,
         });
 
-        const nuevaPreventa: PreventaSync = {
+        const nuevaPreventa: PreventaLocalSync = {
           ...data,
           id,
-          tenantId: data.tenantId || tenantId,
+          tenantId: targetTenantId,
           codigoPreventa,
           estado: 'PENDIENTE_COBRO',
           version: 1,
@@ -190,7 +294,7 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
     getComandasCajaUnica: () => {
       const { preventasLocales } = get();
       return preventasLocales
-        .filter((p) => p.estado === 'PENDIENTE_COBRO')
+        .filter((p) => p.estado === 'PENDIENTE_COBRO' || p.estado === 'EN_COBRO')
         .map((p) => ({
           id: p.id,
           consecutivoTicket: p.codigoPreventa,
@@ -209,25 +313,32 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
     cobrarComandaCajaUnica: async (prefacturaId, cobroData) => {
       try {
         const { preventasLocales } = get();
-        const target = preventasLocales.find((p) => p.id === prefacturaId);
+        const target = preventasLocales.find(
+          (p) => p.id === prefacturaId || p.codigoPreventa === prefacturaId
+        );
         if (!target) {
           return { ok: false, error: 'Comanda no encontrada' };
         }
 
         const now = new Date().toISOString();
-
-        // 1. Marcar como pagada localmente en IndexedDB
-        await dbInstance.updatePreventaLocalEstado(prefacturaId, 'PAGADO', {
+        const updatedPreventa: PreventaLocalSync = {
+          ...target,
+          estado: 'PAGADA',
           cajeroId: cobroData.cajeroId,
           turnoCentralId: cobroData.turnoCentralId,
-        });
+          updatedAt: now,
+        };
+
+        // 1. Marcar como pagada localmente en IndexedDB
+        await dbInstance.upsertPreventaLocal(updatedPreventa);
 
         // 2. Encolar evento de cobro en Outbox
         await get().encolarTransaccion(
           'COBRAR_PREVENTA_CAJA_UNICA',
-          prefacturaId,
+          target.id,
           {
-            prefacturaId,
+            prefacturaId: target.id,
+            codigoPreventa: target.codigoPreventa,
             cajeroId: cobroData.cajeroId,
             turnoCentralId: cobroData.turnoCentralId,
             metodoPago: cobroData.metodoPago,
@@ -239,23 +350,52 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
 
         // 3. Actualizar estado reactivo en memoria
         const actualizadas = preventasLocales.map((p) =>
-          p.id === prefacturaId
-            ? {
-                ...p,
-                estado: 'PAGADO' as const,
-                cajeroId: cobroData.cajeroId,
-                turnoCentralId: cobroData.turnoCentralId,
-                updatedAt: now,
-              }
-            : p
+          p.id === target.id ? updatedPreventa : p
         );
 
         set({ preventasLocales: actualizadas });
+
+        // 4. Reconciliar borrador asociado si existía
+        await PosDraftService.resolveDraft(target.id, 'RECUPERADO', target.tenantId);
 
         return { ok: true };
       } catch (err: any) {
         return { ok: false, error: err?.message || 'Error procesando cobro en Caja Única' };
       }
+    },
+
+    reconciliarPreventaPagada: async (prefacturaIdOrCodigo: string, cobroMeta) => {
+      const { preventasLocales, tenantId } = get();
+      const now = new Date().toISOString();
+      let changed = false;
+
+      const updatedList: PreventaLocalSync[] = [];
+      for (const prev of preventasLocales) {
+        if (prev.id === prefacturaIdOrCodigo || prev.codigoPreventa === prefacturaIdOrCodigo) {
+          changed = true;
+          const nextPrev: PreventaLocalSync = {
+            ...prev,
+            estado: 'PAGADA',
+            cajeroId: cobroMeta?.cajeroId ?? prev.cajeroId,
+            turnoCentralId: cobroMeta?.turnoCentralId ?? prev.turnoCentralId,
+            updatedAt: now,
+          };
+          updatedList.push(nextPrev);
+          try {
+            await dbInstance.upsertPreventaLocal(nextPrev);
+          } catch {
+            // Ignorar si IDB no está inicializada en test unitario
+          }
+        } else {
+          updatedList.push(prev);
+        }
+      }
+
+      if (changed) {
+        set({ preventasLocales: updatedList });
+      }
+
+      await PosDraftService.resolveDraft(prefacturaIdOrCodigo, 'RECUPERADO', tenantId);
     },
 
     // ==========================================
@@ -290,9 +430,16 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
 
       // Guardar en IndexedDB
       await dbInstance.addOutboxTransaction({
+        id,
         tenantId,
+        idempotencyKey,
+        tipoOperacion,
         tipo: tipoOperacion as any,
+        entidadId,
+        versionEntidad,
         payload: { ...payload, idempotencyKey, versionEntidad },
+        estado: 'PENDIENTE',
+        creadoEn: now,
       });
 
       // Actualizar estado de cola activa
@@ -301,6 +448,52 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
       });
 
       return id;
+    },
+
+    sincronizarPendientes: async () => {
+      const { isSyncing, networkStatus, activeTransactions } = get();
+      if (isSyncing || networkStatus === 'OFFLINE') {
+        return { processed: 0, succeeded: 0, dlq: 0, retriable: 0 };
+      }
+
+      const nowMs = Date.now();
+      const ready = activeTransactions.filter((tx) => {
+        if (tx.estado !== 'PENDIENTE' && tx.estado !== 'ERROR_REINTENTO') return false;
+        if (!tx.proximoReintentoEn) return true;
+        return new Date(tx.proximoReintentoEn).getTime() <= nowMs;
+      });
+
+      if (ready.length === 0) {
+        return { processed: 0, succeeded: 0, dlq: 0, retriable: 0 };
+      }
+
+      set({ isSyncing: true });
+      try {
+        const result = await syncWorkerService.transmitBatch(ready);
+
+        for (const tx of result.succeeded) {
+          await get().marcarTransaccionSincronizada(tx.id);
+        }
+        for (const tx of result.dlqFatal) {
+          await get().marcarTransaccionError(tx.id, tx.ultimoError || 'Error fatal de datos', true);
+        }
+        for (const tx of result.retriable) {
+          await get().marcarTransaccionError(
+            tx.id,
+            tx.ultimoError || 'Error transitorio de sincronización',
+            tx.intentos >= tx.maxIntentos
+          );
+        }
+
+        return {
+          processed: ready.length,
+          succeeded: result.succeeded.length,
+          dlq: result.dlqFatal.length,
+          retriable: result.retriable.length,
+        };
+      } finally {
+        set({ isSyncing: false });
+      }
     },
 
     marcarTransaccionSincronizada: async (id: string) => {
@@ -322,6 +515,9 @@ export const useOutboxSyncStore = create<OutboxSyncState>()(
         estado: estadoFinal,
         intentos: target.intentos + 1,
         ultimoError: error,
+        ...(!fatal
+          ? { proximoReintentoEn: new Date(Date.now() + calcularBackoffMs(target.intentos)).toISOString() }
+          : {}),
       };
 
       await dbInstance.updateOutboxTransaction(id, updatedTx);

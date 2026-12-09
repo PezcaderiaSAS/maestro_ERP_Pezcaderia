@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Building2, User, ArrowRight, ArrowLeft, CheckCircle2, ShieldCheck, AlertCircle } from 'lucide-react';
 import { tenantOnboardingService } from '../../../services/tenantOnboardingService';
 import { userManagementService } from '../../../services/userManagementService';
+import { useAuthStore } from '../../../store/useAuthStore';
 
 interface TenantOnboardingWizardProps {
   onSuccess: (data: { tenantId: string; razonSocial: string; adminEmail: string }) => void;
@@ -88,8 +89,11 @@ export const TenantOnboardingWizard: React.FC<TenantOnboardingWizardProps> = ({
 
     setCargando(true);
     try {
-      // 1. Crear el Tenant con admin coordinado
+      const authUser = useAuthStore.getState().currentUser;
+
+      // 1. Crear el Tenant con admin coordinado (reutilizando authUser.id si está en needs_onboarding)
       const resTenant = await tenantOnboardingService.crearTenantConAdmin({
+        userId: authUser?.id,
         razonSocial: razonSocial.trim(),
         nit: nit.trim(),
         ciudad: ciudad.trim(),
@@ -108,34 +112,45 @@ export const TenantOnboardingWizard: React.FC<TenantOnboardingWizardProps> = ({
       }
 
       const tenantId = resTenant.tenant.id;
+      const cleanAdminEmail = adminEmail.trim().toLowerCase();
+      const isAlreadyAuthenticatedOwner =
+        Boolean(authUser?.id) && authUser?.email?.toLowerCase() === cleanAdminEmail;
 
-      // 2. Registrar al Administrador en el almacén de usuarios con contraseña provisional = cédula
-      await userManagementService.crearUsuario(tenantId, {
-        nombre: adminNombre.trim(),
-        identificacion: cleanId,
-        email: adminEmail.trim().toLowerCase(),
-        telefono: adminTelefono.trim(),
-        rol: 'ADMINISTRADOR',
-        permisosPersonalizados: {
-          'pos.access': true,
-          'pos.apply_discounts': true,
-          'pos.cancel_tickets': true,
-          'cash.access': true,
-          'cash.blind_audit': true,
-          'cash.expenses': true,
-          'inventory.view': true,
-          'inventory.view_costs': true,
-          'inventory.adjust': true,
-          'purchases.reception': true,
-          'admin.users_manage': true,
-          'admin.tenant_edit': true,
-        },
-      });
+      // 2. Registrar al Administrador en el almacén de usuarios si es un alta nueva desde LoginView
+      if (!isAlreadyAuthenticatedOwner) {
+        const resUser = await userManagementService.crearUsuario(tenantId, {
+          nombre: adminNombre.trim(),
+          identificacion: cleanId,
+          email: cleanAdminEmail,
+          telefono: adminTelefono.trim(),
+          rol: 'ADMINISTRADOR',
+          permisosPersonalizados: {
+            'pos.access': true,
+            'pos.apply_discounts': true,
+            'pos.cancel_tickets': true,
+            'cash.access': true,
+            'cash.blind_audit': true,
+            'cash.expenses': true,
+            'inventory.view': true,
+            'inventory.view_costs': true,
+            'inventory.adjust': true,
+            'purchases.reception': true,
+            'admin.users_manage': true,
+            'admin.tenant_edit': true,
+          },
+        });
+
+        if (!resUser.ok) {
+          setErrorGlobal(resUser.error || 'Error al registrar el usuario administrador');
+          setCargando(false);
+          return;
+        }
+      }
 
       onSuccess({
         tenantId,
         razonSocial: resTenant.tenant.razonSocial,
-        adminEmail: adminEmail.trim().toLowerCase(),
+        adminEmail: cleanAdminEmail,
       });
     } catch (err: any) {
       setErrorGlobal(err.message || 'Error de conexión al aprovisionar la empresa');

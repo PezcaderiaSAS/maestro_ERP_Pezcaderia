@@ -36,6 +36,8 @@ export const DirectCashierCheckoutPanel: React.FC<DirectCashierCheckoutPanelProp
   const [metodoPago, setMetodoPago] = useState<'EFECTIVO' | 'DATAFONO' | 'TRANSFERENCIA'>('EFECTIVO');
   const [montoRecibido, setMontoRecibido] = useState<number>(totalFinal);
   const [inputEfectivo, setInputEfectivo] = useState<string>(totalFinal > 0 ? String(totalFinal) : '');
+  const [internalSubmitting, setInternalSubmitting] = useState(false);
+  const isBusy = isProcessing || internalSubmitting;
 
   // Sincronizar monto recibido cuando cambia el total
   useEffect(() => {
@@ -63,17 +65,17 @@ export const DirectCashierCheckoutPanel: React.FC<DirectCashierCheckoutPanelProp
       } else if (e.key === 'F3') {
         e.preventDefault();
         setMetodoPago('TRANSFERENCIA');
-      } else if ((e.key === 'F10' || (e.key === 'Enter' && !isInput)) && totalFinal > 0 && !isProcessing) {
+      } else if ((e.key === 'F10' || (e.key === 'Enter' && !isInput)) && totalFinal > 0 && !isBusy) {
         if (!document.querySelector('.swal2-container')) {
           e.preventDefault();
-          handleCobrar();
+          void handleCobrar();
         }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [metodoPago, montoRecibido, totalFinal, isProcessing]);
+  }, [metodoPago, montoRecibido, totalFinal, isBusy]);
 
   const vueltas = Math.max(0, (montoRecibido || 0) - totalFinal);
   const esFaltante = (montoRecibido || 0) < totalFinal;
@@ -94,15 +96,20 @@ export const DirectCashierCheckoutPanel: React.FC<DirectCashierCheckoutPanelProp
     setMontoRecibido(Number(val) || 0);
   };
 
-  const handleCobrar = () => {
-    if (totalFinal <= 0 || isProcessing) return;
+  const handleCobrar = async () => {
+    if (totalFinal <= 0 || isBusy) return;
     if (metodoPago === 'EFECTIVO' && esFaltante) return;
 
-    onProcesarPago({
-      metodo: metodoPago,
-      montoRecibido: metodoPago === 'EFECTIVO' ? (montoRecibido || totalFinal) : totalFinal,
-      vueltas: metodoPago === 'EFECTIVO' ? vueltas : 0,
-    });
+    setInternalSubmitting(true);
+    try {
+      await onProcesarPago({
+        metodo: metodoPago,
+        montoRecibido: metodoPago === 'EFECTIVO' ? (montoRecibido || totalFinal) : totalFinal,
+        vueltas: metodoPago === 'EFECTIVO' ? vueltas : 0,
+      });
+    } finally {
+      setInternalSubmitting(false);
+    }
   };
 
   const itemsCount = lineas.reduce((acc, l) => acc + (Number(l.cantidad) || 1), 0);
@@ -343,16 +350,16 @@ export const DirectCashierCheckoutPanel: React.FC<DirectCashierCheckoutPanelProp
         <button
           type="button"
           data-testid="btn-cobrar-imprimir"
-          disabled={totalFinal <= 0 || isProcessing || (metodoPago === 'EFECTIVO' && esFaltante)}
-          onClick={handleCobrar}
+          disabled={totalFinal <= 0 || isBusy || (metodoPago === 'EFECTIVO' && esFaltante)}
+          onClick={() => void handleCobrar()}
           className={`w-full min-h-[54px] sm:min-h-[58px] p-3 rounded-2xl font-black text-sm sm:text-base flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer shadow-xl ${
-            totalFinal > 0 && !isProcessing && (!esFaltante || metodoPago !== 'EFECTIVO')
+            totalFinal > 0 && !isBusy && (!esFaltante || metodoPago !== 'EFECTIVO')
               ? 'bg-gradient-to-r from-emerald-600 via-emerald-500 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-emerald-950/50'
               : 'bg-white/5 text-slate-500 cursor-not-allowed border border-white/5'
           }`}
         >
-          <Printer size={20} className={isProcessing ? 'animate-bounce' : ''} />
-          <span>{isProcessing ? 'PROCESANDO COBRO...' : 'COBRAR E IMPRIMIR TIRILLA'}</span>
+          <Printer size={20} className={isBusy ? 'animate-bounce' : ''} />
+          <span>{isBusy ? 'PROCESANDO COBRO...' : 'COBRAR E IMPRIMIR TIRILLA'}</span>
           <kbd className="px-1.5 py-0.5 rounded bg-black/40 border border-white/20 text-emerald-200 text-xs font-mono ml-1">
             F10
           </kbd>

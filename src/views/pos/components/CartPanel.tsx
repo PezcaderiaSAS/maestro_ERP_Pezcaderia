@@ -15,6 +15,7 @@ import { POSSecondaryActionsModal } from './POSSecondaryActionsModal';
 import { GlassCard } from '../../../components/layout/components/GlassCard';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { useAppStore } from '../../../store/useAppStore';
+import { resolveWarehouseStockBucket } from '../../../utils/warehouseKeyResolver';
 import { PosButton } from './PosButton';
 import Swal from 'sweetalert2';
 
@@ -201,8 +202,8 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(({
 
   // Helpers para resolver datos por fila dentro del .map()
   const getStockDisponible = (sku: string): number => {
-    const targetWarehouseKey = stock[bodegaActivaId] ? bodegaActivaId : bodegaActivaNombre;
-    return stock[targetWarehouseKey]?.[sku] || 0;
+    const { bucket } = resolveWarehouseStockBucket(stock, bodegaActivaId || bodegaActivaNombre);
+    return bucket[sku] || 0;
   };
 
   const getLastClientPrice = (sku: string): number | undefined => {
@@ -892,13 +893,24 @@ export const CartPanel: React.FC<CartPanelProps> = React.memo(({
         saldoEfectivoGaveta={saldoEfectivoGaveta}
         onClose={() => setPaymentDrawerOpen(false)}
         onConfirmPayment={async (payload) => {
-          await onPagar(
+          const cashPagos = payload.pagos.filter((p) => p.metodo === 'EFECTIVO');
+          const efectivoSoloEfectivo =
+            cashPagos.length > 0
+              ? cashPagos.reduce((sum, p) => sum + Number(p.recibido ?? p.monto ?? 0), 0)
+              : undefined;
+          const res = await onPagar(
             payload.pagos.map((p) => ({
               metodo: p.metodo as any,
               monto: p.monto,
             })),
-            { requiereFacturaElectronica: payload.requiereFacturaElectronica }
+            {
+              requiereFacturaElectronica: payload.requiereFacturaElectronica,
+              efectivoRecibido: efectivoSoloEfectivo,
+            } as any
           );
+          if ((res as any) === false) {
+            throw new Error('PAYMENT_ABORTED');
+          }
           setPaymentDrawerOpen(false);
         }}
       />

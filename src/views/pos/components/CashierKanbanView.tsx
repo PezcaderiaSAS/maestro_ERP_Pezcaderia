@@ -30,7 +30,12 @@ import {
 import type { Prefactura, EstadoPrefactura, MetodoPagoPrefactura } from '../../../types/prefactura.types';
 import { useCashierKanbanStore } from '../../../stores/useCashierKanbanStore';
 import { useAuthStore } from '../../../store/useAuthStore';
-import { useARStore } from '../../../store/useARStore';
+import { useCashStore } from '../../../store/useCashStore';
+import { useWarehouseStore } from '../../../store/useWarehouseStore';
+import { cashService } from '../../../services/cashService';
+import { prefacturaService } from '../../../services/prefacturaService';
+import { saleLifecycleService } from '../../../services/saleLifecycleService';
+import { resolveWarehouseKey } from '../../../utils/warehouseKeyResolver';
 import Swal from 'sweetalert2';
 import { QuickPaymentMixedModal } from './QuickPaymentMixedModal';
 import { CashierSupermarketTerminal, type SupermarketOrder } from './CashierSupermarketTerminal';
@@ -92,7 +97,6 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
   const cerrarModalCobro = useCashierKanbanStore((s) => s.cerrarModalCobro);
   const moverPreventaAColumna = useCashierKanbanStore((s) => s.moverPreventaAColumna);
   const anularPreventa = useCashierKanbanStore((s) => s.anularPreventa);
-  const procesarCobro = useCashierKanbanStore((s) => s.procesarCobro);
 
   const [metodoSeleccionado, setMetodoSeleccionado] = useState<MetodoPagoPrefactura>('EFECTIVO');
   const [efectivoRecibido, setEfectivoRecibido] = useState<number>(0);
@@ -381,7 +385,14 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
     } else if (destino === 'PENDIENTE_COBRO') {
       await moverPreventaAColumna(tenantId, id, 'PENDIENTE_COBRO', cajeroId);
     } else if (destino === 'PAGADA' || destino === 'DESPACHADA') {
-      await moverPreventaAColumna(tenantId, id, 'PAGADA', cajeroId);
+      const targetPref =
+        preventas.find((p) => p.id === id) ||
+        prefacturaService.obtenerPrefacturaPorCodigoOId(tenantId, id);
+      if (targetPref && !ESTADOS_PAGADAS.includes(targetPref.estado) && targetPref.estado !== 'ANULADA') {
+        iniciarCobro(targetPref);
+      } else if (targetPref && targetPref.estado === 'PAGADA' && destino === 'DESPACHADA') {
+        await moverPreventaAColumna(tenantId, id, 'DESPACHADA', cajeroId);
+      }
     }
     setDraggedCardId(null);
   };
@@ -476,44 +487,82 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
   const handleConfirmarRecaudoMixto = async (payload: MixedPaymentPayload) => {
     if (!preventaSeleccionada) return;
 
-    const pagosMapped: PagoCobroInput[] = payload.pagos.map((p) => ({
-      metodoPago: (p.metodo === 'TARJETA' ? 'DATAFONO' : p.metodo) as MetodoPagoPrefactura,
-      monto: p.monto,
-      referenciaComprobante: p.referencia || undefined,
-    }));
-
     const pagoEfectivo = payload.pagos.find((p) => p.metodo === 'EFECTIVO');
     const pagoCredito = payload.pagos.find((p) => p.metodo === 'CREDITO');
 
-    const ok = await procesarCobro({
-      prefacturaId: preventaSeleccionada.id,
+    const cashState = useCashStore.getState();
+    const realTurno =
+      (cashState.turnoActivo && cashState.turnoActivo.estado === 'ABIERTO'
+        ? cashState.turnoActivo
+        : null) ||
+      cashService.getTurnos().find((t) => t.estado === 'ABIERTO') ||
+      null;
+
+    const whState = useWarehouseStore.getState();
+    const resolvedWh = resolveWarehouseKey(
+      (preventaSeleccionada as any).bodegaId ||
+        (preventaSeleccionada as any).bodegaNombre ||
+        whState.getPrimaryBodega(),
+      whState.bodegas
+    );
+
+    const itemsFuente =
+      payload.items && payload.items.length > 0
+        ? payload.items
+        : preventaSeleccionada.items || [];
+
+    const res = await saleLifecycleService.confirmarVentaUnificada({
+      idempotencyKey: `kanban-${preventaSeleccionada.id}`,
       tenantId,
+      origen: 'CAJA_KANBAN',
+      bodegaId: resolvedWh.bodegaId,
+      bodegaNombre: resolvedWh.bodegaNombre,
+      cajaId: realTurno?.cajaId,
+      turnoId: realTurno?.id,
+      terminalId: preventaSeleccionada.terminalId,
+      vendedorId: preventaSeleccionada.vendedorId,
+      vendedorNombre: preventaSeleccionada.vendedorNombre,
       cajeroId,
-      turnoId: 'turno-caja-principal',
-      montoTotal: payload.totalVenta,
-      pagos: pagosMapped,
-      plazoDias: pagoCredito?.plazoDias,
-      fechaLimite: pagoCredito?.fechaVencimiento,
+      cajeroNombre: currentUser?.nombre || appUser?.nombre || 'Cajero',
+      clienteId: preventaSeleccionada.clienteDocumento || null,
+      clienteNombre: preventaSeleccionada.clienteNombre || 'Consumidor Final',
+      clienteIdentificacion: preventaSeleccionada.clienteDocumento || '00000000',
+      prefacturaId: preventaSeleccionada.id,
+      items: itemsFuente.map((item: any) => {
+        const originalItem = (preventaSeleccionada.items || []).find(
+          (pi) => pi.productoId === item.productoId || pi.sku === item.sku
+        );
+        const qty = Number(item.cantidad) || 0;
+        const unitFinal = Number(item.precioUnitario ?? item.precioFinal ?? item.precioLista) || 0;
+        const unitLista = Number(item.precioLista ?? originalItem?.precioLista ?? unitFinal) || 0;
+        return {
+          productoId: item.productoId,
+          sku: item.sku || originalItem?.sku || item.productoId,
+          nombre: item.nombre,
+          cantidad: qty,
+          precioLista: unitLista,
+          descuentoPct: Number(item.descuentoPct ?? originalItem?.descuentoPct) || 0,
+          precioFinal: unitFinal,
+          subtotal: Number(item.subtotal ?? Math.round(qty * unitFinal)) || 0,
+        };
+      }),
+      subtotal: preventaSeleccionada.subtotal || payload.totalVenta,
+      descuentoTotal: preventaSeleccionada.descuentoTotal || 0,
+      totalFinal: payload.totalVenta,
+      pagos: payload.pagos.map((p) => ({
+        metodoPago: (p.metodo === 'TARJETA' ? 'DATAFONO' : p.metodo) as any,
+        monto: p.monto,
+        referenciaComprobante: p.referencia || undefined,
+      })),
       efectivoRecibido: pagoEfectivo?.efectivoRecibido,
-      cambioEntregado: pagoEfectivo?.vueltas,
+      plazoDias: pagoCredito?.plazoDias,
+      fechaVencimiento: pagoCredito?.fechaVencimiento,
+      isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
     });
 
-    if (ok) {
-      if (pagoCredito) {
-        useARStore.getState().addInvoice({
-          id: `CARTERA-${preventaSeleccionada.codigoPreventa || preventaSeleccionada.id}`,
-          clienteId: preventaSeleccionada.clienteDocumento || 'c-generico',
-          clienteNombre: preventaSeleccionada.clienteNombre || 'Consumidor Final',
-          clienteIdentificacion: preventaSeleccionada.clienteDocumento || '00000000',
-          fecha: new Date().toISOString(),
-          fechaVencimiento: pagoCredito.fechaVencimiento || new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0],
-          observaciones: `Venta a crédito (${pagoCredito.plazoDias || 30} días) · Preventa ${preventaSeleccionada.codigoPreventa}`,
-          total: pagoCredito.monto,
-          saldo: pagoCredito.monto,
-          pagado: 0,
-          pagos: [],
-        });
-      }
+    if (res.ok) {
+      cerrarModalCobro();
+      await cargarPreventas(tenantId);
 
       Swal.fire({
         icon: 'success',
@@ -522,10 +571,10 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
           <p><strong>Preventa:</strong> ${preventaSeleccionada.codigoPreventa}</p>
           <p><strong>Cliente:</strong> ${preventaSeleccionada.clienteNombre || 'Consumidor Final'}</p>
           <p><strong>Total Recaudado:</strong> $${payload.totalVenta.toLocaleString('es-CO')}</p>
-          ${pagoEfectivo && (pagoEfectivo.vueltas || 0) > 0 ? `
+          ${pagoEfectivo && (res.cambioEntregado || pagoEfectivo.vueltas || 0) > 0 ? `
             <div class="p-2.5 bg-emerald-950/60 border border-emerald-500/40 rounded-xl text-emerald-300 text-center">
               <span class="text-[10px] uppercase font-bold block">Entregar Cambio:</span>
-              <span class="text-xl font-black font-mono">$${(pagoEfectivo.vueltas || 0).toLocaleString('es-CO')}</span>
+              <span class="text-xl font-black font-mono">$${(res.cambioEntregado || pagoEfectivo.vueltas || 0).toLocaleString('es-CO')}</span>
             </div>` : ''}
           ${pagoCredito ? `
             <p class="text-cyan-400 font-bold">Saldo a crédito registrado en Cartera ($${pagoCredito.monto.toLocaleString('es-CO')})</p>` : ''}
@@ -535,22 +584,32 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
         timer: 3000,
         showConfirmButton: false,
       });
+    } else {
+      Swal.fire({
+        icon: 'error',
+        title: 'No se pudo procesar el cobro',
+        text: res.error || 'Error al registrar el cobro unificado en caja.',
+        background: '#0F172A',
+        color: '#F8FAFC',
+      });
     }
   };
 
-  // Mapeo a formato de orden para la terminal de supermercado (SPEC-047)
+  // Mapeo a formato de orden para la terminal de supermercado (SPEC-047) — solo preventas activas por cobrar
   const supermarketOrders: SupermarketOrder[] = useMemo(() => {
-    return preventasFiltradas.map((p) => ({
-      id: p.id,
-      consecutivoTicket: p.codigoPreventa || `T-${p.id.slice(-4)}`,
-      clienteNombre: p.clienteNombre,
-      vendedorNombre: p.vendedorNombre,
-      montoTotal: p.total,
-      itemsCount: p.items?.length || 0,
-      createdAt: p.createdAt,
-      estado: p.estado,
-      terminalId: p.terminalId,
-    }));
+    return preventasFiltradas
+      .filter((p) => !ESTADOS_PAGADAS.includes(p.estado) && p.estado !== 'ANULADA')
+      .map((p) => ({
+        id: p.id,
+        consecutivoTicket: p.codigoPreventa || `T-${p.id.slice(-4)}`,
+        clienteNombre: p.clienteNombre,
+        vendedorNombre: p.vendedorNombre,
+        montoTotal: p.total,
+        itemsCount: p.items?.length || 0,
+        createdAt: p.createdAt,
+        estado: p.estado,
+        terminalId: p.terminalId,
+      }));
   }, [preventasFiltradas]);
 
   const handleOpenSupermarketPayment = (order: SupermarketOrder, method: string = 'MIXTO') => {
@@ -573,36 +632,78 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
 
   const handleConfirmSplitPayment = async (payload: SplitPaymentPayload) => {
     try {
-      const pagosCobro: PagoCobroInput[] = payload.lineas.map((l) => ({
-        metodoPago: (l.metodo === 'TARJETA' ? 'DATAFONO' : l.metodo) as MetodoPagoPrefactura,
-        monto: l.monto,
-        referenciaComprobante: l.referencia,
-      }));
-
       const totalEfectivoRecibido = payload.lineas.reduce((acc, l) => acc + (l.efectivoRecibido || 0), 0);
+      const targetPrefactura =
+        preventas.find((p) => p.id === payload.orderId) ||
+        prefacturaService.obtenerPrefacturaPorCodigoOId(tenantId, payload.orderId);
 
-      const ok = await procesarCobro({
+      const cashState = useCashStore.getState();
+      const realTurno =
+        (cashState.turnoActivo && cashState.turnoActivo.estado === 'ABIERTO'
+          ? cashState.turnoActivo
+          : null) ||
+        cashService.getTurnos().find((t) => t.estado === 'ABIERTO') ||
+        null;
+
+      const whState = useWarehouseStore.getState();
+      const resolvedWh = resolveWarehouseKey(
+        (targetPrefactura as any)?.bodegaId ||
+          (targetPrefactura as any)?.bodegaNombre ||
+          whState.getPrimaryBodega(),
+        whState.bodegas
+      );
+
+      const res = await saleLifecycleService.confirmarVentaUnificada({
+        idempotencyKey: `supermarket-${payload.orderId}`,
         tenantId,
-        prefacturaId: payload.orderId,
+        origen: 'SUPERMARKET_TERMINAL',
+        bodegaId: resolvedWh.bodegaId,
+        bodegaNombre: resolvedWh.bodegaNombre,
+        cajaId: realTurno?.cajaId,
+        turnoId: realTurno?.id,
+        terminalId: targetPrefactura?.terminalId,
+        vendedorId: targetPrefactura?.vendedorId || cajeroId,
+        vendedorNombre: targetPrefactura?.vendedorNombre || 'Vendedor',
         cajeroId,
-        turnoId: 'TURNO-ACTUAL',
-        montoTotal: payload.montoTotal,
-        pagos: pagosCobro,
+        cajeroNombre: currentUser?.nombre || appUser?.nombre || 'Cajero',
+        clienteId: targetPrefactura?.clienteDocumento || null,
+        clienteNombre: targetPrefactura?.clienteNombre || 'Consumidor Final',
+        clienteIdentificacion: targetPrefactura?.clienteDocumento || '00000000',
+        prefacturaId: targetPrefactura?.id || payload.orderId,
+        items: (targetPrefactura?.items || []).map((item) => ({
+          productoId: item.productoId,
+          sku: item.sku || item.productoId,
+          nombre: item.nombre,
+          cantidad: Number(item.cantidad) || 0,
+          precioLista: Number(item.precioLista ?? item.precioFinal) || 0,
+          descuentoPct: Number(item.descuentoPct) || 0,
+          precioFinal: Number(item.precioFinal ?? item.precioLista) || 0,
+          subtotal: Number(item.subtotal) || 0,
+        })),
+        subtotal: targetPrefactura?.subtotal || payload.montoTotal,
+        descuentoTotal: targetPrefactura?.descuentoTotal || 0,
+        totalFinal: payload.montoTotal,
+        pagos: payload.lineas.map((l) => ({
+          metodoPago: (l.metodo === 'TARJETA' ? 'DATAFONO' : l.metodo) as any,
+          monto: l.monto,
+          referenciaComprobante: l.referencia,
+        })),
         efectivoRecibido: totalEfectivoRecibido > 0 ? totalEfectivoRecibido : undefined,
-        cambioEntregado: payload.vueltoTotal,
+        isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
       });
 
-      if (!ok) {
+      if (!res.ok) {
         Swal.fire({
           icon: 'error',
           title: 'Error al Cobrar',
-          text: 'No se pudo procesar el cobro fraccionado.',
+          text: res.error || 'No se pudo procesar el cobro fraccionado.',
           background: '#0F172A',
           color: '#F8FAFC',
         });
         return;
       }
 
+      await cargarPreventas(tenantId);
       setIsSplitPaymentOpen(false);
       setSelectedSupermarketOrder(null);
 
@@ -613,10 +714,10 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
           <div class="text-left text-sm font-sans space-y-1">
             <p><strong>Comanda:</strong> ${payload.orderId}</p>
             <p><strong>Total Recaudado:</strong> $${payload.montoTotal.toLocaleString('es-CO')}</p>
-            ${payload.vueltoTotal > 0 ? `
+            ${(res.cambioEntregado || payload.vueltoTotal) > 0 ? `
               <div class="p-2.5 bg-emerald-950/60 border border-emerald-500/40 rounded-xl text-emerald-300 text-center mt-2">
                 <span class="text-[10px] uppercase font-bold block">Entregar Cambio:</span>
-                <span class="text-xl font-black font-mono">$${payload.vueltoTotal.toLocaleString('es-CO')}</span>
+                <span class="text-xl font-black font-mono">$${(res.cambioEntregado || payload.vueltoTotal).toLocaleString('es-CO')}</span>
               </div>` : ''}
           </div>`,
         background: '#0F172A',
@@ -784,6 +885,12 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
               orders={supermarketOrders}
               onSelectOrder={(ord) => setSelectedSupermarketOrder(ord)}
               onOpenPayment={(ord, method) => handleOpenSupermarketPayment(ord, method)}
+              onVoidOrder={(ord) => {
+                const target = preventas.find((p) => p.id === ord.id);
+                if (target) {
+                  void handleAnularPreventa(target);
+                }
+              }}
             />
           </div>
         </div>
@@ -1273,6 +1380,7 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
       <SplitPaymentModal
         isOpen={isSplitPaymentOpen}
         order={selectedSupermarketOrder}
+        initialMethod={selectedSupermarketMethod}
         onClose={() => {
           setIsSplitPaymentOpen(false);
           setSelectedSupermarketOrder(null);

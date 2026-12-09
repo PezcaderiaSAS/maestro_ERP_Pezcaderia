@@ -32,6 +32,7 @@ import Swal from 'sweetalert2';
 
 import { useB2BCustomerPortal } from '../../../hooks/useB2BCustomerPortal';
 import { useB2BCart } from '../../../hooks/useB2BCart';
+import { b2bCustomerPortalService } from '../../../services/b2bCustomerPortalService';
 import {
   B2BClientHeaderBar,
   B2BCreditCardSummary,
@@ -70,6 +71,7 @@ export const B2BCustomerPortalView: React.FC = () => {
   const [jornada, setJornada] = useState<B2BDeliverySchedule>('MANANA');
   const [formaPago, setFormaPago] = useState<B2BPaymentMethod>('CREDITO_B2B');
   const [activeTab, setActiveTab] = useState<'catalogo' | 'historial'>('catalogo');
+  const [convertingOrderId, setConvertingOrderId] = useState<string | null>(null);
 
   // Manejo de Agregar Producto configurado
   const handleAddToCart = (
@@ -304,15 +306,52 @@ export const B2BCustomerPortalView: React.FC = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            data-testid={`btn-track-order-${pedido.id}`}
-                            onClick={() => portal.setPedidoDetalleId(pedido.id)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Trazabilidad</span>
-                          </button>
+                          <div className="inline-flex items-center gap-2">
+                            {pedido.estado === 'CREADO' && !(pedido as any).prefacturaId && (
+                              <button
+                                type="button"
+                                data-testid={`btn-send-pos-${pedido.id}`}
+                                disabled={convertingOrderId === pedido.id}
+                                onClick={async () => {
+                                  if (convertingOrderId) return;
+                                  setConvertingOrderId(pedido.id);
+                                  try {
+                                    const conv = await b2bCustomerPortalService.convertirPedidoAPrefactura(pedido.id);
+                                    if (conv.ok) {
+                                      portal.recargarDatosCliente();
+                                      Swal.fire({
+                                        icon: 'success',
+                                        title: 'Preventa Enviada a Caja',
+                                        text: `Código ${conv.codigoPreventa} generado con reserva Hard-Hold.`,
+                                      });
+                                    } else {
+                                      portal.recargarDatosCliente();
+                                      Swal.fire({
+                                        icon: 'error',
+                                        title: 'Error al Enviar a Caja',
+                                        text: conv.error || 'Stock insuficiente o datos inválidos.',
+                                      });
+                                    }
+                                  } finally {
+                                    setConvertingOrderId(null);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors disabled:opacity-50"
+                              >
+                                <ShoppingBag className="w-3.5 h-3.5" />
+                                <span>{convertingOrderId === pedido.id ? 'Enviando...' : 'A Caja POS'}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid={`btn-track-order-${pedido.id}`}
+                              onClick={() => portal.setPedidoDetalleId(pedido.id)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 transition-colors"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Trazabilidad</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

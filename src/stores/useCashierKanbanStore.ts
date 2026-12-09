@@ -9,6 +9,14 @@ import {
   supabaseRealtimePreventasService,
   type RealtimeChannelStatus,
 } from '../services/supabaseRealtimePreventasService';
+import { useOutboxSyncStore } from './useOutboxSyncStore';
+import { PosDraftService } from '../services/posDraftService';
+import { useAuthStore } from '../store/useAuthStore';
+import { useCashStore } from '../store/useCashStore';
+import { useWarehouseStore } from '../store/useWarehouseStore';
+import { cashService } from '../services/cashService';
+import { saleLifecycleService } from '../services/saleLifecycleService';
+import { resolveWarehouseKey } from '../utils/warehouseKeyResolver';
 import type { RealtimePreventaEvent } from '../schemas/realtimePreventa.schema';
 
 interface CashierKanbanState {
@@ -22,6 +30,7 @@ interface CashierKanbanState {
   realtimeStatus: RealtimeChannelStatus;
 
   cargarPreventas: (tenantId: string) => Promise<void>;
+  reset: () => void;
   iniciarSuscripcionRealtime: (tenantId: string) => Promise<() => void>;
   detenerSuscripcionRealtime: () => void;
   onRealtimeInsert: (event: RealtimePreventaEvent) => void;
@@ -65,12 +74,43 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
     cargarPreventas: async (tenantId: string) => {
       set({ isLoading: true, error: null });
       try {
-        prefacturaService.asegurarPreventasSemillaDemo(tenantId);
-        const list = prefacturaService.obtenerPrefacturasPorTenant(tenantId);
+        const authState = useAuthStore.getState();
+        const isAuthenticatedReal =
+          !prefacturaService.isInMockMode() || authState.status === 'authenticated';
+
+        if (!isAuthenticatedReal) {
+          prefacturaService.asegurarPreventasSemillaDemo(tenantId);
+        }
+
+        const list = prefacturaService.isInMockMode()
+          ? prefacturaService.obtenerPrefacturasPorTenant(tenantId)
+          : await prefacturaService.cargarDesdeSupabase(tenantId);
+
         set({ preventas: list, isLoading: false });
       } catch (err: any) {
         set({ error: err.message || 'Error al cargar preventas', isLoading: false });
       }
+    },
+
+    reset: () => {
+      if (fallbackHeartbeatInterval) {
+        clearInterval(fallbackHeartbeatInterval);
+        fallbackHeartbeatInterval = null;
+      }
+      if (activeUnsubscribe) {
+        activeUnsubscribe();
+        activeUnsubscribe = null;
+      }
+      set({
+        preventas: [],
+        filtroAsesorId: 'TODOS',
+        preventaSeleccionada: null,
+        focusedPrefacturaId: null,
+        isModalCobroOpen: false,
+        isLoading: false,
+        error: null,
+        realtimeStatus: 'CONNECTING',
+      });
     },
 
     iniciarSuscripcionRealtime: async (tenantId: string) => {
@@ -235,19 +275,64 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
         );
       } else if (nuevoEstado === 'PAGADA' || nuevoEstado === 'DESPACHADA') {
         const pref = prefacturaService.obtenerPrefacturaPorCodigoOId(tenantId, prefacturaId);
-        if (pref) {
-          if (pref.estado === 'PAGADA' || pref.estado === 'DESPACHADA') {
-            res = { ok: true, prefactura: pref };
-          } else {
-            res = await prefacturaService.registrarCobroEnCaja({
-              tenantId,
+        if (!pref) {
+          set({ error: 'Preventa no encontrada en este tenant' });
+          return false;
+        }
+        if (pref.estado === 'ANULADA') {
+          set({ error: 'No se puede cobrar una preventa anulada' });
+          return false;
+        }
+        if (pref.estado === 'PAGADA' || pref.estado === 'DESPACHADA') {
+          if (nuevoEstado === 'DESPACHADA' && pref.estado === 'PAGADA') {
+            res = await prefacturaService.registrarDespacho({
               prefacturaId: pref.id,
-              cajeroId: cajeroId || 'usr-cajero',
-              turnoId: 'TURNO-ACTUAL',
-              montoTotal: pref.total,
-              pagos: [{ metodoPago: 'EFECTIVO', monto: pref.total }],
+              tenantId,
+              asesorId: cajeroId || useAuthStore.getState().currentUser?.id || 'usr-cajero',
+              metodoVerificacion: 'BANDEJA_TACTIL',
             });
+          } else {
+            res = { ok: true, prefactura: pref };
           }
+        } else {
+          const cobroOk = await get().procesarCobro({
+            tenantId,
+            prefacturaId: pref.id,
+            cajeroId: cajeroId || useAuthStore.getState().currentUser?.id || 'usr-cajero',
+            turnoId: '',
+            montoTotal: pref.total,
+            pagos: [{ metodoPago: 'EFECTIVO', monto: pref.total }],
+          });
+          if (!cobroOk) {
+            return false;
+          }
+          if (nuevoEstado === 'DESPACHADA') {
+            const despRes = await prefacturaService.registrarDespacho({
+              prefacturaId: pref.id,
+              tenantId,
+              asesorId: cajeroId || useAuthStore.getState().currentUser?.id || 'usr-cajero',
+              metodoVerificacion: 'BANDEJA_TACTIL',
+            });
+            if (despRes.ok && despRes.prefactura) {
+              await supabaseRealtimePreventasService.broadcastEvent({
+                eventType: 'UPDATE_ESTADO_PREVENTA',
+                tenantId,
+                prefacturaId: despRes.prefactura.id,
+                codigoPreventa: despRes.prefactura.codigoPreventa,
+                vendedorId: despRes.prefactura.vendedorId,
+                vendedorNombre: despRes.prefactura.vendedorNombre,
+                terminalId: despRes.prefactura.terminalId,
+                cajeroId: despRes.prefactura.cajeroId,
+                cajeroNombre: despRes.prefactura.cajeroNombre,
+                estado: 'DESPACHADA',
+                total: despRes.prefactura.total,
+                itemsCount: despRes.prefactura.items.length,
+                timestamp: despRes.prefactura.updatedAt,
+              });
+              await get().cargarPreventas(tenantId);
+            }
+          }
+          return true;
         }
       }
 
@@ -255,6 +340,12 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
         // Difundir evento de actualización en tiempo real a todos los puestos
         const updated = res.prefactura;
         if (updated) {
+          if (updated.estado === 'PAGADA' || updated.estado === 'DESPACHADA') {
+            await useOutboxSyncStore.getState().reconciliarPreventaPagada(updated.id, {
+              cajeroId: updated.cajeroId,
+            });
+            await PosDraftService.resolveDraft(updated.codigoPreventa, 'RECUPERADO', tenantId);
+          }
           await supabaseRealtimePreventasService.broadcastEvent({
             eventType: 'UPDATE_ESTADO_PREVENTA',
             tenantId,
@@ -271,7 +362,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
             timestamp: updated.updatedAt,
           });
         }
-        get().cargarPreventas(tenantId);
+        await get().cargarPreventas(tenantId);
         return true;
       }
 
@@ -297,6 +388,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
       if (res.ok) {
         const updated = res.prefactura;
         if (updated) {
+          await PosDraftService.resolveDraft(updated.id, 'DESCARTADO', tenantId);
           await supabaseRealtimePreventasService.broadcastEvent({
             eventType: 'UPDATE_ESTADO_PREVENTA',
             tenantId,
@@ -322,14 +414,91 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
     },
 
     procesarCobro: async (input: CobrarPrefacturaInput) => {
-      set({ isLoading: true });
-      const res = await prefacturaService.registrarCobroEnCaja(input);
+      set({ isLoading: true, error: null });
+      const pref = prefacturaService.obtenerPrefacturaPorCodigoOId(input.tenantId, input.prefacturaId);
+      if (!pref) {
+        set({ error: 'Preventa no encontrada en este tenant', isLoading: false });
+        return false;
+      }
+      if (pref.estado === 'ANULADA') {
+        set({ error: 'No se puede cobrar una preventa anulada', isLoading: false });
+        return false;
+      }
+      if (pref.estado === 'PAGADA' || pref.estado === 'DESPACHADA') {
+        set({ error: 'Esta preventa ya fue pagada con anterioridad', isLoading: false });
+        return false;
+      }
 
-      if (res.ok) {
+      const cashState = useCashStore.getState();
+      const allTurnos = cashService.getTurnos();
+      const requestedTurno =
+        input.turnoId &&
+        input.turnoId !== 'TURNO-ACTUAL' &&
+        input.turnoId !== 'turno-caja-principal'
+          ? allTurnos.find((t) => t.id === input.turnoId && t.estado === 'ABIERTO') || null
+          : null;
+      const realTurno =
+        requestedTurno ||
+        (cashState.turnoActivo && cashState.turnoActivo.estado === 'ABIERTO'
+          ? cashState.turnoActivo
+          : null) ||
+        allTurnos.find((t) => t.estado === 'ABIERTO') ||
+        null;
+
+      const whState = useWarehouseStore.getState();
+      const reservedWh = prefacturaService.getReservedWarehouseForPrefactura(pref.id);
+      const resolvedWh = resolveWarehouseKey(reservedWh || whState.getPrimaryBodega(), whState.bodegas);
+      const currentUser = useAuthStore.getState().currentUser;
+
+      const saleRes = await saleLifecycleService.confirmarVentaUnificada({
+        idempotencyKey: `kanban-${pref.id}`,
+        tenantId: input.tenantId,
+        origen: 'CAJA_KANBAN',
+        bodegaId: resolvedWh.bodegaId,
+        bodegaNombre: resolvedWh.bodegaNombre,
+        cajaId: realTurno?.cajaId,
+        turnoId: realTurno?.id,
+        terminalId: pref.terminalId,
+        vendedorId: pref.vendedorId,
+        vendedorNombre: pref.vendedorNombre,
+        cajeroId: input.cajeroId,
+        cajeroNombre: currentUser?.nombre || 'Cajero',
+        clienteId: pref.clienteDocumento || null,
+        clienteNombre: pref.clienteNombre || 'Consumidor Final',
+        clienteIdentificacion: pref.clienteDocumento || '00000000',
+        prefacturaId: pref.id,
+        items: (pref.items || []).map((item) => ({
+          productoId: item.productoId,
+          sku: item.sku || item.productoId,
+          nombre: item.nombre,
+          cantidad: Number(item.cantidad) || 0,
+          precioLista: Number(item.precioLista ?? item.precioFinal) || 0,
+          descuentoPct: Number(item.descuentoPct) || 0,
+          precioFinal: Number(item.precioFinal ?? item.precioLista) || 0,
+          subtotal: Number(item.subtotal) || 0,
+        })),
+        subtotal: pref.subtotal || input.montoTotal,
+        descuentoTotal: pref.descuentoTotal || 0,
+        totalFinal: input.montoTotal,
+        pagos: input.pagos.map((p) => ({
+          metodoPago: p.metodoPago as any,
+          monto: p.monto,
+          referenciaComprobante: p.referenciaComprobante,
+        })),
+        efectivoRecibido: input.efectivoRecibido,
+        plazoDias: input.plazoDias,
+        fechaVencimiento: input.fechaLimite,
+        isMockMode: prefacturaService.isInMockMode()
+          ? true
+          : import.meta.env.MODE === 'test'
+          ? undefined
+          : false,
+      });
+
+      if (saleRes.ok) {
         set({ isModalCobroOpen: false, preventaSeleccionada: null, isLoading: false });
-        const updated = res.prefactura;
+        const updated = prefacturaService.obtenerPrefacturaPorCodigoOId(input.tenantId, pref.id);
         if (updated) {
-          // Difundir liquidación en tiempo real a todas las pantallas
           await supabaseRealtimePreventasService.broadcastEvent({
             eventType: 'UPDATE_ESTADO_PREVENTA',
             tenantId: input.tenantId,
@@ -346,10 +515,10 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
             timestamp: updated.updatedAt,
           });
         }
-        get().cargarPreventas(input.tenantId);
+        await get().cargarPreventas(input.tenantId);
         return true;
       } else {
-        set({ error: res.error, isLoading: false });
+        set({ error: saleRes.error || 'Error al procesar el cobro', isLoading: false });
         return false;
       }
     },

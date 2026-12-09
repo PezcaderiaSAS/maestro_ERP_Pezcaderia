@@ -4,6 +4,7 @@
 
 import { create } from 'zustand';
 import type { LocalIndexedDbProduct } from '../types/indexedDb.types';
+import { useAuthStore } from './useAuthStore';
 
 // ============================================================
 // Tipos
@@ -41,14 +42,60 @@ export interface PreventaParkadaMostrador {
 // Helpers
 // ============================================================
 
-function generarIdLinea(): string {
-  return `l-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+let lineaCounter = 1000;
+let preventaSeqCounter = 10000;
+
+function resolveMostradorTenantId(): string {
+  return (useAuthStore.getState().activeTenant?.id || 'tenant-01').trim();
 }
 
-function generarCodigoPreventa(): string {
+function getMostradorParkadasKey(tenantId: string): string {
+  return `pezcaderia_mostrador_preventas_parkadas::${(tenantId || 'tenant-01').trim()}`;
+}
+
+function getMostradorSeqKey(tenantId: string): string {
+  return `pezcaderia_mostrador_preventa_seq::${(tenantId || 'tenant-01').trim()}`;
+}
+
+function readLocalJson<T>(key: string, fallback: T): T {
+  try {
+    if (typeof localStorage === 'undefined') return fallback;
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeLocalJson<T>(key: string, value: T): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignorar
+  }
+}
+
+function generarIdLinea(): string {
+  lineaCounter += 1;
+  return `l-${Date.now()}-${lineaCounter}`;
+}
+
+function generarCodigoPreventa(tenantId: string, parkadas: PreventaParkadaMostrador[]): string {
   const anio = new Date().getFullYear();
-  const seq = String(Math.floor(Math.random() * 90000) + 10000);
-  return `PRE-${anio}-${seq}`;
+  const persistedSeq = readLocalJson<number>(getMostradorSeqKey(tenantId), preventaSeqCounter);
+  let maxSeq = Math.max(preventaSeqCounter, Number.isFinite(persistedSeq) ? persistedSeq : 10000);
+  const seqRegex = new RegExp(`^PRE-${anio}-(\\d+)$`);
+  for (const p of parkadas) {
+    const m = p?.codigo?.match(seqRegex);
+    if (m) {
+      const seq = parseInt(m[1], 10);
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  }
+  preventaSeqCounter = maxSeq + 1;
+  writeLocalJson(getMostradorSeqKey(tenantId), preventaSeqCounter);
+  return `PRE-${anio}-${String(preventaSeqCounter).padStart(5, '0')}`;
 }
 
 function calcularTotales(lineas: LineaVentaMostrador[], descuento = 0): TotalesMostrador {
@@ -93,6 +140,8 @@ interface MostradorState {
   preventasParkadas: PreventaParkadaMostrador[];
 
   // Cliente y vendedor activos
+  clienteId: string;
+  clienteDocumento: string;
   clienteNombre: string;
   vendedorId: string;
   vendedorNombre: string;
@@ -107,6 +156,7 @@ interface MostradorState {
   updateCantidad: (lineaId: string, cantidad: number) => void;
   setDescuento: (valor: number) => void;
   limpiarVenta: () => void;
+  reset: () => void;
 
   setQueryBusqueda: (q: string) => void;
   setCantidadInput: (n: number) => void;
@@ -116,8 +166,10 @@ interface MostradorState {
   emitirPreventa: () => PreventaParkadaMostrador | null;
   retomarPreventa: (id: string) => void;
   descartarPreventa: (id: string) => void;
+  hydrateForTenant: (tenantId: string) => void;
 
   setClienteNombre: (nombre: string) => void;
+  setCliente: (cliente: { id?: string; documento?: string; nombre: string }) => void;
   setVendedor: (id: string, nombre: string) => void;
 }
 
@@ -143,6 +195,8 @@ export const useMostradorStore = create<MostradorState>((set, get) => ({
   preventasParkadas: [],
 
   // Sesión
+  clienteId: '',
+  clienteDocumento: '222222222',
   clienteNombre: 'Consumidor Final',
   vendedorId: '',
   vendedorNombre: '',
@@ -209,6 +263,27 @@ export const useMostradorStore = create<MostradorState>((set, get) => ({
   limpiarVenta: () =>
     set({ lineas: [], descuento: 0, totales: calcularTotales([]), filaSeleccionada: -1, queryBusqueda: '', cantidadInput: 1 }),
 
+  reset: () =>
+    set({
+      catalogo: [],
+      catalogoCargado: false,
+      cargandoCatalogo: false,
+      errorCatalogo: null,
+      lineas: [],
+      descuento: 0,
+      totales: calcularTotales([]),
+      queryBusqueda: '',
+      cantidadInput: 1,
+      filaSeleccionada: -1,
+      cobrandoAbierto: false,
+      preventasParkadas: [],
+      clienteId: '',
+      clienteDocumento: '222222222',
+      clienteNombre: 'Consumidor Final',
+      vendedorId: '',
+      vendedorNombre: '',
+    }),
+
   // ── UI ────────────────────────────────────────────────────
   setQueryBusqueda: (q) => set({ queryBusqueda: q }),
   setCantidadInput: (n) => set({ cantidadInput: n }),
@@ -216,13 +291,36 @@ export const useMostradorStore = create<MostradorState>((set, get) => ({
   setCobrandoAbierto: (v) => set({ cobrandoAbierto: v }),
 
   // ── Preventas ─────────────────────────────────────────────
+  hydrateForTenant: (tenantId: string) => {
+    const safeTenant = (tenantId || 'tenant-01').trim();
+    const persisted = readLocalJson<PreventaParkadaMostrador[]>(
+      getMostradorParkadasKey(safeTenant),
+      []
+    );
+    const list = Array.isArray(persisted) ? persisted : [];
+    const anio = new Date().getFullYear();
+    const seqRegex = new RegExp(`^PRE-${anio}-(\\d+)$`);
+    const persistedSeq = readLocalJson<number>(getMostradorSeqKey(safeTenant), 10000);
+    let maxSeq = Math.max(preventaSeqCounter, Number.isFinite(persistedSeq) ? persistedSeq : 10000);
+    for (const p of list) {
+      const m = p?.codigo?.match(seqRegex);
+      if (m) {
+        const seq = parseInt(m[1], 10);
+        if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+      }
+    }
+    preventaSeqCounter = maxSeq;
+    set({ preventasParkadas: list });
+  },
+
   emitirPreventa: () => {
-    const { lineas, descuento, totales, vendedorId, vendedorNombre, clienteNombre } = get();
+    const { lineas, totales, vendedorId, vendedorNombre, clienteNombre, preventasParkadas } = get();
     if (lineas.length === 0) return null;
 
+    const tenantId = resolveMostradorTenantId();
     const preventa: PreventaParkadaMostrador = {
       id: `prev-${Date.now()}`,
-      codigo: generarCodigoPreventa(),
+      codigo: generarCodigoPreventa(tenantId, preventasParkadas),
       lineas: [...lineas],
       totales,
       vendedorId,
@@ -231,15 +329,18 @@ export const useMostradorStore = create<MostradorState>((set, get) => ({
       creadoEn: new Date().toISOString(),
     };
 
-    set((s) => ({
-      preventasParkadas: [...s.preventasParkadas, preventa],
+    const nextParkadas = [...preventasParkadas, preventa];
+    writeLocalJson(getMostradorParkadasKey(tenantId), nextParkadas);
+
+    set({
+      preventasParkadas: nextParkadas,
       lineas: [],
       descuento: 0,
       totales: calcularTotales([]),
       filaSeleccionada: -1,
       queryBusqueda: '',
       cantidadInput: 1,
-    }));
+    });
 
     return preventa;
   },
@@ -248,20 +349,35 @@ export const useMostradorStore = create<MostradorState>((set, get) => ({
     const { preventasParkadas } = get();
     const preventa = preventasParkadas.find((p) => p.id === id);
     if (!preventa) return;
+    const tenantId = resolveMostradorTenantId();
+    const nextParkadas = preventasParkadas.filter((p) => p.id !== id);
+    writeLocalJson(getMostradorParkadasKey(tenantId), nextParkadas);
     set({
       lineas: [...preventa.lineas],
       descuento: preventa.totales.descuento,
       totales: preventa.totales,
-      preventasParkadas: preventasParkadas.filter((p) => p.id !== id),
+      preventasParkadas: nextParkadas,
       clienteNombre: preventa.clienteNombre,
     });
   },
 
-  descartarPreventa: (id) =>
-    set((s) => ({ preventasParkadas: s.preventasParkadas.filter((p) => p.id !== id) })),
+  descartarPreventa: (id) => {
+    const tenantId = resolveMostradorTenantId();
+    set((s) => {
+      const nextParkadas = s.preventasParkadas.filter((p) => p.id !== id);
+      writeLocalJson(getMostradorParkadasKey(tenantId), nextParkadas);
+      return { preventasParkadas: nextParkadas };
+    });
+  },
 
   // ── Sesión ────────────────────────────────────────────────
   setClienteNombre: (nombre) => set({ clienteNombre: nombre }),
+  setCliente: (cliente) =>
+    set({
+      clienteId: cliente.id || '',
+      clienteDocumento: cliente.documento || '222222222',
+      clienteNombre: cliente.nombre || 'Consumidor Final',
+    }),
   setVendedor: (id, nombre) => set({ vendedorId: id, vendedorNombre: nombre }),
 }));
 

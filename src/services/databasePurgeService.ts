@@ -13,10 +13,16 @@ import { SEED_LIGHT_CLIENTES, SEED_LIGHT_PRODUCTOS, getSeedLightStock } from '..
 import { purgeConfigSchema, type PurgeConfig } from '../schemas/purgeConfig.schema';
 import { useClientStore } from '../store/useClientStore';
 import { useInventoryStore } from '../store/useInventoryStore';
+import { useOrderStore } from '../store/useOrderStore';
+import { useARStore } from '../store/useARStore';
+import { useMovementStore } from '../store/useMovementStore';
+import { useAccountingStore } from '../store/useAccountingStore';
+import { useCashStore } from '../store/useCashStore';
 import { tenantIndexedDb } from './tenantIndexedDbService';
 import * as localDb from './localDb';
 import { supabase } from '../lib/supabase';
 import { assertAdminClientPermission } from '../utils/clientRbacGuard';
+import { resolveTenantUuid } from '../utils/canonicalUuid';
 
 export interface PurgeLocalResult {
   success: boolean;
@@ -88,6 +94,15 @@ export class DatabasePurgeService {
       vigenciaDesde: new Date().toISOString(),
     }));
 
+    // Sincronizar stores transaccionales
+    useOrderStore.getState().reset();
+    useARStore.getState().reset();
+    useMovementStore.getState().reset();
+    useAccountingStore.getState().reset();
+    if (!config.conservarSesionTurno) {
+      useCashStore.getState().reset();
+    }
+
     // Sincronizar useClientStore
     const clientStore = useClientStore.getState();
     clientStore.setClientes(SEED_LIGHT_CLIENTES as any);
@@ -100,17 +115,15 @@ export class DatabasePurgeService {
 
     const initialStockMap = {
       'Bodega Principal': lightStock,
-      b1: lightStock,
-      'b-1': lightStock,
     };
     inventoryStore.setStock(initialStockMap);
 
-    // 4. Persistir dataset ligero en localStorage (< 12KB) para mantener el arranque ultra rápido
+    // 4. Persistir dataset ligero en localStorage (< 12KB) con scope estricto por tenant
     try {
-      localDb.save('clientes', SEED_LIGHT_CLIENTES);
-      localDb.save('productsCatalog', SEED_LIGHT_PRODUCTOS);
-      localDb.save('productPricings', pricings);
-      localDb.save('stock', initialStockMap);
+      localDb.saveForTenant('clientes', config.tenantId, SEED_LIGHT_CLIENTES);
+      localDb.saveForTenant('productsCatalog', config.tenantId, SEED_LIGHT_PRODUCTOS);
+      localDb.saveForTenant('productPricings', config.tenantId, pricings);
+      localDb.saveForTenant('stock', config.tenantId, initialStockMap);
     } catch (saveErr) {
       console.warn('Aviso guardando dataset ligero en localDb:', saveErr);
     }
@@ -137,7 +150,7 @@ export class DatabasePurgeService {
       }
 
       const { data, error } = await supabase.rpc('rpc_purge_tenant_data', {
-        p_tenant_id: tenantId,
+        p_tenant_id: resolveTenantUuid(tenantId),
       });
 
       if (error) {
@@ -185,6 +198,7 @@ export class DatabasePurgeService {
     const sessionKeysToKeep = new Set<string>([
       localDb.DB_KEYS.currentUser,
       localDb.DB_KEYS.sesionActiva,
+      localDb.DB_KEYS.auth_session,
       localDb.DB_KEYS.turnosCaja,
       localDb.DB_KEYS.turnos,
       localDb.DB_KEYS.cajas,
@@ -198,7 +212,14 @@ export class DatabasePurgeService {
       const key = localStorage.key(i);
       if (!key) continue;
 
-      if (conservarSesionTurno && sessionKeysToKeep.has(key)) {
+      if (
+        conservarSesionTurno &&
+        (sessionKeysToKeep.has(key) ||
+          key.startsWith(`${localDb.DB_KEYS.auth_session}::`) ||
+          key.startsWith(`${localDb.DB_KEYS.turnosCaja}::`) ||
+          key.startsWith(`${localDb.DB_KEYS.turnos}::`) ||
+          key.startsWith(`${localDb.DB_KEYS.cajas}::`))
+      ) {
         continue;
       }
 

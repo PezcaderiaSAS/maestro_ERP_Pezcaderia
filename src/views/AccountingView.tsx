@@ -36,6 +36,12 @@ export default function AccountingView() {
     }
   }, [bodegas, selectedBranch]);
 
+  useEffect(() => {
+    if (selectedBranch && startDate && endDate) {
+      fetchEntriesByDateRange(selectedBranch, startDate, endDate);
+    }
+  }, [selectedBranch, startDate, endDate, fetchEntriesByDateRange]);
+
   const handleSearch = () => {
     if (selectedBranch && startDate && endDate) {
       fetchEntriesByDateRange(selectedBranch, startDate, endDate);

@@ -9,7 +9,8 @@ import type {
 import { isSuperAdmin } from '../types/auth.types';
 import type { UserRole } from './useAppStore';
 import { useAppStore } from './useAppStore';
-import { authService, LoginResult } from '../services/authService';
+import { authService, LoginResult, normalizeRoleToRbac } from '../services/authService';
+import { userManagementService, mapCreationRoleToRoleRbac } from '../services/userManagementService';
 import {
   tenantOnboardingService,
   ResultadoTenantOnboarding,
@@ -25,19 +26,110 @@ import { getSupabaseClient } from '../lib/supabase';
 import { assertAdminClientPermission } from '../utils/clientRbacGuard';
 import { getTenantConfig } from '../config/tenantConfig';
 import { useInventoryStore } from './useInventoryStore';
+import { useOrderStore } from './useOrderStore';
+import { useARStore } from './useARStore';
+import { useCashStore } from './useCashStore';
+import { useMovementStore } from './useMovementStore';
+import { useClientStore } from './useClientStore';
+import { useAccountingStore } from './useAccountingStore';
+import { useMostradorStore } from './useMostradorStore';
+import { useWarehouseStore } from './useWarehouseStore';
+import { useEmployeeStore } from './useEmployeeStore';
+import { useSupplierStore } from './useSupplierStore';
+import { usePurchaseStore } from './usePurchaseStore';
+import { useExpenseStore } from './useExpenseStore';
+import { useReturnStore } from './useReturnStore';
+import { useCategoryStore } from './useCategoryStore';
+import { useDriverStore } from './useDriverStore';
+import { useDriverDeliveryPwaStore } from './useDriverDeliveryPwaStore';
+import { useCashierKanbanStore } from '../stores/useCashierKanbanStore';
+import { useMultiVendorPosStore } from '../stores/useMultiVendorPosStore';
+import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
+import { cashService } from '../services/cashService';
 import { tenantIndexedDb } from '../services/tenantIndexedDbService';
 import { upstashCacheService } from '../services/upstashCacheService';
 
-/**
- * T-053-19: Purga hermética síncrona de todos los niveles de caché (L1 Zustand, L2 IndexedDB,
- * L3 metadata y canales WebSocket Realtime) al cambiar de inquilino.
- */
-export function resetAllStores(): void {
+function safeResetStore(store: any, fallbackState?: Record<string, any>): void {
   try {
-    useInventoryStore.getState().reset();
+    if (!store || typeof store.getState !== 'function') return;
+    const state = store.getState();
+    if (state && typeof state.reset === 'function') {
+      state.reset();
+    } else if (fallbackState && typeof store.setState === 'function') {
+      store.setState(fallbackState);
+    }
   } catch {
     // Store aún no inicializado en boot
   }
+}
+
+/**
+ * T-053-19: Purga hermética síncrona de todos los niveles de caché (L1 Zustand, L2 IndexedDB,
+ * L3 metadata y canales WebSocket Realtime) al cambiar de inquilino o cerrar/cambiar sesión.
+ */
+export function resetAllStores(): void {
+  safeResetStore(useInventoryStore);
+  safeResetStore(useOrderStore, { ventas: [], quotations: [] });
+  safeResetStore(useARStore, { cartera: [] });
+  safeResetStore(useCashStore, { turnoActivo: null, cajas: [], movimientos: [], error: null });
+  safeResetStore(useMovementStore, { movimientos: [] });
+  safeResetStore(useClientStore, { clientes: [], lastClientPrices: {} });
+  safeResetStore(useAccountingStore, { accounts: [], entries: [], summary: [], error: null });
+  try {
+    useCashierKanbanStore.getState().detenerSuscripcionRealtime?.();
+  } catch {
+    // Ignorar
+  }
+  safeResetStore(useCashierKanbanStore, {
+    preventas: [],
+    filtroAsesorId: 'TODOS',
+    preventaSeleccionada: null,
+    focusedPrefacturaId: null,
+    isModalCobroOpen: false,
+    error: null,
+  });
+  safeResetStore(useMultiVendorPosStore, { cartItems: [], descuentoGlobal: null });
+  safeResetStore(useMostradorStore, {
+    catalogo: [],
+    catalogoCargado: false,
+    lineas: [],
+    descuento: 0,
+    preventasParkadas: [],
+    cobrandoAbierto: false,
+  });
+  safeResetStore(useWarehouseStore, { bodegas: [], activaId: undefined });
+  safeResetStore(useEmployeeStore, { empleados: [], nominas: [] });
+  safeResetStore(useSupplierStore, { proveedores: [] });
+  safeResetStore(usePurchaseStore, { ordenesCompra: [], cuentasPorPagar: [] });
+  safeResetStore(useExpenseStore, { gastos: [] });
+  safeResetStore(useReturnStore, { devoluciones: [] });
+  safeResetStore(useCategoryStore, { categorias: [] });
+  safeResetStore(useDriverStore, { conductores: [] });
+  safeResetStore(useOutboxSyncStore, {
+    tenantId: '',
+    activeTransactions: [],
+    dlqTransactions: [],
+    preventasLocales: [],
+    conflicts: [],
+    isSyncing: false,
+  });
+  try {
+    useDriverDeliveryPwaStore.getState().logout();
+  } catch {
+    safeResetStore(useDriverDeliveryPwaStore, {
+      session: null,
+      activeRoute: null,
+      selectedStop: null,
+      recaudoResumen: null,
+      error: null,
+    });
+  }
+  try {
+    cashService.setTenantId(null);
+  } catch {
+    // Ignorar
+  }
+
   try {
     upstashCacheService.clearLocalMeta();
   } catch {
@@ -65,13 +157,18 @@ export function mapRoleRbacToUserRole(role: RoleRbac): UserRole {
   switch (role) {
     case 'admin':
       return 'admin';
+    case 'gerencia':
+      return 'gerencia';
     case 'vendedor':
     case 'cajero':
       return 'vendedor';
     case 'bodeguero':
       return 'bodega';
+    case 'repartidor':
+      return 'repartidor';
     case 'supervisor':
     case 'contador':
+    case 'administrativo':
     default:
       return 'administrativo';
   }
@@ -87,6 +184,8 @@ export interface AuthState {
   error: string | null;
   tenantInvitations: TenantInvitation[];
   isTenantSelectorOpen: boolean;
+  isSwitchingCatalog: boolean;
+  tenantSwitchEpoch: number;
 
   // Acciones
   setSession: (session: {
@@ -102,6 +201,7 @@ export interface AuthState {
     mockData?: { email: string; nombre: string; rol?: RoleRbac }
   ) => Promise<LoginResult>;
   loginWithEmail: (email: string, password: string) => Promise<LoginResult>;
+  finalizeEmailLogin: (user: AuthUserProfile, tenant?: TenantData | null) => void;
   logout: () => Promise<void>;
   completeOnboarding: (data: {
     razonSocial: string;
@@ -147,6 +247,31 @@ interface PersistedAuthSession {
   status: AuthStateStatus;
 }
 
+function resolveTenantForId(tenantId?: string | null, fallbackTenant?: TenantData | null): TenantData | null {
+  if (fallbackTenant && (!tenantId || fallbackTenant.id === tenantId)) {
+    return fallbackTenant;
+  }
+  if (!tenantId) return fallbackTenant || null;
+  const fromOnboarding = tenantOnboardingService.obtenerTenantPorId(tenantId);
+  if (fromOnboarding) return fromOnboarding;
+  const fromStatic = superAdminService.getTenantById(tenantId);
+  if (fromStatic) {
+    return {
+      id: fromStatic.id,
+      razonSocial: fromStatic.razonSocial || fromStatic.nombre,
+      nombre: fromStatic.nombre,
+      nit: fromStatic.nit,
+      ciudad: 'Bucaramanga',
+      telefono: fromStatic.contactoTelefono || '3101234567',
+      regimenTributario: 'COMUN',
+      rubro: fromStatic.rubro,
+      activo: fromStatic.activo,
+      createdAt: fromStatic.createdAt,
+    };
+  }
+  return fallbackTenant || null;
+}
+
 function syncToAppStore(profile: AuthUserProfile | null) {
   if (!profile) {
     useAppStore.getState().logoutUser();
@@ -160,6 +285,7 @@ function syncToAppStore(profile: AuthUserProfile | null) {
     identificacion: profile.email,
     cargo: profile.rol ? profile.rol.toUpperCase() : 'ADMINISTRADOR',
     rol: mappedRole,
+    rolRbac: profile.rol,
     turnoIniciadoAt: new Date().toISOString(),
   });
   useAppStore.getState().setUserRole(mappedRole);
@@ -178,77 +304,182 @@ export const useAuthStore = create<AuthState>()(
     error: null,
     tenantInvitations: [],
     isTenantSelectorOpen: false,
+    isSwitchingCatalog: false,
+    tenantSwitchEpoch: 0,
 
     setSession: (session) => {
       const user = session.user || session.currentUser || null;
+      const tenant = session.activeTenant ?? resolveTenantForId(user?.tenantId, null);
+      if (user && (session.status === 'authenticated' || session.status === 'needs_onboarding')) {
+        localDb.save(STORAGE_KEY, {
+          currentUser: user,
+          activeTenant: tenant,
+          status: session.status,
+        } satisfies PersistedAuthSession);
+      }
       set({
         status: session.status,
         currentUser: user,
-        activeTenant: session.activeTenant || null,
+        activeTenant: tenant,
         token: session.token || null,
         isLoading: false,
         error: null,
       });
+      authService.setUsuarioActivo(user);
+      cashService.setTenantId(tenant?.id || null);
       syncToAppStore(user);
     },
 
     initSession: async () => {
       const persisted = localDb.load<PersistedAuthSession | null>(STORAGE_KEY, null);
-      if (persisted && persisted.currentUser && persisted.status === 'authenticated') {
-        set({
-          status: 'authenticated',
-          currentUser: persisted.currentUser,
-          activeTenant: persisted.activeTenant,
-        });
-        syncToAppStore(persisted.currentUser);
-        return;
-      }
 
-      // Sincronización automática de sesión Supabase (retorno de OAuth callback / Google)
+      // 1. Verificar siempre sesión viva en Supabase Auth primero (si está configurado/online)
       try {
         const supabase = getSupabaseClient();
         const { data } = await supabase.auth.getSession();
         if (data?.session?.user) {
           const supaUser = data.session.user;
-          const userEmail = supaUser.email || '';
+          const provider = ((supaUser.app_metadata?.provider as string) || 'email') as AuthUserProfile['authProvider'];
+          const { profile, tenant, suspended } = await authService.resolveSupabaseSessionProfile(supaUser, provider);
 
-          let tenantId = 'tenant-01';
-          let rol: RoleRbac = 'admin';
-          const isSuper = isSuperAdmin(userEmail);
-
-          const tenantStatus = tenantOnboardingService.verificarEstadoUsuario(supaUser.id);
-          if (tenantStatus.tieneEmpresa && tenantStatus.tenantId) {
-            tenantId = tenantStatus.tenantId;
-            rol = tenantStatus.rol || 'admin';
+          if (suspended) {
+            await get().logout();
+            return;
           }
 
-          const profile: AuthUserProfile = {
-            id: supaUser.id,
-            email: userEmail,
-            nombre: supaUser.user_metadata?.full_name || userEmail.split('@')[0],
-            avatarUrl: supaUser.user_metadata?.avatar_url,
-            authProvider: 'google',
-            rol,
-            tenantId,
-            isSuperAdmin: isSuper,
+          // Nunca finalizar como 'authenticated' si aún tiene cambio obligatorio de contraseña pendiente
+          if (profile.mustChangePassword) {
+            localDb.remove(STORAGE_KEY);
+            cashService.setTenantId(null);
+            set({
+              status: 'unauthenticated',
+              currentUser: null,
+              activeTenant: null,
+              isLoading: false,
+            });
+            authService.setUsuarioActivo(null);
+            syncToAppStore(null);
+            return;
+          }
+
+          const fallbackTenant =
+            persisted?.activeTenant ||
+            get().activeTenant ||
+            (profile.isSuperAdmin ? resolveTenantForId('tenant-01', null) : null);
+          const resolvedTenant = tenant || resolveTenantForId(profile.tenantId, fallbackTenant);
+
+          if (!resolvedTenant && !profile.isSuperAdmin) {
+            const pendingSession: PersistedAuthSession = {
+              currentUser: profile,
+              activeTenant: null,
+              status: 'needs_onboarding',
+            };
+            localDb.save(STORAGE_KEY, pendingSession);
+            cashService.setTenantId(null);
+            set({
+              status: 'needs_onboarding',
+              currentUser: profile,
+              activeTenant: null,
+              isLoading: false,
+            });
+            authService.setUsuarioActivo(profile);
+            syncToAppStore(profile);
+            return;
+          }
+
+          const finalProfile: AuthUserProfile = {
+            ...profile,
+            rol: profile.rol || 'vendedor',
+            tenantId: resolvedTenant?.id || profile.tenantId,
           };
 
           const sessionData: PersistedAuthSession = {
-            currentUser: profile,
-            activeTenant: get().activeTenant,
+            currentUser: finalProfile,
+            activeTenant: resolvedTenant,
             status: 'authenticated',
           };
           localDb.save(STORAGE_KEY, sessionData);
+          cashService.setTenantId(resolvedTenant?.id || null);
 
           set({
             status: 'authenticated',
-            currentUser: profile,
+            currentUser: finalProfile,
+            activeTenant: resolvedTenant,
             isLoading: false,
           });
-          syncToAppStore(profile);
+          authService.setUsuarioActivo(finalProfile);
+          syncToAppStore(finalProfile);
+          return;
         }
       } catch (err) {
         console.warn('Advertencia al sincronizar sesión Supabase:', err);
+      }
+
+      // 2. Respaldo offline / test / localDb cuando no hay sesión remota en Supabase
+      if (persisted && persisted.currentUser && persisted.status === 'authenticated') {
+        const localUser =
+          userManagementService.obtenerUsuarioPorId(persisted.currentUser.id) ||
+          userManagementService.obtenerUsuarioPorEmail(persisted.currentUser.email);
+        if (persisted.currentUser.mustChangePassword || localUser?.mustChangePassword) {
+          localDb.remove(STORAGE_KEY);
+          cashService.setTenantId(null);
+          set({
+            status: 'unauthenticated',
+            currentUser: null,
+            activeTenant: null,
+            isLoading: false,
+          });
+          authService.setUsuarioActivo(null);
+          syncToAppStore(null);
+          return;
+        }
+
+        const resolvedTenant =
+          resolveTenantForId(persisted.currentUser.tenantId, persisted.activeTenant) ||
+          (persisted.currentUser.isSuperAdmin ? resolveTenantForId('tenant-01', null) : null);
+
+        if (!resolvedTenant && !persisted.currentUser.isSuperAdmin) {
+          const onboardingSession: PersistedAuthSession = {
+            currentUser: persisted.currentUser,
+            activeTenant: null,
+            status: 'needs_onboarding',
+          };
+          localDb.save(STORAGE_KEY, onboardingSession);
+          cashService.setTenantId(null);
+          set({
+            status: 'needs_onboarding',
+            currentUser: persisted.currentUser,
+            activeTenant: null,
+          });
+          authService.setUsuarioActivo(persisted.currentUser);
+          syncToAppStore(persisted.currentUser);
+          return;
+        }
+
+        const restoredUser: AuthUserProfile = {
+          ...persisted.currentUser,
+          tenantId: resolvedTenant?.id || persisted.currentUser.tenantId,
+        };
+        cashService.setTenantId(resolvedTenant?.id || null);
+        set({
+          status: 'authenticated',
+          currentUser: restoredUser,
+          activeTenant: resolvedTenant,
+        });
+        authService.setUsuarioActivo(restoredUser);
+        syncToAppStore(restoredUser);
+        return;
+      }
+
+      if (persisted && persisted.currentUser && persisted.status === 'needs_onboarding') {
+        cashService.setTenantId(null);
+        set({
+          status: 'needs_onboarding',
+          currentUser: persisted.currentUser,
+          activeTenant: null,
+        });
+        authService.setUsuarioActivo(persisted.currentUser);
+        syncToAppStore(persisted.currentUser);
       }
     },
 
@@ -291,6 +522,7 @@ export const useAuthStore = create<AuthState>()(
             status: 'authenticated',
           };
           localDb.save(STORAGE_KEY, sessionData);
+          cashService.setTenantId(activeTenantData.id);
 
           set({
             status: 'authenticated',
@@ -307,16 +539,17 @@ export const useAuthStore = create<AuthState>()(
         const tenantStatus = tenantOnboardingService.verificarEstadoUsuario(user.id);
 
         if (tenantStatus.tieneEmpresa && tenantStatus.tenantId) {
+          const resolvedTenant = resolveTenantForId(tenantStatus.tenantId, get().activeTenant);
           const updatedUser: AuthUserProfile = {
             ...user,
             tenantId: tenantStatus.tenantId,
-            rol: tenantStatus.rol || 'admin',
+            rol: tenantStatus.rol || user.rol || 'admin',
             isOwner: tenantStatus.isOwner,
           };
 
           const sessionData: PersistedAuthSession = {
             currentUser: updatedUser,
-            activeTenant: get().activeTenant,
+            activeTenant: resolvedTenant,
             status: 'authenticated',
           };
           localDb.save(STORAGE_KEY, sessionData);
@@ -324,11 +557,12 @@ export const useAuthStore = create<AuthState>()(
           set({
             status: 'authenticated',
             currentUser: updatedUser,
+            activeTenant: resolvedTenant,
             isLoading: false,
           });
 
           syncToAppStore(updatedUser);
-          return { ok: true, user: updatedUser };
+          return { ok: true, user: updatedUser, tenant: resolvedTenant };
         } else {
           // El usuario es nuevo o no tiene empresa asignada
           const sessionData: PersistedAuthSession = {
@@ -354,6 +588,35 @@ export const useAuthStore = create<AuthState>()(
       }
     },
 
+    finalizeEmailLogin: (user, tenant) => {
+      const prevTenantId = get().activeTenant?.id;
+      const resolvedTenant = resolveTenantForId(user.tenantId, tenant ?? get().activeTenant);
+      if (prevTenantId && resolvedTenant?.id && prevTenantId !== resolvedTenant.id) {
+        resetAllStores();
+      }
+      const updatedUser: AuthUserProfile = {
+        ...user,
+        mustChangePassword: false,
+        tenantId: resolvedTenant?.id || user.tenantId,
+      };
+      const sessionData: PersistedAuthSession = {
+        currentUser: updatedUser,
+        activeTenant: resolvedTenant,
+        status: resolvedTenant ? 'authenticated' : 'needs_onboarding',
+      };
+      localDb.save(STORAGE_KEY, sessionData);
+      cashService.setTenantId(resolvedTenant?.id || null);
+      set({
+        status: sessionData.status,
+        currentUser: updatedUser,
+        activeTenant: resolvedTenant,
+        isLoading: false,
+        error: null,
+      });
+      authService.setUsuarioActivo(updatedUser);
+      syncToAppStore(updatedUser);
+    },
+
     loginWithEmail: async (email, password) => {
       set({ isLoading: true, error: null });
       try {
@@ -364,20 +627,30 @@ export const useAuthStore = create<AuthState>()(
         }
 
         const user = result.user;
+        const usuarioEnTenant =
+          userManagementService.obtenerUsuarioPorId(user.id) ||
+          userManagementService.obtenerUsuarioPorEmail(user.email);
+
+        const requiresPasswordChange = Boolean(
+          result.requiresPasswordChange ||
+            user.mustChangePassword ||
+            usuarioEnTenant?.mustChangePassword
+        );
 
         // Bypass UltraAdministrador Global GOD_MODE (pezcaderia.2022@gmail.com)
         if (isSuperAdmin(user.email)) {
           const allTenants = superAdminService.getTenants();
           const defaultTenantConfig = allTenants[0];
-          const activeTenantData: TenantData = get().activeTenant || {
-            id: defaultTenantConfig.id,
-            razonSocial: defaultTenantConfig.razonSocial || defaultTenantConfig.nombre,
-            nit: defaultTenantConfig.nit,
-            ciudad: 'Bucaramanga',
-            telefono: defaultTenantConfig.contactoTelefono || '3101234567',
-            activo: true,
-            createdAt: defaultTenantConfig.createdAt,
-          };
+          const activeTenantData: TenantData = get().activeTenant ||
+            result.tenant || {
+              id: defaultTenantConfig.id,
+              razonSocial: defaultTenantConfig.razonSocial || defaultTenantConfig.nombre,
+              nit: defaultTenantConfig.nit,
+              ciudad: 'Bucaramanga',
+              telefono: defaultTenantConfig.contactoTelefono || '3101234567',
+              activo: true,
+              createdAt: defaultTenantConfig.createdAt,
+            };
 
           const updatedUser: AuthUserProfile = {
             ...user,
@@ -387,12 +660,18 @@ export const useAuthStore = create<AuthState>()(
             isSuperAdmin: true,
           };
 
+          if (requiresPasswordChange) {
+            set({ isLoading: false });
+            return { ok: true, requiresPasswordChange: true, user: updatedUser, tenant: activeTenantData };
+          }
+
           const sessionData: PersistedAuthSession = {
             currentUser: updatedUser,
             activeTenant: activeTenantData,
             status: 'authenticated',
           };
           localDb.save(STORAGE_KEY, sessionData);
+          cashService.setTenantId(activeTenantData.id);
 
           set({
             status: 'authenticated',
@@ -402,38 +681,81 @@ export const useAuthStore = create<AuthState>()(
           });
 
           useSuperAdminStore.getState().selectTenant(activeTenantData.id);
+          authService.setUsuarioActivo(updatedUser);
           syncToAppStore(updatedUser);
-          return { ok: true, user: updatedUser };
+          return { ok: true, user: updatedUser, tenant: activeTenantData };
         }
 
         const tenantStatus = tenantOnboardingService.verificarEstadoUsuario(user.id);
+        const resolvedTenantId =
+          result.tenant?.id ||
+          user.tenantId ||
+          usuarioEnTenant?.tenantId ||
+          (tenantStatus.tieneEmpresa ? tenantStatus.tenantId : undefined);
+        const resolvedRole: RoleRbac =
+          normalizeRoleToRbac(user.rol) ||
+          (usuarioEnTenant ? mapCreationRoleToRoleRbac(usuarioEnTenant.rol) : undefined) ||
+          tenantStatus.rol ||
+          'vendedor';
+        const resolvedTenant = resolveTenantForId(resolvedTenantId, result.tenant || null);
 
-        if (tenantStatus.tieneEmpresa && tenantStatus.tenantId) {
-          const updatedUser: AuthUserProfile = {
-            ...user,
-            tenantId: tenantStatus.tenantId,
-            rol: tenantStatus.rol || 'admin',
-            isOwner: tenantStatus.isOwner,
+        const updatedUser: AuthUserProfile = {
+          ...user,
+          tenantId: resolvedTenant?.id || resolvedTenantId,
+          rol: resolvedRole,
+          isOwner: user.isOwner ?? tenantStatus.isOwner ?? false,
+          mustChangePassword: requiresPasswordChange,
+        };
+
+        if (requiresPasswordChange) {
+          set({ isLoading: false });
+          return {
+            ok: true,
+            requiresPasswordChange: true,
+            user: updatedUser,
+            tenant: resolvedTenant,
           };
+        }
+
+        if (resolvedTenant || resolvedTenantId) {
+          const finalTenant =
+            resolvedTenant ||
+            resolveTenantForId(resolvedTenantId, get().activeTenant) || {
+              id: resolvedTenantId!,
+              razonSocial: 'Empresa Activa',
+              nit: '',
+              ciudad: 'Bucaramanga',
+              telefono: '',
+              activo: true,
+              createdAt: new Date().toISOString(),
+            };
+
+          const prevTenantId = get().activeTenant?.id;
+          if (prevTenantId && prevTenantId !== finalTenant.id) {
+            resetAllStores();
+          }
 
           const sessionData: PersistedAuthSession = {
             currentUser: updatedUser,
-            activeTenant: get().activeTenant,
+            activeTenant: finalTenant,
             status: 'authenticated',
           };
           localDb.save(STORAGE_KEY, sessionData);
+          cashService.setTenantId(finalTenant.id);
 
           set({
             status: 'authenticated',
             currentUser: updatedUser,
+            activeTenant: finalTenant,
             isLoading: false,
           });
 
+          authService.setUsuarioActivo(updatedUser);
           syncToAppStore(updatedUser);
-          return { ok: true, user: updatedUser };
+          return { ok: true, user: updatedUser, tenant: finalTenant };
         } else {
           const sessionData: PersistedAuthSession = {
-            currentUser: user,
+            currentUser: updatedUser,
             activeTenant: null,
             status: 'needs_onboarding',
           };
@@ -441,12 +763,12 @@ export const useAuthStore = create<AuthState>()(
 
           set({
             status: 'needs_onboarding',
-            currentUser: user,
+            currentUser: updatedUser,
             activeTenant: null,
             isLoading: false,
           });
 
-          return { ok: true, user };
+          return { ok: true, user: updatedUser };
         }
       } catch (err: any) {
         const msg = err.message || 'Error al autenticar por correo';
@@ -462,9 +784,16 @@ export const useAuthStore = create<AuthState>()(
       } catch (err) {
         console.warn('Advertencia durante logout en authService:', err);
       }
+      resetAllStores();
+      try {
+        useDriverDeliveryPwaStore.getState().logout();
+      } catch {
+        // Ignorar
+      }
       localDb.remove(STORAGE_KEY);
       localDb.remove('currentUser');
       localDb.remove('role');
+      localDb.remove('driver_pwa_session');
       try {
         if (typeof window !== 'undefined' && window.localStorage) {
           Object.keys(localStorage).forEach((key) => {
@@ -585,9 +914,11 @@ export const useAuthStore = create<AuthState>()(
         isOwner: result.membership.isOwner,
       };
 
+      const resolvedTenant = resolveTenantForId(result.membership.tenantId, get().activeTenant);
+
       const sessionData: PersistedAuthSession = {
         currentUser: updatedUser,
-        activeTenant: get().activeTenant,
+        activeTenant: resolvedTenant,
         status: 'authenticated',
       };
       localDb.save(STORAGE_KEY, sessionData);
@@ -595,6 +926,7 @@ export const useAuthStore = create<AuthState>()(
       set({
         status: 'authenticated',
         currentUser: updatedUser,
+        activeTenant: resolvedTenant,
         pendingInviteToken: null,
         isLoading: false,
       });
@@ -638,6 +970,7 @@ export const useAuthStore = create<AuthState>()(
       // Purga total síncrona antes de cargar el inquilino entrante (T-053-19)
       resetAllStores();
 
+      const nextEpoch = (get().tenantSwitchEpoch || 0) + 1;
       const tenantRubro = (tenantInput as any).rubro;
       const normTenant: TenantData = {
         id: tenantInput.id,
@@ -666,11 +999,16 @@ export const useAuthStore = create<AuthState>()(
         status: get().status,
       };
       localDb.save(STORAGE_KEY, sessionData);
+      cashService.setTenantId(normTenant.id);
+
+      useInventoryStore.getState().setSwitchingCatalog(true, normTenant.razonSocial);
 
       set({
         activeTenant: normTenant,
         currentUser: updatedUser,
         isTenantSelectorOpen: false,
+        isSwitchingCatalog: true,
+        tenantSwitchEpoch: nextEpoch,
       });
 
       useSuperAdminStore.getState().selectTenant(normTenant.id);

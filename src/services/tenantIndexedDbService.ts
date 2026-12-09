@@ -8,6 +8,7 @@ import type {
   OutboxTransaction,
 } from '../types/indexedDb.types';
 import type { PreventaSync, SyncConflict } from '../types/deltaSync.schema';
+import type { EstadoPrefactura } from '../types/prefactura.types';
 
 export type L1CacheSyncEvent =
   | {
@@ -724,7 +725,7 @@ export class TenantIndexedDbService {
 
   public async updatePreventaLocalEstado(
     id: string,
-    estado: 'PENDIENTE_COBRO' | 'PAGADO' | 'ANULADO',
+    estado: EstadoPrefactura,
     extraData?: any
   ): Promise<void> {
     if (this.isFallbackInMemory || !this.db) {

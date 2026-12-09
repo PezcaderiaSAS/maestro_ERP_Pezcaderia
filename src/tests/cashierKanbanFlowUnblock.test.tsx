@@ -187,11 +187,16 @@ describe('R2: Cashier Kanban Flow Unblocking & Multi-Directional State Transitio
       expect(prefacturaService.buscarPorCodigo(tenantId, prefId)?.estado).toBe('PENDIENTE_COBRO');
     });
 
-    // 3.3 Drop a Columna 3 (PAGADA)
+    // 3.3 Drop a Columna 3 (PAGADA) abre el modal de cobro real sin saltar validación de pago
     const col3 = screen.getByText(/Pagado \/ Para Despacho/i).closest('div[onDragOver]') || screen.getByText(/Pagado \/ Para Despacho/i).parentElement!;
     fireEvent.drop(col3, {
       dataTransfer: { getData: () => prefId },
     });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('btn-confirmar-recaudo-caja')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId('btn-confirmar-recaudo-caja'));
 
     await waitFor(() => {
       expect(prefacturaService.buscarPorCodigo(tenantId, prefId)?.estado).toBe('PAGADA');

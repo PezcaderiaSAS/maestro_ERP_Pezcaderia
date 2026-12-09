@@ -1,4 +1,38 @@
-import { load, save } from './localDb';
+import { load, save, loadForTenant, saveForTenant } from './localDb';
+import { resolveWarehouseKey } from '../utils/warehouseKeyResolver';
+
+function getActiveTenantIdForInventory(explicitTenantId?: string): string | null {
+  if (explicitTenantId && explicitTenantId.trim()) return explicitTenantId.trim();
+  try {
+    const authSession = load<any>('auth_session', null);
+    return authSession?.activeTenant?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+function loadScopedKardex(explicitTenantId?: string): KardexMovement[] {
+  const tenantId = getActiveTenantIdForInventory(explicitTenantId);
+  if (tenantId) {
+    const scoped = loadForTenant<KardexMovement[] | null>('kardex_movements', tenantId, null);
+    if (Array.isArray(scoped)) return scoped;
+    if (tenantId === 'tenant-01' || (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test')) {
+      return load<KardexMovement[]>('kardex_movements', []);
+    }
+    return [];
+  }
+  return load<KardexMovement[]>('kardex_movements', []);
+}
+
+function saveScopedKardex(kardex: KardexMovement[], explicitTenantId?: string): void {
+  const tenantId = getActiveTenantIdForInventory(explicitTenantId);
+  if (tenantId) {
+    saveForTenant('kardex_movements', tenantId, kardex);
+  }
+  if (!tenantId || (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test')) {
+    save('kardex_movements', kardex);
+  }
+}
 import type { Producto } from '../types/inventory.types';
 import type { ResultadoOperacion } from '../types/common.types';
 import type { IDataService } from '../types/services.types';
@@ -33,25 +67,48 @@ export interface MovimientoInventario {
 
 // ── Helpers de Catálogo y Stock ──
 
-export function getSkuByProductoId(productoId: string): string | null {
-  const catalog = load<Producto[]>('productsCatalog', []);
+function loadScopedInventoryCatalog<T>(key: 'productsCatalog' | 'erp_products', fallback: T, explicitTenantId?: string): T {
+  const tenantId = getActiveTenantIdForInventory(explicitTenantId);
+  if (tenantId) {
+    const scoped = loadForTenant<T | null>(key, tenantId, null);
+    if (scoped !== null) return scoped;
+    if (tenantId === 'tenant-01' || (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test')) {
+      return load<T>(key, fallback);
+    }
+    return fallback;
+  }
+  return load<T>(key, fallback);
+}
+
+function saveScopedInventoryCatalog<T>(key: 'productsCatalog' | 'erp_products', data: T, explicitTenantId?: string): void {
+  const tenantId = getActiveTenantIdForInventory(explicitTenantId);
+  if (tenantId) {
+    saveForTenant(key, tenantId, data);
+  }
+  if (!tenantId || (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test')) {
+    save(key, data);
+  }
+}
+
+export function getSkuByProductoId(productoId: string, explicitTenantId?: string): string | null {
+  const catalog = loadScopedInventoryCatalog<Producto[]>('productsCatalog', [], explicitTenantId);
   const producto = catalog.find((p) => p.id === productoId || p.sku === productoId);
   if (producto) return producto.sku;
 
-  const erpCatalog = load<Product[]>('erp_products', []);
+  const erpCatalog = loadScopedInventoryCatalog<Product[]>('erp_products', [], explicitTenantId);
   const erpProd = erpCatalog.find((p) => p.id === productoId || p.sku === productoId);
   return erpProd ? erpProd.sku : null;
 }
 
-export function getUnidadByProductoId(productoId: string): string {
-  const catalog = load<Producto[]>('productsCatalog', []);
+export function getUnidadByProductoId(productoId: string, explicitTenantId?: string): string {
+  const catalog = loadScopedInventoryCatalog<Producto[]>('productsCatalog', [], explicitTenantId);
   const producto = catalog.find((p) => p.id === productoId || p.sku === productoId);
   return producto?.unidadMedida || 'kg';
 }
 
-function getProductoNombre(productoId: string, sku?: string): string {
-  const catalog = load<any[]>('productsCatalog', []);
-  const erpCatalog = load<any[]>('erp_products', []);
+function getProductoNombre(productoId: string, sku?: string, explicitTenantId?: string): string {
+  const catalog = loadScopedInventoryCatalog<any[]>('productsCatalog', [], explicitTenantId);
+  const erpCatalog = loadScopedInventoryCatalog<any[]>('erp_products', [], explicitTenantId);
   const item = catalog.find((p) => p.id === productoId || p.sku === sku) || erpCatalog.find((p) => p.id === productoId || p.sku === sku);
   return item?.nombre || item?.name || sku || productoId;
 }
@@ -86,12 +143,14 @@ export function calcularNuevoCPP(
  */
 export function registrarMovimientoKardex(
   mov: Omit<KardexMovement, 'id' | 'saldo_cantidad_kg' | 'saldo_costo_promedio' | 'saldo_valor_total' | 'fecha'> &
-    Partial<Pick<KardexMovement, 'saldo_cantidad_kg' | 'saldo_costo_promedio' | 'saldo_valor_total' | 'fecha'>>
+    Partial<Pick<KardexMovement, 'saldo_cantidad_kg' | 'saldo_costo_promedio' | 'saldo_valor_total' | 'fecha'>> & {
+      tenantId?: string;
+    }
 ): ResultadoOperacion<KardexMovement> {
   try {
-    const kardex = load<KardexMovement[]>('kardex_movements', []);
-    const sku = mov.sku || getSkuByProductoId(mov.producto_id) || mov.producto_id;
-    const nombre = mov.nombre_producto || getProductoNombre(mov.producto_id, sku);
+    const kardex = loadScopedKardex(mov.tenantId);
+    const sku = mov.sku || getSkuByProductoId(mov.producto_id, mov.tenantId) || mov.producto_id;
+    const nombre = mov.nombre_producto || getProductoNombre(mov.producto_id, sku, mov.tenantId);
 
     // Obtener último saldo registrado para este SKU
     const movimientosSku = kardex.filter((m) => m.sku === sku);
@@ -142,10 +201,10 @@ export function registrarMovimientoKardex(
     };
 
     kardex.push(nuevoRegistro);
-    save('kardex_movements', kardex);
+    saveScopedKardex(kardex, mov.tenantId);
 
     // Actualizar CPP en el catálogo erp_products si existe
-    const erpCatalog = load<Product[]>('erp_products', []);
+    const erpCatalog = loadScopedInventoryCatalog<Product[]>('erp_products', [], mov.tenantId);
     const prodIdx = erpCatalog.findIndex((p) => p.sku === sku || p.id === mov.producto_id);
     if (prodIdx >= 0) {
       erpCatalog[prodIdx] = {
@@ -154,7 +213,7 @@ export function registrarMovimientoKardex(
         stock_total: nuevaCantidad,
         stock_available: Math.max(0, nuevaCantidad - (erpCatalog[prodIdx].stock_reserved || 0)),
       };
-      save('erp_products', erpCatalog);
+      saveScopedInventoryCatalog('erp_products', erpCatalog, mov.tenantId);
     }
 
     return { data: nuevoRegistro, error: null };
@@ -187,6 +246,7 @@ function compareKardexDesc(a: KardexMovement, b: KardexMovement): number {
  * Opera en O(N) con buffer top-K acotado sin ordenar el historial completo en memoria.
  */
 export function obtenerKardexPaginadoKeyset(filtros?: {
+  tenantId?: string;
   limit?: number;
   cursor?: KardexCursor | null;
   sku?: string;
@@ -205,7 +265,7 @@ export function obtenerKardexPaginadoKeyset(filtros?: {
   const fechaInicioBound = filtros?.fechaInicio ? `${filtros.fechaInicio}T00:00:00` : '';
   const fechaFinBound = filtros?.fechaFin ? `${filtros.fechaFin}T23:59:59` : '';
 
-  const kardex = filtros?.source ?? load<KardexMovement[]>('kardex_movements', []);
+  const kardex = filtros?.source ?? loadScopedKardex(filtros?.tenantId);
   const topK: KardexMovement[] = [];
 
   for (let i = 0; i < kardex.length; i++) {
@@ -213,7 +273,11 @@ export function obtenerKardexPaginadoKeyset(filtros?: {
     if (filtros?.sku && m.sku !== filtros.sku) continue;
     if (filtros?.producto_id && m.producto_id !== filtros.producto_id) continue;
     if (filtros?.tipo && filtros.tipo !== 'TODOS' && m.tipo_movimiento !== filtros.tipo) continue;
-    if (filtros?.bodega_id && filtros.bodega_id !== 'TODAS' && m.bodega_id !== filtros.bodega_id) continue;
+    if (filtros?.bodega_id && filtros.bodega_id !== 'TODAS') {
+      const targetWhId = resolveWarehouseKey(filtros.bodega_id).bodegaId;
+      const movWhId = m.bodega_id || m.bodega_nombre ? resolveWarehouseKey(m.bodega_id || m.bodega_nombre).bodegaId : '';
+      if (m.bodega_id !== filtros.bodega_id && movWhId !== targetWhId) continue;
+    }
     if (fechaInicioBound && m.fecha < fechaInicioBound) continue;
     if (fechaFinBound && m.fecha > fechaFinBound) continue;
     if (search) {
@@ -266,6 +330,7 @@ export function obtenerKardexPaginadoKeyset(filtros?: {
  * Consulta el historial de Kardex con filtros opcionales
  */
 export function obtenerKardex(filtros?: {
+  tenantId?: string;
   sku?: string;
   producto_id?: string;
   tipo?: TipoMovimientoKardex;
@@ -273,7 +338,7 @@ export function obtenerKardex(filtros?: {
   fechaFin?: string;
   bodega_id?: string;
 }): KardexMovement[] {
-  const kardex = load<KardexMovement[]>('kardex_movements', []);
+  const kardex = loadScopedKardex(filtros?.tenantId);
   if (!filtros) return kardex;
 
   return kardex.filter((m) => {

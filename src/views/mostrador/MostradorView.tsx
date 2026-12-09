@@ -8,9 +8,21 @@ import { useMostradorStore } from '../../store/useMostradorStore';
 import { useMostradorKeyboard } from '../../hooks/useMostradorKeyboard';
 import { SearchEngineCore } from '../../workers/searchEngineCore';
 import { prefacturaService } from '../../services/prefacturaService';
+import { supabaseRealtimePreventasService } from '../../services/supabaseRealtimePreventasService';
+import { useCashierKanbanStore } from '../../stores/useCashierKanbanStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useAppStore } from '../../store/useAppStore';
+import { useInventoryStore } from '../../store/useInventoryStore';
+import { useClientStore } from '../../store/useClientStore';
+import { useCashStore } from '../../store/useCashStore';
+import { useWarehouseStore } from '../../store/useWarehouseStore';
+import { cashService } from '../../services/cashService';
+import { saleLifecycleService } from '../../services/saleLifecycleService';
+import { getTenantConfig } from '../../config/tenantConfig';
+import { filterClientsForTenant, filterProductsForTenant } from '../../services/b2bPricingHelper';
+import { getWarehouseStockQuantity, resolveWarehouseKey } from '../../utils/warehouseKeyResolver';
 import type { LocalIndexedDbProduct } from '../../types/indexedDb.types';
+import type { MetodoPagoPrefactura } from '../../types/prefactura.types';
 import {
   Search,
   Plus,
@@ -35,33 +47,12 @@ import {
 
 const MAX_RESULTADOS_BUSQUEDA = 20;
 
-/** Productos demo para modo sin Supabase / desarrollo */
-const PRODUCTOS_DEMO: LocalIndexedDbProduct[] = Array.from({ length: 50 }, (_, i) => ({
-  sku: `SKU-${String(i + 1).padStart(4, '0')}`,
-  tenantId: 'demo',
-  nombre: [
-    'Filete de Róbalo Fresco',
-    'Bagre Entero Mediano',
-    'Mojarra Roja 500g',
-    'Camarón Tigre x500g',
-    'Pargo Rojo Entero',
-    'Tilapia Filete Congelado',
-    'Trucha Arcoíris Fresca',
-    'Atún Aleta Amarilla',
-    'Corvina Entera Grande',
-    'Langostino Cocido x1Kg',
-  ][i % 10] + (i >= 10 ? ` #${i + 1}` : ''),
-  codigoBarras: `770999${String(i + 1).padStart(4, '0')}`,
-  categoria: ['PESCADOS', 'MARISCOS', 'CONGELADOS'][i % 3],
-  precioDetal: (Math.floor(Math.random() * 80) + 10) * 1000,
-  precioMayorista: (Math.floor(Math.random() * 70) + 8) * 1000,
-  cantidadMinimaMayorista: 5,
-  stockDisponible: Math.floor(Math.random() * 100),
-  unidadMedida: ['KG', 'UNID', 'GR'][i % 3],
-  activo: true,
-  updatedAt: new Date().toISOString(),
-  esParetoTop100: i < 10,
-}));
+function mapMetodoPagoMostrador(metodo: string): MetodoPagoPrefactura {
+  const norm = metodo.trim().toLowerCase();
+  if (norm === 'tarjeta' || norm === 'datafono') return 'DATAFONO';
+  if (norm === 'transferencia') return 'TRANSFERENCIA';
+  return 'EFECTIVO';
+}
 
 // ============================================================
 // Helpers
@@ -504,7 +495,7 @@ const PanelPreventas: React.FC<PanelPreventasProps> = ({ onCerrar }) => {
 // ── Drawer de Cobro ───────────────────────────────────────────
 interface DrawerCobroProps {
   onCerrar: () => void;
-  onConfirmar: (metodoPago: string) => void;
+  onConfirmar: (metodoPago: string, efectivoRecibido?: number) => void;
 }
 
 const DrawerCobro: React.FC<DrawerCobroProps> = ({ onCerrar, onConfirmar }) => {
@@ -595,7 +586,7 @@ const DrawerCobro: React.FC<DrawerCobroProps> = ({ onCerrar, onConfirmar }) => {
         <div className="px-5 pb-5">
           <button
             type="button"
-            onClick={() => onConfirmar(metodoPago)}
+            onClick={() => onConfirmar(metodoPago, metodoPago === 'efectivo' ? efectivoRecibido : undefined)}
             className="w-full flex items-center justify-center gap-2 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-base font-black transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-400"
             data-testid="mostrador-btn-confirmar-cobro"
           >
@@ -662,8 +653,33 @@ export const MostradorView: React.FC = () => {
     setVendedor,
   } = useMostradorStore();
 
-  // Auth
-  const { currentUser } = useAuthStore();
+  // Auth & Stores Reales
+  const clienteNombre = useMostradorStore((s) => s.clienteNombre);
+  const { currentUser, activeTenant } = useAuthStore();
+  const invProducts = useInventoryStore((s) => s.products);
+  const invStock = useInventoryStore((s) => s.stock);
+  const invStockReserved = useInventoryStore((s) => s.stockReserved);
+  const storeClientes = useClientStore((s) => s.clientes);
+  const turnoActivo = useCashStore((s) => s.turnoActivo);
+  const bodegas = useWarehouseStore((s) => s.bodegas);
+  const primaryBodega = useWarehouseStore((s) => s.getPrimaryBodega());
+
+  const tenantId = activeTenant?.id || 'tenant-01';
+  const tenantRubro = (activeTenant as any)?.rubro;
+  const tenantConfig = useMemo(() => getTenantConfig(tenantId, tenantRubro), [tenantId, tenantRubro]);
+  const resolvedWh = useMemo(
+    () => resolveWarehouseKey(primaryBodega, bodegas),
+    [primaryBodega, bodegas]
+  );
+
+  useEffect(() => {
+    useMostradorStore.getState().hydrateForTenant(tenantId);
+  }, [tenantId]);
+
+  const tenantClientes = useMemo(
+    () => filterClientsForTenant(storeClientes || [], tenantId, tenantRubro, tenantConfig.vertical),
+    [storeClientes, tenantId, tenantRubro, tenantConfig.vertical]
+  );
 
   // Refs
   const busquedaRef = useRef<HTMLInputElement>(null);
@@ -677,20 +693,46 @@ export const MostradorView: React.FC = () => {
   // Motor de búsqueda en memoria
   const engine = useMemo(() => new SearchEngineCore(), []);
 
-  // ── Cargar catálogo al montar ─────────────────────────────
+  // ── Cargar catálogo real desde useInventoryStore (con stock neto = físico - reservado) ──
   useEffect(() => {
-    if (catalogoCargado) {
+    const filtered = filterProductsForTenant(invProducts || [], tenantId, tenantRubro, tenantConfig.vertical)
+      .filter((p) => p.activo !== false);
+
+    if (filtered.length > 0) {
+      const mapped: LocalIndexedDbProduct[] = filtered.map((p) => {
+        const physical = getWarehouseStockQuantity(invStock, p.sku, resolvedWh.bodegaNombre, bodegas);
+        const reserved = getWarehouseStockQuantity(invStockReserved, p.sku, resolvedWh.bodegaNombre, bodegas);
+        const netStock = p.control_inventario === false ? 9999 : Math.max(0, physical - reserved);
+        return {
+          sku: p.sku || p.id,
+          tenantId,
+          nombre: p.nombre,
+          codigoBarras: p.codigo_barras || p.sku || '',
+          categoria: p.categoria || 'GENERAL',
+          precioDetal: Number(p.precio_venta_pos || 0),
+          precioMayorista: Number(p.precio_venta_mayorista || p.precio_venta_pos || 0),
+          cantidadMinimaMayorista: 5,
+          stockDisponible: netStock,
+          unidadMedida: (p.unidadMedida || 'kg').toUpperCase(),
+          activo: p.activo !== false,
+          updatedAt: new Date().toISOString(),
+          esParetoTop100: p.categoriaABC === 'A',
+        };
+      });
+      setCatalogo(mapped);
+      engine.indexProducts(mapped);
+      return;
+    }
+
+    if (catalogoCargado && catalogo.length > 0) {
       engine.indexProducts(catalogo);
       return;
     }
 
-    // En modo dev/demo, usar productos demo
-    setCargandoCatalogo(true);
-    setTimeout(() => {
-      setCatalogo(PRODUCTOS_DEMO);
-      engine.indexProducts(PRODUCTOS_DEMO);
-    }, 300);
-  }, [catalogoCargado]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Si aún no hay inventario cargado, inicializar catálogo vacío sin datos aleatorios
+    setCatalogo([]);
+    setCargandoCatalogo(false);
+  }, [invProducts, invStock, invStockReserved, tenantId, tenantRubro, tenantConfig.vertical, resolvedWh.bodegaNombre, bodegas, setCatalogo, setCargandoCatalogo, engine]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Sincronizar vendedor desde auth ───────────────────────
   useEffect(() => {
@@ -763,12 +805,67 @@ export const MostradorView: React.FC = () => {
     setToast({ mensaje: 'Producto no encontrado', tipo: 'error' });
   }, [productoSeleccionado, resultadosBusqueda, addLinea]);
 
-  const handleF2Preventa = useCallback(() => {
-    const pv = emitirPreventa();
-    if (pv) {
-      setToast({ mensaje: `Preventa ${pv.codigo} emitida`, tipo: 'exito' });
+  const handleF2Preventa = useCallback(async () => {
+    const state = useMostradorStore.getState();
+    if (state.lineas.length === 0) return;
+
+    const vendedorId = state.vendedorId || currentUser?.id || 'usr-mostrador';
+    const vendedorNombre = state.vendedorNombre || currentUser?.nombre || 'Asesor Mostrador';
+    const descuentoPct =
+      state.descuento > 0 && state.totales.subtotal > 0
+        ? Math.min(100, Number(((state.descuento / state.totales.subtotal) * 100).toFixed(4)))
+        : 0;
+
+    const emisionRes = await prefacturaService.emitirPrefactura(
+      {
+        tenantId,
+        vendedorId,
+        vendedorNombre,
+        vendedorCodigo: vendedorId,
+        terminalId: 'MOSTRADOR-01',
+        clienteDocumento: state.clienteDocumento || '222222222',
+        clienteNombre: state.clienteNombre || 'Consumidor Final',
+        items: state.lineas.map((l) => ({
+          productoId: l.producto.sku,
+          sku: l.producto.sku,
+          nombre: l.producto.nombre,
+          cantidad: l.cantidad,
+          precioLista: l.precioUnitario,
+          descuentoPct,
+          supervisorPinAutorizado: descuentoPct > 0,
+        })),
+        observaciones: state.descuento > 0 ? `Descuento Mostrador: $${state.descuento}` : undefined,
+      },
+      undefined,
+      { bodegaId: resolvedWh.bodegaId, bodegaNombre: resolvedWh.bodegaNombre }
+    );
+
+    if (!emisionRes.ok || !emisionRes.prefactura) {
+      setToast({ mensaje: emisionRes.error || 'No se pudo emitir la preventa', tipo: 'error' });
+      return;
     }
-  }, [emitirPreventa]);
+
+    limpiarVenta();
+    const pref = emisionRes.prefactura;
+    void supabaseRealtimePreventasService.broadcastEvent({
+      eventType: 'INSERT_PREVENTA',
+      tenantId,
+      prefacturaId: pref.id,
+      codigoPreventa: pref.codigoPreventa,
+      vendedorId: pref.vendedorId,
+      vendedorNombre: pref.vendedorNombre,
+      terminalId: pref.terminalId,
+      clienteDocumento: pref.clienteDocumento,
+      clienteNombre: pref.clienteNombre,
+      estado: pref.estado,
+      total: pref.total,
+      itemsCount: pref.items.length,
+      timestamp: pref.createdAt,
+    });
+    void useCashierKanbanStore.getState().cargarPreventas(tenantId);
+    setToast({ mensaje: `Preventa ${pref.codigoPreventa} emitida en Caja Central`, tipo: 'exito' });
+    busquedaRef.current?.focus();
+  }, [limpiarVenta, tenantId, currentUser, resolvedWh]);
 
   const handleF6Suspender = useCallback(() => {
     if (lineas.length === 0) return;
@@ -783,14 +880,136 @@ export const MostradorView: React.FC = () => {
     setCobrandoAbierto(true);
   }, [lineas.length, setCobrandoAbierto]);
 
-  const handleConfirmarCobro = useCallback((metodoPago: string) => {
-    const { totales } = useMostradorStore.getState();
-    // En producción: llamar a prefacturaService.emitirPrefactura(...)
-    setToast({ mensaje: `Cobro de ${formatCOP(totales.total)} confirmado (${metodoPago})`, tipo: 'exito' });
+  const handleConfirmarCobro = useCallback(async (metodoPago: string, efectivoRecibido?: number) => {
+    const state = useMostradorStore.getState();
+    if (state.lineas.length === 0) return;
+
+    const vendedorId = state.vendedorId || currentUser?.id || 'usr-mostrador';
+    const vendedorNombre = state.vendedorNombre || currentUser?.nombre || 'Asesor Mostrador';
+    const descuentoPct =
+      state.descuento > 0 && state.totales.subtotal > 0
+        ? Math.min(100, Number(((state.descuento / state.totales.subtotal) * 100).toFixed(4)))
+        : 0;
+
+    const emisionRes = await prefacturaService.emitirPrefactura(
+      {
+        tenantId,
+        vendedorId,
+        vendedorNombre,
+        vendedorCodigo: vendedorId,
+        terminalId: 'MOSTRADOR-01',
+        clienteDocumento: state.clienteDocumento || '222222222',
+        clienteNombre: state.clienteNombre || 'Consumidor Final',
+        items: state.lineas.map((l) => ({
+          productoId: l.producto.sku,
+          sku: l.producto.sku,
+          nombre: l.producto.nombre,
+          cantidad: l.cantidad,
+          precioLista: l.precioUnitario,
+          descuentoPct,
+          supervisorPinAutorizado: descuentoPct > 0,
+        })),
+        observaciones: state.descuento > 0 ? `Descuento Mostrador: $${state.descuento}` : undefined,
+      },
+      undefined,
+      { bodegaId: resolvedWh.bodegaId, bodegaNombre: resolvedWh.bodegaNombre }
+    );
+
+    if (!emisionRes.ok || !emisionRes.prefactura) {
+      setToast({ mensaje: emisionRes.error || 'Stock insuficiente o datos inválidos', tipo: 'error' });
+      return;
+    }
+
+    const pref = emisionRes.prefactura;
+    const rolActual = (currentUser?.rol || '').toLowerCase();
+    const puedeCobrarDirecto = ['cajero', 'admin', 'supervisor', 'gerencia', 'administrativo'].includes(rolActual);
+    const realTurno =
+      (turnoActivo && turnoActivo.estado === 'ABIERTO' ? turnoActivo : null) ||
+      cashService.getTurnos().find((t) => t.estado === 'ABIERTO') ||
+      null;
+
+    if (puedeCobrarDirecto && realTurno?.id) {
+      const metodoCanonico = mapMetodoPagoMostrador(metodoPago);
+      const totalVenta = state.descuento > 0 ? state.totales.total : pref.total;
+
+      const saleRes = await saleLifecycleService.confirmarVentaUnificada({
+        idempotencyKey: `mostrador-${pref.id}`,
+        tenantId,
+        origen: 'MOSTRADOR',
+        bodegaId: resolvedWh.bodegaId,
+        bodegaNombre: resolvedWh.bodegaNombre,
+        cajaId: realTurno.cajaId,
+        turnoId: realTurno.id,
+        terminalId: 'MOSTRADOR-01',
+        vendedorId,
+        vendedorNombre,
+        cajeroId: currentUser?.id || vendedorId,
+        cajeroNombre: currentUser?.nombre || 'Cajero',
+        clienteId: state.clienteId || state.clienteDocumento || null,
+        clienteNombre: state.clienteNombre || 'Consumidor Final',
+        clienteIdentificacion: state.clienteDocumento || '222222222',
+        prefacturaId: pref.id,
+        items: pref.items.map((item) => ({
+          productoId: item.productoId,
+          sku: item.sku || item.productoId,
+          nombre: item.nombre,
+          cantidad: Number(item.cantidad) || 0,
+          precioLista: Number(item.precioLista ?? item.precioFinal) || 0,
+          descuentoPct: Number(item.descuentoPct) || 0,
+          precioFinal: Number(item.precioFinal ?? item.precioLista) || 0,
+          subtotal: Number(item.subtotal) || 0,
+        })),
+        subtotal: state.totales.subtotal,
+        descuentoTotal: state.descuento > 0 ? state.descuento : pref.descuentoTotal,
+        totalFinal: totalVenta,
+        pagos: [{ metodoPago: metodoCanonico, monto: totalVenta }],
+        efectivoRecibido,
+        observaciones: state.descuento > 0 ? `Descuento Mostrador: $${state.descuento}` : undefined,
+        isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
+      });
+
+      if (!saleRes.ok) {
+        await prefacturaService.cancelarPrefactura({
+          tenantId,
+          prefacturaId: pref.id,
+          supervisorId: currentUser?.id || vendedorId,
+          motivo: saleRes.error || 'Error en cobro directo Mostrador',
+        });
+        setToast({ mensaje: saleRes.error || 'No se pudo completar el cobro en Mostrador', tipo: 'error' });
+        return;
+      }
+
+      setToast({
+        mensaje: `Cobro ${pref.codigoPreventa} por ${formatCOP(totalVenta)} confirmado (${metodoPago})`,
+        tipo: 'exito',
+      });
+    } else {
+      void supabaseRealtimePreventasService.broadcastEvent({
+        eventType: 'INSERT_PREVENTA',
+        tenantId,
+        prefacturaId: pref.id,
+        codigoPreventa: pref.codigoPreventa,
+        vendedorId: pref.vendedorId,
+        vendedorNombre: pref.vendedorNombre,
+        terminalId: pref.terminalId,
+        clienteDocumento: pref.clienteDocumento,
+        clienteNombre: pref.clienteNombre,
+        estado: pref.estado,
+        total: pref.total,
+        itemsCount: pref.items.length,
+        timestamp: pref.createdAt,
+      });
+      void useCashierKanbanStore.getState().cargarPreventas(tenantId);
+      setToast({
+        mensaje: `Preventa ${pref.codigoPreventa} (${formatCOP(pref.total)}) enviada a Caja Única`,
+        tipo: 'exito',
+      });
+    }
+
     setCobrandoAbierto(false);
     limpiarVenta();
     busquedaRef.current?.focus();
-  }, [setCobrandoAbierto, limpiarVenta]);
+  }, [setCobrandoAbierto, limpiarVenta, tenantId, currentUser, turnoActivo, resolvedWh]);
 
   // ── Atajos de teclado ─────────────────────────────────────
   useMostradorKeyboard({
@@ -826,6 +1045,33 @@ export const MostradorView: React.FC = () => {
           )}
         </div>
         <div className="flex items-center gap-3 text-xs text-slate-400">
+          {tenantClientes.length > 0 && (
+            <select
+              aria-label="Cliente de mostrador"
+              data-testid="mostrador-cliente-select"
+              value={clienteNombre}
+              onChange={(e) => {
+                const chosen = tenantClientes.find((c) => c.nombre === e.target.value);
+                if (chosen) {
+                  useMostradorStore.getState().setCliente({
+                    id: chosen.id,
+                    documento: chosen.identificacion,
+                    nombre: chosen.nombre,
+                  });
+                } else {
+                  useMostradorStore.getState().setCliente({ nombre: e.target.value });
+                }
+              }}
+              className="px-2 py-1 bg-slate-900/80 border border-slate-600/60 rounded-lg text-xs text-slate-200 max-w-[180px]"
+            >
+              <option value="Consumidor Final">Consumidor Final</option>
+              {tenantClientes.map((c) => (
+                <option key={c.id} value={c.nombre}>
+                  {c.nombre}
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={() => useAppStore.getState().setCurrentView('pos')}

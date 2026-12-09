@@ -144,9 +144,10 @@ describe('AppRoute — Arquitectura Central de Rutas SDD', () => {
         expect(isRouteAllowedForRole(routeId, adminRole)).toBe(true);
       });
 
-      // Vendedor tiene acceso a POS y Caja, pero NO a Kardex o Compras de Muelle
+      // Vendedor tiene acceso a POS y Kanban de Preventas, pero NO a Caja Central, Kardex o Compras de Muelle
       expect(isRouteAllowedForRole(AppRouteId.POS, vendedorRole)).toBe(true);
-      expect(isRouteAllowedForRole(AppRouteId.CASH_DESK, vendedorRole)).toBe(true);
+      expect(isRouteAllowedForRole(AppRouteId.CASHIER_KANBAN, vendedorRole)).toBe(true);
+      expect(isRouteAllowedForRole(AppRouteId.CASH_DESK, vendedorRole)).toBe(false);
       expect(isRouteAllowedForRole(AppRouteId.KARDEX, vendedorRole)).toBe(false);
       expect(isRouteAllowedForRole(AppRouteId.DOCK_PURCHASES, vendedorRole)).toBe(false);
 

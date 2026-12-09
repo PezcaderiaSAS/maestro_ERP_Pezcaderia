@@ -1,5 +1,6 @@
 import type { Product } from '../../types/erp.types';
 import type { Bodega } from '../../store/useWarehouseStore';
+import { resolveWarehouseStockBucket } from '../../utils/warehouseKeyResolver';
 
 /**
  * Representación atómica de inventario por bodega para una tarjeta de producto.
@@ -81,8 +82,8 @@ function getQuantityFromBodega(
   product: Product
 ): number {
   if (!stockNested) return 0;
-  const bodegaDict = stockNested[bodega.id] || stockNested[bodega.nombre];
-  if (!bodegaDict) return 0;
+  const { bucket: bodegaDict } = resolveWarehouseStockBucket(stockNested, bodega, [bodega]);
+  if (!bodegaDict || Object.keys(bodegaDict).length === 0) return 0;
 
   const sku = product.sku || '';
   const id = product.id || '';

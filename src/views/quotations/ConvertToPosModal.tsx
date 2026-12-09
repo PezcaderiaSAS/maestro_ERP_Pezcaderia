@@ -20,6 +20,7 @@ import { b2bQuotationService } from '../../services/b2bQuotationService';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useWarehouseStore } from '../../store/useWarehouseStore';
 import { getTenantConfig } from '../../config/tenantConfig';
+import { resolveWarehouseKey } from '../../utils/warehouseKeyResolver';
 import { PriceTierBadge } from '../pos/components/PriceTierBadge';
 
 interface ConvertToPosModalProps {
@@ -97,10 +98,12 @@ export const ConvertToPosModal: React.FC<ConvertToPosModalProps> = ({
   const handleConvertir = async () => {
     setIsSubmitting(true);
     try {
+      const selectedBodega = bodegaOptions.find((b) => b.id === bodegaId);
+      const canonicalBodega = resolveWarehouseKey(selectedBodega || bodegaId, bodegas).canonicalKey;
       const resultado = await b2bQuotationService.convertirAPreventaPOS({
         cotizacionId: cotizacion.id,
         tenantId,
-        bodegaId,
+        bodegaId: canonicalBodega,
         vendedorId,
         vendedorNombre,
         terminalId,

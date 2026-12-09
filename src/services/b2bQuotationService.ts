@@ -9,6 +9,11 @@ import type {
 } from '../types/b2bQuotation.types';
 import type { Prefactura, ItemPrefacturaInput } from '../types/prefactura.types';
 import { prefacturaService } from './prefacturaService';
+import { supabaseRealtimePreventasService } from './supabaseRealtimePreventasService';
+import { useCashierKanbanStore } from '../stores/useCashierKanbanStore';
+import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
+import { getSupabaseClient } from '../lib/supabase';
+import { isValidUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
 import * as localDb from './localDb';
 
 export interface CrearCotizacionInput {
@@ -45,15 +50,15 @@ export class B2BQuotationService {
     if (!tenantId || this.hydratedTenants.has(tenantId)) return;
     this.hydratedTenants.add(tenantId);
 
-    const persisted = localDb.loadForTenant<B2BQuotation[]>('quotations', tenantId, []);
+    const persisted = localDb.loadForTenant<any[]>('quotations', tenantId, []);
     let maxSeq = 1000;
     const year = new Date().getFullYear();
 
     for (const cot of persisted) {
-      if (!cot || !cot.id) continue;
+      if (!cot || !cot.id || !cot.codigoCotizacion) continue;
       const key = `${tenantId}:${cot.id}`;
       if (!this.cotizaciones.has(key)) {
-        this.cotizaciones.set(key, cot);
+        this.cotizaciones.set(key, cot as B2BQuotation);
       }
       const match = cot.codigoCotizacion?.match(new RegExp(`^COT-${year}-(\\d+)$`));
       if (match) {
@@ -70,13 +75,85 @@ export class B2BQuotationService {
   }
 
   private persistTenant(tenantId: string): void {
-    const lista: B2BQuotation[] = [];
+    const lista: any[] = [];
+    const seenIds = new Set<string>();
     for (const [key, cot] of this.cotizaciones.entries()) {
       if (key.startsWith(`${tenantId}:`)) {
         lista.push(cot);
+        seenIds.add(cot.id);
+      }
+    }
+    // Preservar registros del portal/wizard que comparten clave quotations::<tenantId>
+    const existing = localDb.loadForTenant<any[]>('quotations', tenantId, []);
+    for (const item of existing) {
+      if (item && item.id && !seenIds.has(item.id) && !item.codigoCotizacion) {
+        lista.push(item);
       }
     }
     localDb.saveForTenant('quotations', tenantId, lista);
+  }
+
+  private async syncQuotationToSupabase(cot: B2BQuotation): Promise<void> {
+    if (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test') {
+      return;
+    }
+    try {
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
+      const { data: sessionData } = await supabase.auth.getSession();
+      if (!sessionData?.session?.user?.id) return;
+
+      const tenantUuid = resolveTenantUuid(cot.tenantId);
+      if (!tenantUuid) return;
+      const cotUuid = isValidUuid(cot.id) ? cot.id : toCanonicalUuid(cot.id, 'cotizaciones');
+      const clienteUuid = cot.clienteId ? toCanonicalUuid(cot.clienteId, 'clientes') : null;
+
+      const { error: headErr } = await supabase.from('cotizaciones').upsert(
+        {
+          id: cotUuid,
+          tenant_id: tenantUuid,
+          legacy_id: cot.id,
+          no: cot.codigoCotizacion,
+          cliente_id: clienteUuid,
+          client_name: cot.clienteId,
+          client_ident: cot.clienteId,
+          subtotal: cot.subtotal,
+          descuentos: cot.totalDescuentos,
+          total: cot.totalGeneral,
+          estado: cot.estado,
+          observaciones: cot.observaciones || null,
+          fecha: cot.fechaEmision,
+          vencimiento: cot.fechaVencimiento,
+        } as any,
+        { onConflict: 'id' }
+      );
+
+      if (headErr) {
+        await useOutboxSyncStore.getState().encolarTransaccion('COTIZACION_B2B', cot.id, cot);
+        return;
+      }
+
+      if (cot.items.length > 0) {
+        await supabase.from('cotizaciones_items').delete().eq('cotizacion_id', cotUuid);
+        const rows = cot.items.map((it) => ({
+          tenant_id: tenantUuid,
+          cotizacion_id: cotUuid,
+          sku: it.productoSku,
+          nombre: it.nombre,
+          cantidad: it.cantidad,
+          precio: it.precioUnitarioPactado,
+          descuento: Math.round(((it.precioUnitarioPactado * it.cantidad) * (it.descuentoPct || 0)) / 100),
+          detalle: it.corte || '',
+        }));
+        await supabase.from('cotizaciones_items').insert(rows as any);
+      }
+    } catch {
+      try {
+        await useOutboxSyncStore.getState().encolarTransaccion('COTIZACION_B2B', cot.id, cot);
+      } catch {
+        // Ignorar si store outbox no inicializado
+      }
+    }
   }
 
   /**
@@ -154,8 +231,11 @@ export class B2BQuotationService {
    */
   public async crearCotizacion(input: CrearCotizacionInput): Promise<B2BQuotation> {
     this.ensureHydrated(input.tenantId);
-    const cotizacionId = `cot-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const codigoCotizacion = this.generarConsecutivo(input.tenantId);
+    const cotizacionId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : toCanonicalUuid(`${input.tenantId}:${codigoCotizacion}`, 'cotizaciones');
     const diasVigencia = input.diasVigencia ?? 15;
 
     const fechaEmision = new Date();
@@ -187,6 +267,7 @@ export class B2BQuotationService {
     const storageKey = `${input.tenantId}:${cotizacionId}`;
     this.cotizaciones.set(storageKey, nuevaCotizacion);
     this.persistTenant(input.tenantId);
+    void this.syncQuotationToSupabase(nuevaCotizacion);
 
     return nuevaCotizacion;
   }
@@ -211,6 +292,72 @@ export class B2BQuotationService {
     filtro?: { estado?: QuotationStatus; clienteId?: string }
   ): Promise<B2BQuotation[]> {
     this.ensureHydrated(tenantId);
+
+    if (typeof import.meta === 'undefined' || import.meta.env?.MODE !== 'test') {
+      try {
+        const supabase = getSupabaseClient();
+        const tenantUuid = resolveTenantUuid(tenantId);
+        if (supabase && tenantUuid) {
+          const { data: sessionData } = await supabase.auth.getSession();
+          if (sessionData?.session?.user?.id) {
+            const { data: rows } = await supabase
+              .from('cotizaciones')
+              .select('*, cotizaciones_items(*)')
+              .eq('tenant_id', tenantUuid)
+              .is('deleted_at', null)
+              .order('creado_en', { ascending: false })
+              .limit(100);
+
+            if (Array.isArray(rows)) {
+              for (const row of rows as any[]) {
+                const id = row.legacy_id || row.id;
+                const key = `${tenantId}:${id}`;
+                const existing = this.cotizaciones.get(key);
+                const remoteTs = new Date(row.actualizado_en || row.creado_en || 0).getTime();
+                const localTs = existing ? new Date(existing.updatedAt || existing.createdAt || 0).getTime() : -1;
+                if (row.no?.startsWith('COT-') && (!existing || remoteTs >= localTs)) {
+                  const itemsRaw = Array.isArray(row.cotizaciones_items) ? row.cotizaciones_items : [];
+                  this.cotizaciones.set(key, {
+                    id,
+                    tenantId,
+                    codigoCotizacion: row.no,
+                    clienteId: row.client_ident || row.client_name || 'Cliente B2B',
+                    asesorUsuarioId: existing?.asesorUsuarioId || 'asesor',
+                    estado: (row.estado || 'EMITIDA') as QuotationStatus,
+                    convertidaPrefacturaId: existing?.convertidaPrefacturaId,
+                    items: itemsRaw.map((it: any) => ({
+                      id: it.id,
+                      productoSku: it.sku,
+                      nombre: it.nombre,
+                      cantidad: Number(it.cantidad || 1),
+                      precioUnitarioPactado: Number(it.precio || 0),
+                      tarifaAplicada: 'MAYORISTA',
+                      descuentoPct: 0,
+                      subtotalItem: Number(it.total_linea ?? Number(it.cantidad || 1) * Number(it.precio || 0)),
+                      corte: it.detalle || undefined,
+                    })),
+                    subtotal: Number(row.subtotal || 0),
+                    totalDescuentos: Number(row.descuentos || 0),
+                    totalImpuestos: 0,
+                    totalGeneral: Number(row.total || 0),
+                    diasVigencia: existing?.diasVigencia ?? 15,
+                    fechaEmision: row.fecha || row.creado_en,
+                    fechaVencimiento: row.vencimiento || new Date().toISOString(),
+                    observaciones: row.observaciones || undefined,
+                    createdAt: row.creado_en,
+                    updatedAt: row.actualizado_en,
+                  });
+                }
+              }
+              this.persistTenant(tenantId);
+            }
+          }
+        }
+      } catch {
+        // Fallback silencioso a datos locales
+      }
+    }
+
     const lista: B2BQuotation[] = [];
 
     for (const [key, cot] of this.cotizaciones.entries()) {
@@ -241,17 +388,21 @@ export class B2BQuotationService {
       throw new Error(`Cotización ${cotizacionId} no encontrada`);
     }
 
-    cot.estado = nuevoEstado;
-    cot.updatedAt = new Date().toISOString();
-    if (observacion) {
-      cot.observaciones = cot.observaciones
-        ? `${cot.observaciones} | ${observacion}`
-        : observacion;
-    }
+    const updated: B2BQuotation = {
+      ...cot,
+      estado: nuevoEstado,
+      updatedAt: new Date().toISOString(),
+      observaciones: observacion
+        ? cot.observaciones
+          ? `${cot.observaciones} | ${observacion}`
+          : observacion
+        : cot.observaciones,
+    };
 
-    this.cotizaciones.set(storageKey, cot);
+    this.cotizaciones.set(storageKey, updated);
     this.persistTenant(tenantId);
-    return cot;
+    void this.syncQuotationToSupabase(updated);
+    return updated;
   }
 
   /**
@@ -319,17 +470,22 @@ export class B2BQuotationService {
       corte: it.corte,
     }));
 
-    // Emitir preventa con reserva inmediata de stock (Hard-Hold)
-    const emisionRes = await prefacturaService.emitirPrefactura({
-      tenantId: params.tenantId,
-      vendedorId: params.vendedorId,
-      vendedorNombre: params.vendedorNombre,
-      terminalId: params.terminalId,
-      clienteDocumento: cotizacion.clienteId,
-      clienteNombre: `Cliente B2B (${cotizacion.clienteId})`,
-      items: itemsPrefactura,
-      observaciones: `Conversión desde Cotización ${cotizacion.codigoCotizacion}. Ref: ${cotizacion.observaciones || 'N/A'}`,
-    });
+    // Emitir preventa con reserva inmediata de stock (Hard-Hold) en la bodega seleccionada
+    const emisionRes = await prefacturaService.emitirPrefactura(
+      {
+        tenantId: params.tenantId,
+        vendedorId: params.vendedorId,
+        vendedorNombre: params.vendedorNombre,
+        vendedorCodigo: params.vendedorId,
+        terminalId: params.terminalId,
+        clienteDocumento: cotizacion.clienteId,
+        clienteNombre: `Cliente B2B (${cotizacion.clienteId})`,
+        items: itemsPrefactura,
+        observaciones: `Conversión desde Cotización ${cotizacion.codigoCotizacion}. Ref: ${cotizacion.observaciones || 'N/A'}`,
+      },
+      undefined,
+      { bodegaId: params.bodegaId }
+    );
 
     if (!emisionRes.ok || !emisionRes.prefactura) {
       return {
@@ -339,16 +495,38 @@ export class B2BQuotationService {
     }
 
     // Actualizar cotización a CONVERTIDA y enlazar ID de preventa
-    cotizacion.estado = 'CONVERTIDA';
-    cotizacion.convertidaPrefacturaId = emisionRes.prefactura.id;
-    cotizacion.updatedAt = new Date().toISOString();
-    this.cotizaciones.set(storageKey, cotizacion);
+    const updatedCot: B2BQuotation = {
+      ...cotizacion,
+      estado: 'CONVERTIDA',
+      convertidaPrefacturaId: emisionRes.prefactura.id,
+      updatedAt: new Date().toISOString(),
+    };
+    this.cotizaciones.set(storageKey, updatedCot);
     this.persistTenant(params.tenantId);
+    void this.syncQuotationToSupabase(updatedCot);
+
+    const pref = emisionRes.prefactura;
+    void supabaseRealtimePreventasService.broadcastEvent({
+      eventType: 'INSERT_PREVENTA',
+      tenantId: params.tenantId,
+      prefacturaId: pref.id,
+      codigoPreventa: pref.codigoPreventa,
+      vendedorId: pref.vendedorId,
+      vendedorNombre: pref.vendedorNombre,
+      terminalId: pref.terminalId,
+      clienteDocumento: pref.clienteDocumento,
+      clienteNombre: pref.clienteNombre,
+      estado: pref.estado,
+      total: pref.total,
+      itemsCount: pref.items.length,
+      timestamp: pref.createdAt,
+    });
+    void useCashierKanbanStore.getState().cargarPreventas(params.tenantId);
 
     return {
       ok: true,
-      cotizacion,
-      prefactura: emisionRes.prefactura,
+      cotizacion: updatedCot,
+      prefactura: pref,
     };
   }
 }

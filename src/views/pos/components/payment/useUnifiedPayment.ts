@@ -231,7 +231,9 @@ export function useUnifiedPayment({
       requiereFacturaElectronica,
     };
 
-    onConfirmPayment(payload);
+    Promise.resolve(onConfirmPayment(payload)).catch(() => {
+      // Manejado por el llamador; evita unhandled rejection cuando el pago es abortado
+    });
   }, [
     puedeConfirmar,
     metodoActivo,
@@ -248,23 +250,29 @@ export function useUnifiedPayment({
   ]);
 
   // 8.1 Cobro Directo en Efectivo Exacto (Regla 12 Años / 1-Tap Checkout / F8)
-  const handleCobroEfectivoExactoDirecto = useCallback(() => {
+  const handleCobroEfectivoExactoDirecto = useCallback(async () => {
     if (totalPagar <= 0) return;
-    onConfirmPayment({
-      montoTotal: totalPagar,
-      totalRecibido: totalPagar,
-      vueltoTotal: 0,
-      pagos: [
-        {
-          metodo: 'EFECTIVO',
-          monto: totalPagar,
-          recibido: totalPagar,
-          vuelto: 0,
-        },
-      ],
-      requiereFacturaElectronica,
-    });
-    onClose();
+    try {
+      const res: any = await onConfirmPayment({
+        montoTotal: totalPagar,
+        totalRecibido: totalPagar,
+        vueltoTotal: 0,
+        pagos: [
+          {
+            metodo: 'EFECTIVO',
+            monto: totalPagar,
+            recibido: totalPagar,
+            vuelto: 0,
+          },
+        ],
+        requiereFacturaElectronica,
+      });
+      if (res !== false) {
+        onClose();
+      }
+    } catch {
+      // No cerrar el modal si el pago fue rechazado o cancelado
+    }
   }, [totalPagar, onConfirmPayment, requiereFacturaElectronica, onClose]);
 
   // 9. Manejador de atajos de teclado globales

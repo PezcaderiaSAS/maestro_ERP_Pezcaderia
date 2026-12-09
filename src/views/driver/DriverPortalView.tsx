@@ -3,6 +3,7 @@ import {
   Truck, LogOut, ArrowLeft, RefreshCw, Wifi, WifiOff, AlertTriangle
 } from 'lucide-react';
 import { useDriverDeliveryPwaStore } from '../../store/useDriverDeliveryPwaStore';
+import { useAuthStore } from '../../store/useAuthStore';
 import { useNetworkHeartbeat } from '../../hooks/useNetworkHeartbeat';
 import { useAppStore } from '../../store/useAppStore';
 import { AppRouteId } from '../../routes/AppRoute';
@@ -79,6 +80,7 @@ export const DriverPortalView: React.FC = () => {
     });
     if (confirm.isConfirmed) {
       logout();
+      await useAuthStore.getState().logout();
     }
   };
 

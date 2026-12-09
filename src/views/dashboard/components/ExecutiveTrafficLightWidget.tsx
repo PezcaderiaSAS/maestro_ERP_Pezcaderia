@@ -11,6 +11,7 @@ import {
 import { useAppStore } from '../../../store/useAppStore';
 import { useOrderStore } from '../../../store/useOrderStore';
 import { useInventoryStore } from '../../../store/useInventoryStore';
+import { useCashStore } from '../../../store/useCashStore';
 import { cashService, calcularResumenContableTurno } from '../../../services/cashService';
 import { AppRouteId } from '../../../routes/AppRoute';
 import { useAuthStore } from '../../../store/useAuthStore';
@@ -39,6 +40,8 @@ export function ExecutiveTrafficLightWidget({
   const setCurrentView = useAppStore((s) => s.setCurrentView);
   const activeTenant = useAuthStore((s) => s.activeTenant);
   const quotations = useOrderStore((s) => s.quotations);
+  const ventasStore = useOrderStore((s) => s.ventas);
+  const turnoActivoStore = useCashStore((s) => s.turnoActivo);
   const products = useInventoryStore((s) => s.products);
   const stock = useInventoryStore((s) => s.stock);
 
@@ -56,7 +59,9 @@ export function ExecutiveTrafficLightWidget({
   const { cajaDisponible, baseInicial, ventasTurno, egresosTurno } = useMemo(() => {
     try {
       const turnos = cashService.getTurnos();
-      const turnoActivo = turnos.find((t) => t.estado === 'ABIERTO');
+      const turnoActivo =
+        (turnoActivoStore && turnoActivoStore.estado === 'ABIERTO' ? turnoActivoStore : null) ||
+        turnos.find((t) => t.estado === 'ABIERTO');
       if (turnoActivo) {
         const movimientos =
           typeof cashService.getMovimientos === 'function'
@@ -101,7 +106,7 @@ export function ExecutiveTrafficLightWidget({
       ventasTurno: totalFallback,
       egresosTurno: 0,
     };
-  }, [cajaDisponibleOverride]);
+  }, [cajaDisponibleOverride, turnoActivoStore]);
 
   // 2. Cálculo de Pedidos Listos y En Ruta
   const { pedidosListos, pedidosEnRuta, totalTransito } = useMemo(() => {
@@ -112,8 +117,19 @@ export function ExecutiveTrafficLightWidget({
         totalTransito: pedidosListosOverride + pedidosEnRutaOverride,
       };
     }
-    const listos = quotations.filter((q) => q.estado && ['LISTO', 'Listo', 'listo'].includes(q.estado)).length;
-    const enRuta = quotations.filter((q) =>
+    const seenIds = new Set<string>();
+    const combinedOrders: Array<{ id?: string; estado?: string }> = [];
+    for (const q of quotations) {
+      if (q?.id) seenIds.add(q.id);
+      combinedOrders.push(q);
+    }
+    for (const v of ventasStore) {
+      if ((v as any)?.id && seenIds.has((v as any).id)) continue;
+      combinedOrders.push(v as any);
+    }
+
+    const listos = combinedOrders.filter((q) => q.estado && ['LISTO', 'Listo', 'listo'].includes(q.estado)).length;
+    const enRuta = combinedOrders.filter((q) =>
       q.estado && ['EN_DESPACHO', 'En Despacho', 'en_despacho'].includes(q.estado)
     ).length;
     return {
@@ -121,7 +137,7 @@ export function ExecutiveTrafficLightWidget({
       pedidosEnRuta: enRuta,
       totalTransito: listos + enRuta,
     };
-  }, [quotations, pedidosListosOverride, pedidosEnRutaOverride]);
+  }, [quotations, ventasStore, pedidosListosOverride, pedidosEnRutaOverride]);
 
   // 3. Cálculo de Productos con Stock Crítico
   const stockCriticoCount = useMemo(() => {

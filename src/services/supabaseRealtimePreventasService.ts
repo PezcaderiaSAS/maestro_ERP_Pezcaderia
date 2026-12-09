@@ -2,6 +2,7 @@
 // Servicio Central de Suscripción Resiliente de Canales Supabase Realtime (SPEC-045: TASK-045-02)
 
 import { getSupabaseClient } from '../lib/supabase';
+import { resolveTenantUuid } from '../utils/canonicalUuid';
 import type {
   RealtimePreventaEvent,
   RealtimeBroadcastPulse,
@@ -293,14 +294,15 @@ export class SupabaseRealtimePreventasService {
           this.handleRawPayload(tenantId, payload?.payload);
         });
 
-      // 2. Escuchar cambios de base de datos CDC (postgres_changes)
+      // 2. Escuchar cambios de base de datos CDC (postgres_changes) sobre pos_prefacturas
+      const tenantUuidFilter = resolveTenantUuid(tenantId) || tenantId;
       channel.on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
-          table: 'prefacturas',
-          filter: `tenant_id=eq.${tenantId}`,
+          table: 'pos_prefacturas',
+          filter: `tenant_id=eq.${tenantUuidFilter}`,
         },
         (payload: any) => {
           this.handlePostgresChanges(tenantId, payload);
@@ -370,7 +372,7 @@ export class SupabaseRealtimePreventasService {
         tenantId,
         prefacturaId: rec.id,
         codigoPreventa: rec.codigo_preventa || rec.codigoPreventa || 'PRE-TEMP',
-        vendedorId: rec.vendedor_id || rec.vendedorId || 'unknown',
+        vendedorId: rec.vendedor_codigo || rec.vendedor_id || rec.vendedorId || 'unknown',
         vendedorNombre: rec.vendedor_nombre || rec.vendedorNombre || 'Vendedor',
         terminalId: rec.terminal_id || rec.terminalId || 'POS',
         clienteDocumento: rec.cliente_documento || rec.clienteDocumento,
@@ -387,7 +389,7 @@ export class SupabaseRealtimePreventasService {
         tenantId,
         prefacturaId: rec.id,
         codigoPreventa: rec.codigo_preventa || rec.codigoPreventa || 'PRE-TEMP',
-        vendedorId: rec.vendedor_id || rec.vendedorId || 'unknown',
+        vendedorId: rec.vendedor_codigo || rec.vendedor_id || rec.vendedorId || 'unknown',
         vendedorNombre: rec.vendedor_nombre || rec.vendedorNombre || 'Vendedor',
         terminalId: rec.terminal_id || rec.terminalId || 'POS',
         cajeroId: rec.cajero_id || rec.cajeroId,
@@ -404,7 +406,7 @@ export class SupabaseRealtimePreventasService {
         tenantId,
         prefacturaId: rec.id,
         codigoPreventa: rec.codigo_preventa || rec.codigoPreventa || '',
-        vendedorId: rec.vendedor_id || rec.vendedorId || '',
+        vendedorId: rec.vendedor_codigo || rec.vendedor_id || rec.vendedorId || '',
         vendedorNombre: rec.vendedor_nombre || rec.vendedorNombre || '',
         terminalId: rec.terminal_id || rec.terminalId || '',
         estado: 'ANULADA',

@@ -1,36 +1,24 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, bootAuthenticatedApp } from './fixtures/testFixtures';
 
 test.describe('E2E Alquiler de Cuarto Frío y Custodia WMS 3PL', () => {
   test.beforeEach(async ({ page }) => {
-    // Aceptar consentimiento de Habeas Data para evitar modales bloqueantes
-    await page.addInitScript(() => {
-      localStorage.setItem('erp_habeas_data_consent', 'true');
+    await bootAuthenticatedApp(page, {
+      viewport: { width: 1366, height: 768 },
+      hashRoute: '#/alquiler_cf',
     });
   });
 
   test('1. Navegación al módulo de Alquiler de Cuarto Frío desde la Barra Lateral', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.locator('body')).toBeVisible();
-
-    // Localizar y hacer clic en el botón de menú lateral
-    const navCuartoFrio = page.locator('[data-testid="nav-alquiler-cf"]');
-    await expect(navCuartoFrio).toBeVisible();
-    await navCuartoFrio.click();
-
     // Validar encabezado y título principal del módulo
     const titulo = page.getByRole('heading', { name: /Alquiler de Cuarto Frío y Custodia 3PL/i });
-    await expect(titulo).toBeVisible();
+    await expect(titulo).toBeVisible({ timeout: 15000 });
 
     // Validar badge de capacidad nominal
     await expect(page.getByText('800 Kg / Posición')).toBeVisible();
   });
 
   test('2. Verificación de Pestañas y Métricas de Capacidad en el Dashboard', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('[data-testid="nav-alquiler-cf"]').click();
-
-    // Verificar las 6 pestañas
-    await expect(page.getByRole('button', { name: /Dashboard & Capacidad/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /Dashboard & Capacidad/i })).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('button', { name: /Contratos de Alquiler/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Clientes & Catálogo 3PL/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Báscula & Movimientos/i })).toBeVisible();
@@ -45,11 +33,9 @@ test.describe('E2E Alquiler de Cuarto Frío y Custodia WMS 3PL', () => {
   });
 
   test('3. Modal de Registro de Contrato: Regla de 800 Kg por Posición y Fechas', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('[data-testid="nav-alquiler-cf"]').click();
-
     // Abrir modal de nuevo contrato
     const btnNuevoContrato = page.getByRole('button', { name: /Nuevo Contrato/i }).first();
+    await expect(btnNuevoContrato).toBeVisible({ timeout: 15000 });
     await btnNuevoContrato.click();
 
     // Validar presencia del modal
@@ -69,11 +55,9 @@ test.describe('E2E Alquiler de Cuarto Frío y Custodia WMS 3PL', () => {
   });
 
   test('4. Operación de Báscula: Verificación de Pesaje Bruto, Tara y Neto', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('[data-testid="nav-alquiler-cf"]').click();
-
     // Abrir modal de recepción de báscula
     const btnRecepcion = page.getByRole('button', { name: /Recepción Báscula \(Entrada\)/i }).first();
+    await expect(btnRecepcion).toBeVisible({ timeout: 15000 });
     await btnRecepcion.click();
 
     await expect(page.getByText(/Operación de Báscula: Recepción \/ Ingreso en Custodia/i)).toBeVisible();
@@ -93,11 +77,10 @@ test.describe('E2E Alquiler de Cuarto Frío y Custodia WMS 3PL', () => {
   });
 
   test('5. Existencias en Custodia: Aislamiento Contable y Certificado Oficial', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('[data-testid="nav-alquiler-cf"]').click();
-
     // Cambiar a la pestaña Existencias en Custodia
-    await page.getByRole('button', { name: /Existencias en Custodia/i }).click();
+    const tabExistencias = page.getByRole('button', { name: /Existencias en Custodia/i });
+    await expect(tabExistencias).toBeVisible({ timeout: 15000 });
+    await tabExistencias.click();
 
     // Validar encabezado de aislamiento
     await expect(page.getByText(/Inventario de Terceros en Custodia \(Aislado de Cuenta 1435\)/i)).toBeVisible();
@@ -108,11 +91,10 @@ test.describe('E2E Alquiler de Cuarto Frío y Custodia WMS 3PL', () => {
   });
 
   test('6. Transición a Causación Contable (Cuenta 4155)', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('[data-testid="nav-alquiler-cf"]').click();
-
     // Cambiar a la pestaña de Causación Contable
-    await page.getByRole('button', { name: /Causación Contable \(4155\)/i }).click();
+    const tabCausacion = page.getByRole('button', { name: /Causación Contable \(4155\)/i });
+    await expect(tabCausacion).toBeVisible({ timeout: 15000 });
+    await tabCausacion.click();
 
     // Validar columnas contables
     await expect(page.getByText(/Causaciones Contables de Almacenamiento/i)).toBeVisible();

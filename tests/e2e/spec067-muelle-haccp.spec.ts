@@ -276,7 +276,7 @@ test.describe('SPEC-067 TASK-067-54: Compras en Muelle & HACCP (ERP-UX-092..100,
       hashRoute: '#/compras_muelle',
     });
 
-    await expect(page.locator('[data-testid="purchases-receiving-view"]')).toBeVisible();
+    await expect(page.locator('[data-testid="purchases-receiving-view"]')).toBeVisible({ timeout: 20000 });
     await assertNoHorizontalOverflow(page, 2);
 
     // Abrir modal [+ Nuevo Proveedor] en móvil y verificar sin overflow

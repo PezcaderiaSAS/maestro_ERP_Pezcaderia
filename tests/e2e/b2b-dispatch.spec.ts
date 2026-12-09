@@ -1,97 +1,49 @@
-import { test, expect } from '@playwright/test';
-import { SEED_DATA as POS_SEED_DATA } from '../../src/dev/seeds/seedPOS';
-import { SEED_DATA as CASH_SEED_DATA } from '../../src/dev/seeds/seedCash';
+import { test, expect, bootAuthenticatedApp, navigateToHashRoute } from './fixtures/testFixtures';
+import { AppRouteId } from '../../src/routes/AppRoute';
 
 test.describe('B2B Picking, Packing & Despachos - Catch Weight y Remisiones WMS', () => {
   test.beforeEach(async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-
-    const seedData = {
-      ...POS_SEED_DATA,
-      ...CASH_SEED_DATA,
-      erp_habeas_data_consent: {
-        timestamp: new Date().toISOString(),
-        regulation: 'Ley 1581 de 2012 (Colombia) / RGPD',
-        version: '1.0.0-enterprise',
-        status: 'ACEPTADO',
+    const orderSeed = [
+      {
+        id: 'quote-test-trucha-b2b',
+        numeroPedido: 'PED-2026-0042',
+        clienteId: 'cli-restaurante-mar',
+        cliente: 'Restaurante Mar Gourmet',
+        clienteNombre: 'Restaurante Mar Gourmet',
+        fecha: new Date().toLocaleDateString('es-CO'),
+        estado: 'CREADO',
+        total: 84000,
+        totalFinal: 84000,
+        subtotal: 84000,
+        lineas: [
+          {
+            id: 'line-trucha-1',
+            productoId: 'prod-trucha',
+            nombre: 'Trucha Arcoiris',
+            modalidadVenta: 'CATCH_WEIGHT_PIEZAS',
+            piezasSolicitadas: 5,
+            calibreMinGramos: 450,
+            calibreMaxGramos: 500,
+            cantidadSolicitada: 2.375,
+            pesoEstimado: 2.375,
+            precioPactado: 35000,
+            totalLinea: 83125,
+            corte: 'eviscerado',
+            empaque: 'hielo',
+          },
+        ],
       },
-      // Inyectar orden B2B con Catch Weight (5 truchas de 450-500g)
-      pezcaderia_quotations: [
-        {
-          id: 'quote-test-trucha-b2b',
-          numeroPedido: 'PED-2026-0042',
-          clienteId: 'cli-restaurante-mar',
-          cliente: 'Restaurante Mar Gourmet',
-          clienteNombre: 'Restaurante Mar Gourmet',
-          fecha: new Date().toLocaleDateString('es-CO'),
-          estado: 'CREADO',
-          total: 84000,
-          totalFinal: 84000,
-          subtotal: 84000,
-          lineas: [
-            {
-              id: 'line-trucha-1',
-              productoId: 'prod-trucha',
-              nombre: 'Trucha Arcoiris',
-              modalidadVenta: 'CATCH_WEIGHT_PIEZAS',
-              piezasSolicitadas: 5,
-              calibreMinGramos: 450,
-              calibreMaxGramos: 500,
-              cantidadSolicitada: 2.375,
-              pesoEstimado: 2.375,
-              precioPactado: 35000,
-              totalLinea: 83125,
-              corte: 'eviscerado',
-              empaque: 'hielo',
-            }
-          ]
-        }
-      ],
-      pezcaderia_ventas: [
-        {
-          id: 'quote-test-trucha-b2b',
-          numeroPedido: 'PED-2026-0042',
-          clienteId: 'cli-restaurante-mar',
-          cliente: 'Restaurante Mar Gourmet',
-          clienteNombre: 'Restaurante Mar Gourmet',
-          fecha: new Date().toLocaleDateString('es-CO'),
-          estado: 'CREADO',
-          total: 84000,
-          totalFinal: 84000,
-          subtotal: 84000,
-          lineas: [
-            {
-              id: 'line-trucha-1',
-              productoId: 'prod-trucha',
-              nombre: 'Trucha Arcoiris',
-              modalidadVenta: 'CATCH_WEIGHT_PIEZAS',
-              piezasSolicitadas: 5,
-              calibreMinGramos: 450,
-              calibreMaxGramos: 500,
-              cantidadSolicitada: 2.375,
-              pesoEstimado: 2.375,
-              precioPactado: 35000,
-              totalLinea: 83125,
-              corte: 'eviscerado',
-              empaque: 'hielo',
-            }
-          ]
-        }
-      ]
-    };
+    ];
 
-    await page.addInitScript((data) => {
-      localStorage.clear();
-      for (const [key, value] of Object.entries(data)) {
-        localStorage.setItem(key, JSON.stringify(value));
-      }
-    }, seedData);
-
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await expect(page.locator('.sidebar-menu')).toBeVisible({ timeout: 15000 });
-    await page.click('[data-testid="nav-kanban"]');
-    await page.waitForLoadState('domcontentloaded');
+    await bootAuthenticatedApp(page, {
+      viewport: { width: 1440, height: 900 },
+      hashRoute: '#/kanban',
+      seedOverrides: {
+        pezcaderia_quotations: orderSeed,
+        pezcaderia_ventas: orderSeed,
+      },
+    });
+    await navigateToHashRoute(page, AppRouteId.ORDERS_KANBAN);
   });
 
   test('Debe visualizar el Tablero Kanban B2B con sus 2 pestañas operativas', async ({ page }) => {

@@ -1,43 +1,21 @@
-import { test, expect } from '@playwright/test';
-import { SEED_DATA as POS_SEED_DATA } from '../../src/dev/seeds/seedPOS';
-import { SEED_DATA as CASH_SEED_DATA } from '../../src/dev/seeds/seedCash';
+import { test, expect, bootAuthenticatedApp, navigateToHashRoute } from './fixtures/testFixtures';
+import { AppRouteId } from '../../src/routes/AppRoute';
 
 test.describe('Portal de Clientes B2B Auto-Servicio HORECA (TASK-027-06)', () => {
   test.beforeEach(async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-
-    const seedData = {
-      ...POS_SEED_DATA,
-      ...CASH_SEED_DATA,
-      erp_habeas_data_consent: {
-        timestamp: new Date().toISOString(),
-        regulation: 'Ley 1581 de 2012 (Colombia) / RGPD',
-        version: '1.0.0-enterprise',
-        status: 'ACEPTADO',
-      },
-    };
-
-    await page.addInitScript((data) => {
-      localStorage.clear();
-      for (const [key, value] of Object.entries(data)) {
-        localStorage.setItem(key, JSON.stringify(value));
-      }
-    }, seedData);
-
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
+    await bootAuthenticatedApp(page, {
+      viewport: { width: 1440, height: 900 },
+      hashRoute: '#/portal_b2b',
+    });
   });
 
   test('1. Debe navegar al Portal B2B HORECA desde el menú lateral y verificar la vista completa', async ({
     page,
   }) => {
-    // 1. Clic en el botón del Sidebar
-    const navPortal = page.locator('[data-testid="nav-portal-b2b"]');
-    await expect(navPortal).toBeVisible({ timeout: 15000 });
-    await navPortal.click();
+    await navigateToHashRoute(page, AppRouteId.B2B_PORTAL);
 
     // 2. Verificar que los componentes clave estén visibles
-    await expect(page.locator('[data-testid="b2b-customer-portal-view"]')).toBeVisible();
+    await expect(page.locator('[data-testid="b2b-customer-portal-view"]')).toBeVisible({ timeout: 15000 });
     await expect(page.locator('[data-testid="b2b-client-header-bar"]')).toBeVisible();
     await expect(page.locator('[data-testid="b2b-credit-card-summary"]')).toBeVisible();
     await expect(page.locator('[data-testid="b2b-catalog-grid"]')).toBeVisible();
@@ -50,8 +28,7 @@ test.describe('Portal de Clientes B2B Auto-Servicio HORECA (TASK-027-06)', () =>
   test('2. Debe permitir búsqueda predictiva y filtrado de catálogo de productos del mar', async ({
     page,
   }) => {
-    await page.locator('[data-testid="nav-portal-b2b"]').click();
-    await expect(page.locator('[data-testid="b2b-catalog-grid"]')).toBeVisible();
+    await expect(page.locator('[data-testid="b2b-catalog-grid"]')).toBeVisible({ timeout: 15000 });
 
     // Búsqueda por texto
     const searchInput = page.locator('[data-testid="input-catalog-search"]');
@@ -72,11 +49,9 @@ test.describe('Portal de Clientes B2B Auto-Servicio HORECA (TASK-027-06)', () =>
   test('3. Debe abrir el configurador táctil, elegir corte marino y empaque con hielo, y agregar al carrito', async ({
     page,
   }) => {
-    await page.locator('[data-testid="nav-portal-b2b"]').click();
-
     // Clic en configurar el primer producto
     const btnConfigure = page.locator('[data-testid^="btn-select-product-"]').first();
-    await expect(btnConfigure).toBeVisible();
+    await expect(btnConfigure).toBeVisible({ timeout: 15000 });
     await btnConfigure.click();
 
     // Verificar modal de corte y empaque
@@ -99,10 +74,10 @@ test.describe('Portal de Clientes B2B Auto-Servicio HORECA (TASK-027-06)', () =>
   test('4. Flujo Checkout: Abrir carrito, ingresar fecha/jornada, y transmitir pedido HORECA', async ({
     page,
   }) => {
-    await page.locator('[data-testid="nav-portal-b2b"]').click();
-
     // Configurar y agregar 1 item
-    await page.locator('[data-testid^="btn-select-product-"]').first().click();
+    const btnSelect = page.locator('[data-testid^="btn-select-product-"]').first();
+    await expect(btnSelect).toBeVisible({ timeout: 15000 });
+    await btnSelect.click();
     const modal = page.locator('[data-testid="b2b-item-configurator-modal"]');
     await modal.locator('[data-testid="btn-confirm-add-cart"]').click();
 
@@ -125,10 +100,9 @@ test.describe('Portal de Clientes B2B Auto-Servicio HORECA (TASK-027-06)', () =>
   test('5. Debe abrir el drawer de plantillas recurrentes y permitir re-ordenar con 1 clic', async ({
     page,
   }) => {
-    await page.locator('[data-testid="nav-portal-b2b"]').click();
-
     // Abrir drawer de plantillas
     const btnTemplates = page.locator('[data-testid="btn-open-recurring-templates"]');
+    await expect(btnTemplates).toBeVisible({ timeout: 15000 });
     await btnTemplates.click();
 
     const drawer = page.locator('[data-testid="b2b-recurring-templates-drawer"]');
@@ -149,9 +123,8 @@ test.describe('Portal de Clientes B2B Auto-Servicio HORECA (TASK-027-06)', () =>
   test('6. Verificación Responsiva Móvil (375 px) con touch targets accesibles >= 48px', async ({
     page,
   }) => {
-    // 1. Navegar primero al portal en vista normal
-    await page.locator('[data-testid="nav-portal-b2b"]').click();
-    await expect(page.locator('[data-testid="b2b-customer-portal-view"]')).toBeVisible();
+    // 1. Verificar vista portal cargada
+    await expect(page.locator('[data-testid="b2b-customer-portal-view"]')).toBeVisible({ timeout: 15000 });
 
     // 2. Cambiar a viewport móvil iPhone SE (375 px)
     await page.setViewportSize({ width: 375, height: 812 });

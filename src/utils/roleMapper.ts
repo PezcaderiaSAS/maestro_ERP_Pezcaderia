@@ -7,13 +7,18 @@
  */
 
 import type { UserRole } from '../store/useAppStore';
+import type { RoleRbac } from '../types/auth.types';
 
 export type RolAccesoEmpleado =
   | 'ADMINISTRADOR'
+  | 'GERENTE'
+  | 'ADMINISTRATIVO'
+  | 'SUPERVISOR'
+  | 'CONTADOR'
   | 'VENDEDOR'
+  | 'CAJERO'
   | 'BODEGUERO'
-  | 'REPARTIDOR'
-  | 'GERENTE';
+  | 'REPARTIDOR';
 
 export interface ActiveUserSession {
   empleadoId: string;
@@ -21,12 +26,49 @@ export interface ActiveUserSession {
   identificacion: string;
   cargo: string;
   rol: UserRole;
+  rolRbac?: RoleRbac;
   avatarColor?: string;
   turnoIniciadoAt: string;
 }
 
 /**
- * Traduce el rol administrativo de RRHH al UserRole canónico del ERP.
+ * Traduce el rol administrativo de RRHH al RoleRbac granular de 9 roles del ERP.
+ */
+export function mapRolAccesoToRoleRbac(rol: RolAccesoEmpleado | string): RoleRbac {
+  const normalized = (rol || '').trim().toUpperCase();
+
+  switch (normalized) {
+    case 'ADMINISTRADOR':
+    case 'ADMIN':
+    case 'SUPERADMIN':
+    case 'SUPER_ADMIN':
+      return 'admin';
+    case 'GERENTE':
+    case 'GERENCIA':
+      return 'gerencia';
+    case 'ADMINISTRATIVO':
+      return 'administrativo';
+    case 'SUPERVISOR':
+      return 'supervisor';
+    case 'CONTADOR':
+      return 'contador';
+    case 'VENDEDOR':
+      return 'vendedor';
+    case 'CAJERO':
+      return 'cajero';
+    case 'BODEGUERO':
+    case 'BODEGA':
+      return 'bodeguero';
+    case 'REPARTIDOR':
+    case 'CONDUCTOR':
+      return 'repartidor';
+    default:
+      return 'vendedor';
+  }
+}
+
+/**
+ * Traduce el rol administrativo de RRHH al UserRole canónico del ERP (compatibilidad heredada).
  */
 export function mapRolAccesoToUserRole(rol: RolAccesoEmpleado | string): UserRole {
   const normalized = (rol || '').trim().toUpperCase();
@@ -37,12 +79,15 @@ export function mapRolAccesoToUserRole(rol: RolAccesoEmpleado | string): UserRol
     case 'ADMIN':
       return 'admin';
     case 'VENDEDOR':
+    case 'CAJERO':
       return 'vendedor';
     case 'BODEGUERO':
     case 'BODEGA':
       return 'bodega';
     case 'REPARTIDOR':
     case 'ADMINISTRATIVO':
+    case 'SUPERVISOR':
+    case 'CONTADOR':
     default:
       return 'administrativo';
   }

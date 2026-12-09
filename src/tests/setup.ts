@@ -39,6 +39,24 @@ const sessionStorageMock = (() => {
 
 Object.defineProperty(window, 'sessionStorage', { value: sessionStorageMock });
 
+// Mock de window.matchMedia (requerido por sweetalert2 en JSDOM, inmune a vi.resetAllMocks)
+if (typeof window !== 'undefined') {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
 // Mock de Crypto para UUIDs en node/browser testing
 if (!globalThis.crypto) {
   Object.defineProperty(globalThis, 'crypto', {

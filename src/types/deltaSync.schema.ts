@@ -13,6 +13,7 @@ export const TipoOperacionOutboxSchema = z.enum([
   'ACTUALIZACION_STOCK_DELTA',
   'CAMBIO_PRECIO_CATALOGO',
   'COTIZACION_B2B',
+  'PEDIDO_B2B',
 ]);
 
 export type TipoOperacionOutbox = z.infer<typeof TipoOperacionOutboxSchema>;
@@ -51,7 +52,7 @@ export const PreventaSyncSchema = z.object({
   subtotal: z.number().nonnegative('El subtotal no puede ser negativo'),
   descuentoTotal: z.number().nonnegative('El descuento total no puede ser negativo'),
   total: z.number().positive('El total debe ser positivo'),
-  estado: z.enum(['PENDIENTE_COBRO', 'PAGADO', 'ANULADO', 'EN_PROCESO', 'COBRADO']),
+  estado: z.enum(['PENDIENTE_COBRO', 'EN_COBRO', 'PAGADA', 'DESPACHADA', 'ANULADA']),
   notas: z.string().optional(),
   detallesDespacho: z.string().optional(),
   cajeroId: z.string().optional(),

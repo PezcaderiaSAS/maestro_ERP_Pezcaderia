@@ -18,6 +18,8 @@ import {
   getAutocompleteSuggestions,
   focusPosSearchInput,
 } from '../../../services/productSearchService';
+import { useInventoryStore } from '../../../store/useInventoryStore';
+import { getWarehouseStockQuantity } from '../../../utils/warehouseKeyResolver';
 
 /**
  * Función canónica para determinar si un producto es pesable (Balanza / KG)
@@ -132,6 +134,19 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
   const [isSupervisorModalOpen, setIsSupervisorModalOpen] = useState(false);
   const internalSearchRef = useRef<HTMLInputElement>(null);
   const activeSearchRef = searchInputRef || internalSearchRef;
+  const stockReserved = useInventoryStore((s) => s.stockReserved);
+
+  const netStockMap = useMemo(() => {
+    if (!stockReserved || Object.keys(stockReserved).length === 0) {
+      return stockMap;
+    }
+    const next: Record<string, number> = {};
+    for (const [key, physical] of Object.entries(stockMap || {})) {
+      const reserved = getWarehouseStockQuantity(stockReserved, key, 'Bodega Principal');
+      next[key] = Math.max(0, Number(physical || 0) - reserved);
+    }
+    return next;
+  }, [stockMap, stockReserved]);
 
   const productSearchIndex = useMemo(() => buildProductSearchIndex(products), [products]);
   const autocompleteSuggestions = useMemo(
@@ -325,7 +340,7 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
         onToggleModoCajero={onToggleModoCajero}
         suggestions={autocompleteSuggestions}
         onSelectSuggestion={handleSelectAutocomplete}
-        stockMap={stockMap}
+        stockMap={netStockMap}
         externalSearchInputRef={activeSearchRef}
       />
 
@@ -380,7 +395,7 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
           >
             <POSMultivendorCatalog
               products={products}
-              stockMap={stockMap}
+              stockMap={netStockMap}
               warehouseStockMap={warehouseStockMap}
               onAddToCart={handleAddToCartAndFocus}
               onOpenScaleModal={handleOpenScaleModal}

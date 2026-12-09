@@ -67,6 +67,14 @@ import { useEventStore } from '../store/useEventStore';
 import { useAppStore } from '../store/useAppStore';
 import { useSupplierStore } from '../store/useSupplierStore';
 import { useWarehouseStore } from '../store/useWarehouseStore';
+import { useAuthStore } from '../store/useAuthStore';
+import {
+  getWarehouseStockQuantity,
+  resolveWarehouseKey,
+  resolveWarehouseStockBucket,
+  applyWarehouseStockDeltaImmutable,
+} from '../utils/warehouseKeyResolver';
+import { registrarMovimientoKardex } from '../services/inventoryService';
 import type { ProductCatalog, ProductPricing, Product } from '../types/erp.types';
 
 const generateId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 5)}`;
@@ -176,14 +184,20 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
 
   // Helper to calculate stock in a specific bodega for a given SKU
   const getStockInBodega = (sku: string, bodegaName: string) => {
-    return stock[bodegaName]?.[sku] || 0;
+    return getWarehouseStockQuantity(stock, sku, bodegaName, bodegas);
   };
 
-  // Helper to calculate total stock across all bodegas for a given SKU
+  // Helper to calculate total stock across all canonical warehouses for a given SKU (sin duplicar alias)
   const getTotalStock = (sku: string) => {
-    return Object.keys(stock).reduce((acc: any, bodegaName: string) => {
-      return acc + getStockInBodega(sku, bodegaName);
-    }, 0);
+    const seenCanonical = new Set<string>();
+    let total = 0;
+    for (const bodegaName of Object.keys(stock || {})) {
+      const canonical = resolveWarehouseKey(bodegaName, bodegas).bodegaId;
+      if (seenCanonical.has(canonical)) continue;
+      seenCanonical.add(canonical);
+      total += getStockInBodega(sku, bodegaName);
+    }
+    return total;
   };
 
   // --- ALERTAS INVENTARIO ABC ---
@@ -939,29 +953,37 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
         });
       });
 
-      // 2. Actualizar stock para cada producto recibido en la orden de compra asíncronamente
-      const newStock = { ...stock };
-      if (!newStock[bodegaDestino]) {
-        newStock[bodegaDestino] = {};
-      }
+      // 2. Actualizar stock para cada producto recibido en la orden de compra asíncronamente (clave canónica)
+      const activeTenantId = useAuthStore.getState().activeTenant?.id;
+      const resolvedCompraWh = resolveWarehouseKey(bodegaDestino, bodegas);
+      let newStock = { ...stock };
       itemsAProcesar.forEach((item: any) => {
-        const currentStock = newStock[bodegaDestino][item.sku] || 0;
-        newStock[bodegaDestino][item.sku] = currentStock + Number(item.cantidad);
+        newStock = applyWarehouseStockDeltaImmutable(
+          newStock,
+          item.sku,
+          Number(item.cantidad) || 0,
+          resolvedCompraWh.bodegaNombre,
+          bodegas
+        );
       });
       await setStockAsync(newStock);
 
-      // 3. Registrar Movimiento de Inventario (WMS Kardex) para cada producto asíncronamente
+      // 3. Registrar Movimiento de Inventario (WMS Kardex + kardex_movements) para cada producto asíncronamente
       for (const item of itemsAProcesar) {
         const loteItem = item.lote || `LT-${Date.now().toString().slice(-6)}`.toUpperCase();
-        const nombreItem = item.nombre || products.find(p => p.sku === item.sku)?.nombre || item.sku;
-        
+        const prodMatch = products.find(p => p.sku === item.sku);
+        const nombreItem = item.nombre || prodMatch?.nombre || item.sku;
+        const costoUnit = Number(item.precioUnitario ?? prodMatch?.precio_compra ?? 0);
+        const nowIso = new Date().toISOString();
+
         const newMov: MovimientoInventario = {
           id: generateId('mov'),
-          timestamp: new Date().toISOString(),
+          tenantId: activeTenantId,
+          timestamp: nowIso,
           tipo: 'ENTRADA_COMPRA',
           sku: item.sku,
           nombreProducto: nombreItem,
-          bodegaDestino: bodegaDestino,
+          bodegaDestino: resolvedCompraWh.bodegaNombre,
           cantidad: Number(item.cantidad),
           lote: loteItem,
           referenciaId: ocId,
@@ -970,6 +992,24 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
           notas: `Entrada por compra recibida de ${selectedProveedor.nombre}`
         };
         await addMovimientoAsync(newMov);
+
+        registrarMovimientoKardex({
+          tenantId: activeTenantId,
+          fecha: nowIso,
+          producto_id: prodMatch?.id || item.sku,
+          sku: item.sku,
+          nombre_producto: nombreItem,
+          tipo_movimiento: 'ENTRADA_COMPRA',
+          cantidad_kg: Number(item.cantidad),
+          costo_unitario: costoUnit,
+          costo_total: Math.round(Number(item.cantidad) * costoUnit),
+          documento_referencia: ocId,
+          usuario_responsable: userRole || 'Inventario',
+          bodega_id: resolvedCompraWh.bodegaId,
+          bodega_nombre: resolvedCompraWh.bodegaNombre,
+          lote_id: loteItem,
+          notas: `Entrada por compra recibida de ${selectedProveedor.nombre}`,
+        });
       }
 
       // Publicar evento
@@ -1023,7 +1063,9 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
       return;
     }
 
-    const stockDisponible = stock[traslado.origen]?.[traslado.sku] || 0;
+    const resolvedOrigenWh = resolveWarehouseKey(traslado.origen, bodegas);
+    const resolvedDestinoWh = resolveWarehouseKey(traslado.destino, bodegas);
+    const stockDisponible = getWarehouseStockQuantity(stock, traslado.sku, resolvedOrigenWh.bodegaNombre, bodegas);
     if (stockDisponible < tCant) {
       Swal.fire({ icon: 'error', title: 'Stock Insuficiente', text: 'La bodega de origen no dispone de existencias suficientes.' });
       return;
@@ -1073,60 +1115,104 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
       return;
     }
 
-    // Procesar traslado de manera atómica local
+    // Procesar traslado de manera atómica usando claves canónicas
     setStock((prev: any) => {
-      const newStock = { ...prev };
-      if (!newStock[traslado.origen]) newStock[traslado.origen] = {};
-      if (!newStock[traslado.destino]) newStock[traslado.destino] = {};
-
-      const stockOrigen = newStock[traslado.origen][traslado.sku] || 0;
-      newStock[traslado.origen][traslado.sku] = Math.max(0, stockOrigen - tCant);
-
-      const stockDestino = newStock[traslado.destino][traslado.sku] || 0;
-      newStock[traslado.destino][traslado.sku] = stockDestino + tCant;
-
-      return newStock;
+      let nextStock = applyWarehouseStockDeltaImmutable(
+        prev,
+        traslado.sku,
+        -tCant,
+        resolvedOrigenWh.bodegaNombre,
+        bodegas
+      );
+      nextStock = applyWarehouseStockDeltaImmutable(
+        nextStock,
+        traslado.sku,
+        tCant,
+        resolvedDestinoWh.bodegaNombre,
+        bodegas
+      );
+      return nextStock;
     });
 
-    // F2: Registrar los movimientos de traslado (Salida y Entrada)
+    // F2: Registrar los movimientos de traslado (Salida y Entrada) en store + Kardex
+    const activeTenantId = useAuthStore.getState().activeTenant?.id;
     const refId = generateId('tras');
     const prodInfo = products.find(p => p.sku === traslado.sku);
     const prodNombre = prodInfo?.nombre || traslado.sku;
     const prodLote = `LT-TR-${Date.now().toString().slice(-6)}`;
+    const nowIso = new Date().toISOString();
+    const costoUnit = Number(prodInfo?.precio_compra ?? 0);
 
     const movSalida: MovimientoInventario = {
       id: generateId('mov'),
-      timestamp: new Date().toISOString(),
+      tenantId: activeTenantId,
+      timestamp: nowIso,
       tipo: 'TRASLADO_SALIDA',
       sku: traslado.sku,
       nombreProducto: prodNombre,
-      bodegaOrigen: traslado.origen,
-      bodegaDestino: traslado.destino,
+      bodegaOrigen: resolvedOrigenWh.bodegaNombre,
+      bodegaDestino: resolvedDestinoWh.bodegaNombre,
       cantidad: tCant,
       lote: prodLote,
       referenciaId: refId,
       referenciaTipo: 'TRASLADO',
       actor: userRole,
-      notas: `Traslado a ${traslado.destino}`
+      notas: `Traslado a ${resolvedDestinoWh.bodegaNombre}`
     };
     const movEntrada: MovimientoInventario = {
       id: generateId('mov'),
-      timestamp: new Date().toISOString(),
+      tenantId: activeTenantId,
+      timestamp: nowIso,
       tipo: 'TRASLADO_ENTRADA',
       sku: traslado.sku,
       nombreProducto: prodNombre,
-      bodegaOrigen: traslado.origen,
-      bodegaDestino: traslado.destino,
+      bodegaOrigen: resolvedOrigenWh.bodegaNombre,
+      bodegaDestino: resolvedDestinoWh.bodegaNombre,
       cantidad: tCant,
       lote: prodLote,
       referenciaId: refId,
       referenciaTipo: 'TRASLADO',
       actor: userRole,
-      notas: `Traslado desde ${traslado.origen}`
+      notas: `Traslado desde ${resolvedOrigenWh.bodegaNombre}`
     };
 
     addMovimiento(movSalida);
     addMovimiento(movEntrada);
+
+    registrarMovimientoKardex({
+      tenantId: activeTenantId,
+      fecha: nowIso,
+      producto_id: prodInfo?.id || traslado.sku,
+      sku: traslado.sku,
+      nombre_producto: prodNombre,
+      tipo_movimiento: 'SALIDA_TRASLADO',
+      cantidad_kg: tCant,
+      costo_unitario: costoUnit,
+      costo_total: Math.round(tCant * costoUnit),
+      documento_referencia: refId,
+      usuario_responsable: userRole || 'Inventario',
+      bodega_id: resolvedOrigenWh.bodegaId,
+      bodega_nombre: resolvedOrigenWh.bodegaNombre,
+      lote_id: prodLote,
+      notas: `Traslado a ${resolvedDestinoWh.bodegaNombre}`,
+    });
+    registrarMovimientoKardex({
+      tenantId: activeTenantId,
+      fecha: nowIso,
+      producto_id: prodInfo?.id || traslado.sku,
+      sku: traslado.sku,
+      nombre_producto: prodNombre,
+      tipo_movimiento: 'ENTRADA_TRASLADO',
+      cantidad_kg: tCant,
+      costo_unitario: costoUnit,
+      costo_total: Math.round(tCant * costoUnit),
+      documento_referencia: refId,
+      usuario_responsable: userRole || 'Inventario',
+      bodega_id: resolvedDestinoWh.bodegaId,
+      bodega_nombre: resolvedDestinoWh.bodegaNombre,
+      lote_id: prodLote,
+      notas: `Traslado desde ${resolvedOrigenWh.bodegaNombre}`,
+    });
 
     Swal.fire({
       icon: 'success',
@@ -1147,9 +1233,10 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
       return;
     }
 
-    const currentStockMP = stock['Bodega Principal']?.[prodMateriaPrima] || 0;
+    const resolvedProdWh = resolveWarehouseKey(activeBodega || 'Bodega Principal', bodegas);
+    const currentStockMP = getWarehouseStockQuantity(stock, prodMateriaPrima, resolvedProdWh.bodegaNombre, bodegas);
     if (currentStockMP < mpCant) {
-      Swal.fire({ icon: 'error', title: 'Falta Materia Prima', text: 'No hay suficiente pescado entero disponible en Bodega Principal.' });
+      Swal.fire({ icon: 'error', title: 'Falta Materia Prima', text: `No hay suficiente pescado entero disponible en ${resolvedProdWh.bodegaNombre}.` });
       return;
     }
 
@@ -1192,26 +1279,38 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
       justificacionText = formValues.justificacion;
     }
 
-    // Procesar Producción
+    // Procesar Producción con clave canónica
     setStock((prev: any) => {
-      const newStock = { ...prev };
-      if (!newStock['Bodega Principal']) newStock['Bodega Principal'] = {};
-
-      const currentMP = newStock['Bodega Principal'][prodMateriaPrima] || 0;
-      newStock['Bodega Principal'][prodMateriaPrima] = Math.max(0, currentMP - mpCant);
-
-      const currentPT = newStock['Bodega Principal'][prodTerminado] || 0;
-      newStock['Bodega Principal'][prodTerminado] = currentPT + ptCant;
-
-      return newStock;
+      let nextStock = applyWarehouseStockDeltaImmutable(
+        prev,
+        prodMateriaPrima,
+        -mpCant,
+        resolvedProdWh.bodegaNombre,
+        bodegas
+      );
+      nextStock = applyWarehouseStockDeltaImmutable(
+        nextStock,
+        prodTerminado,
+        ptCant,
+        resolvedProdWh.bodegaNombre,
+        bodegas
+      );
+      return nextStock;
     });
 
-    // F2: Registrar Movimientos de Producción (Consumo MP y Entrada PT)
+    // F2: Registrar Movimientos de Producción (Consumo MP y Entrada PT) en store + Kardex
+    const activeTenantId = useAuthStore.getState().activeTenant?.id;
     const prodRefId = generateId('prod');
-    const nameMP = products.find(p => p.sku === prodMateriaPrima)?.nombre || 'Materia Prima';
-    const namePT = products.find(p => p.sku === prodTerminado)?.nombre || 'Producto Terminado';
+    const prodMP = products.find(p => p.sku === prodMateriaPrima);
+    const prodPT = products.find(p => p.sku === prodTerminado);
+    const nameMP = prodMP?.nombre || 'Materia Prima';
+    const namePT = prodPT?.nombre || 'Producto Terminado';
     const loteMP = 'LOT-MP';
     const lotePT = `LT-PT-${Date.now().toString().slice(-6)}`;
+    const nowIso = new Date().toISOString();
+    const costoMP = Number(prodMP?.precio_compra ?? 0);
+    const costoTotalMP = Math.round(mpCant * costoMP);
+    const costoUnitPT = ptCant > 0 ? Math.round((costoTotalMP / ptCant) * 100) / 100 : 0;
 
     // Si merma > 35%, guardar la justificación en las notas
     const justificacionNotas = mermaPct > 35 && justificacionText 
@@ -1220,11 +1319,12 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
 
     const movConsumo: MovimientoInventario = {
       id: generateId('mov'),
-      timestamp: new Date().toISOString(),
+      tenantId: activeTenantId,
+      timestamp: nowIso,
       tipo: 'PRODUCCION_CONSUMO',
       sku: prodMateriaPrima,
       nombreProducto: nameMP,
-      bodegaOrigen: 'Bodega Principal',
+      bodegaOrigen: resolvedProdWh.bodegaNombre,
       cantidad: mpCant,
       lote: loteMP,
       referenciaId: prodRefId,
@@ -1235,11 +1335,12 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
 
     const movSalida: MovimientoInventario = {
       id: generateId('mov'),
-      timestamp: new Date().toISOString(),
+      tenantId: activeTenantId,
+      timestamp: nowIso,
       tipo: 'PRODUCCION_SALIDA',
       sku: prodTerminado,
       nombreProducto: namePT,
-      bodegaDestino: 'Bodega Principal',
+      bodegaDestino: resolvedProdWh.bodegaNombre,
       cantidad: ptCant,
       lote: lotePT,
       referenciaId: prodRefId,
@@ -1250,6 +1351,41 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
 
     addMovimiento(movConsumo);
     addMovimiento(movSalida);
+
+    registrarMovimientoKardex({
+      tenantId: activeTenantId,
+      fecha: nowIso,
+      producto_id: prodMP?.id || prodMateriaPrima,
+      sku: prodMateriaPrima,
+      nombre_producto: nameMP,
+      tipo_movimiento: 'SALIDA_MATERIA_PRIMA',
+      cantidad_kg: mpCant,
+      costo_unitario: costoMP,
+      costo_total: costoTotalMP,
+      documento_referencia: prodRefId,
+      usuario_responsable: userRole || 'Producción',
+      bodega_id: resolvedProdWh.bodegaId,
+      bodega_nombre: resolvedProdWh.bodegaNombre,
+      lote_id: loteMP,
+      notas: movConsumo.notas,
+    });
+    registrarMovimientoKardex({
+      tenantId: activeTenantId,
+      fecha: nowIso,
+      producto_id: prodPT?.id || prodTerminado,
+      sku: prodTerminado,
+      nombre_producto: namePT,
+      tipo_movimiento: 'ENTRADA_PRODUCTO_TERMINADO',
+      cantidad_kg: ptCant,
+      costo_unitario: costoUnitPT,
+      costo_total: costoTotalMP,
+      documento_referencia: prodRefId,
+      usuario_responsable: userRole || 'Producción',
+      bodega_id: resolvedProdWh.bodegaId,
+      bodega_nombre: resolvedProdWh.bodegaNombre,
+      lote_id: lotePT,
+      notas: movSalida.notas,
+    });
 
     Swal.fire({
       icon: 'success',
@@ -1368,23 +1504,29 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
       };
     });
 
+    const activeTenantId = useAuthStore.getState().activeTenant?.id;
+    const resolvedDevWh = resolveWarehouseKey((dev as any).bodegaId || activeBodega || 'Bodega Principal', bodegas);
     const stockChanges: Record<string, number> = {};
     const newMovements: MovimientoInventario[] = [];
+    const nowIso = new Date().toISOString();
 
     updatedItems.forEach((item: any) => {
       if (item.cantidadRecibida > 0) {
         const refMovId = generateId('mov');
-        
+        const prodMatch = products.find((p) => p.sku === item.sku || p.id === item.productoId);
+        const costoUnit = Number(prodMatch?.precio_compra ?? item.precioUnitarioVenta ?? 0);
+
         if (item.estadoCalidad === 'APROBADO_REINGRESO') {
           stockChanges[item.sku] = (stockChanges[item.sku] || 0) + item.cantidadRecibida;
           
           newMovements.push({
             id: refMovId,
-            timestamp: new Date().toISOString(),
+            tenantId: activeTenantId,
+            timestamp: nowIso,
             tipo: 'ENTRADA_COMPRA',
             sku: item.sku,
             nombreProducto: item.nombre,
-            bodegaDestino: 'Bodega Principal',
+            bodegaDestino: resolvedDevWh.bodegaNombre,
             cantidad: item.cantidadRecibida,
             lote: 'LOTE-DEV',
             referenciaId: devId,
@@ -1392,14 +1534,33 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
             actor: userRole,
             notes: `Reingreso por devolución B2B aprobada. Cliente: ${dev.clienteNombre}`
           } as any);
+
+          registrarMovimientoKardex({
+            tenantId: activeTenantId,
+            fecha: nowIso,
+            producto_id: prodMatch?.id || item.productoId || item.sku,
+            sku: item.sku,
+            nombre_producto: item.nombre,
+            tipo_movimiento: 'DEVOLUCION_CLIENTE',
+            cantidad_kg: item.cantidadRecibida,
+            costo_unitario: costoUnit,
+            costo_total: Math.round(item.cantidadRecibida * costoUnit),
+            documento_referencia: devId,
+            usuario_responsable: userRole || 'Bodega',
+            bodega_id: resolvedDevWh.bodegaId,
+            bodega_nombre: resolvedDevWh.bodegaNombre,
+            lote_id: 'LOTE-DEV',
+            notas: `Reingreso por devolución B2B aprobada. Cliente: ${dev.clienteNombre}`,
+          });
         } else {
           newMovements.push({
             id: refMovId,
-            timestamp: new Date().toISOString(),
+            tenantId: activeTenantId,
+            timestamp: nowIso,
             tipo: 'SALIDA_AJUSTE',
             sku: item.sku,
             nombreProducto: item.nombre,
-            bodegaOrigen: 'Bodega Principal',
+            bodegaOrigen: resolvedDevWh.bodegaNombre,
             cantidad: item.cantidadRecibida,
             lote: 'LOTE-DEV',
             referenciaId: devId,
@@ -1407,6 +1568,24 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
             actor: userRole,
             notes: `Descarte por merma/daño en devolución B2B. Cliente: ${dev.clienteNombre}`
           } as any);
+
+          registrarMovimientoKardex({
+            tenantId: activeTenantId,
+            fecha: nowIso,
+            producto_id: prodMatch?.id || item.productoId || item.sku,
+            sku: item.sku,
+            nombre_producto: item.nombre,
+            tipo_movimiento: 'AJUSTE_MERMA',
+            cantidad_kg: item.cantidadRecibida,
+            costo_unitario: costoUnit,
+            costo_total: Math.round(item.cantidadRecibida * costoUnit),
+            documento_referencia: devId,
+            usuario_responsable: userRole || 'Bodega',
+            bodega_id: resolvedDevWh.bodegaId,
+            bodega_nombre: resolvedDevWh.bodegaNombre,
+            lote_id: 'LOTE-DEV',
+            notas: `Descarte por merma/daño en devolución B2B. Cliente: ${dev.clienteNombre}`,
+          });
 
           publishEvent(
             'MERMA_ALERT',
@@ -1420,15 +1599,17 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
 
     if (Object.keys(stockChanges).length > 0) {
       setStock((prev: any) => {
-        const newStock = { ...prev };
-        if (!newStock['Bodega Principal']) newStock['Bodega Principal'] = {};
-        
+        let nextStock = { ...prev };
         Object.entries(stockChanges).forEach(([sku, qty]) => {
-          const currentQty = newStock['Bodega Principal'][sku] || 0;
-          newStock['Bodega Principal'][sku] = currentQty + qty;
+          nextStock = applyWarehouseStockDeltaImmutable(
+            nextStock,
+            sku,
+            qty,
+            resolvedDevWh.bodegaNombre,
+            bodegas
+          );
         });
-
-        return newStock;
+        return nextStock;
       });
     }
 

@@ -1,4 +1,6 @@
 import { getSupabaseClient } from '../lib/supabase';
+import { resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
+import * as localDb from './localDb';
 import {
   AperturaTurnoInput,
   RetiroParcialInput,
@@ -64,13 +66,30 @@ export interface MovimientoPosItem {
   creado_en: string;
 }
 
+function resolveSessionTenantUuid(explicitTenantId?: string): string | null {
+  if (explicitTenantId && explicitTenantId.trim()) {
+    return resolveTenantUuid(explicitTenantId);
+  }
+  try {
+    const persisted = localDb.load<any>('auth_session', null);
+    const id = persisted?.activeTenant?.id;
+    return id ? resolveTenantUuid(id) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const posCashEngineService = {
   /**
    * Obtiene la lista de cajas configuradas para el tenant
    */
-  async getCajas(bodegaId?: string): Promise<CajaPosItem[]> {
+  async getCajas(bodegaId?: string, tenantId?: string): Promise<CajaPosItem[]> {
     const sb = getSupabaseClient();
+    const empresaUuid = resolveSessionTenantUuid(tenantId);
     let query = sb.from('cajas_pos').select('*').eq('activa', true).order('codigo', { ascending: true });
+    if (empresaUuid) {
+      query = query.eq('empresa_id', empresaUuid);
+    }
     if (bodegaId) {
       query = query.eq('bodega_id', bodegaId);
     }
@@ -85,9 +104,11 @@ export const posCashEngineService = {
   /**
    * Obtiene el turno activo para una caja o cajero
    */
-  async getTurnoActivo(cajaId?: string, cajeroId?: string): Promise<TurnoPosItem | null> {
+  async getTurnoActivo(cajaId?: string, cajeroId?: string, tenantId?: string): Promise<TurnoPosItem | null> {
     const sb = getSupabaseClient();
+    const empresaUuid = resolveSessionTenantUuid(tenantId);
     let query = sb.from('turnos_pos').select('*, caja:cajas_pos(*)').eq('estado', 'ABIERTO');
+    if (empresaUuid) query = query.eq('empresa_id', empresaUuid);
     if (cajaId) query = query.eq('caja_id', cajaId);
     if (cajeroId) query = query.eq('cajero_id', cajeroId);
 
@@ -138,7 +159,7 @@ export const posCashEngineService = {
     const sb = getSupabaseClient();
     const { data, error } = await sb.rpc('fn_registrar_retiro_parcial_pos', {
       p_empresa_id: input.empresa_id || DEFAULT_EMPRESA_ID,
-      p_turno_id: input.turno_id,
+      p_turno_id: toCanonicalUuid(input.turno_id, 'turnos_pos'),
       p_monto_retiro: input.monto_retiro,
       p_motivo: input.motivo,
       p_cajero_nombre: input.cajero_nombre,
@@ -168,7 +189,7 @@ export const posCashEngineService = {
     const sb = getSupabaseClient();
     const { data, error } = await sb.rpc('fn_cerrar_turno_pos', {
       p_empresa_id: input.empresa_id || DEFAULT_EMPRESA_ID,
-      p_turno_id: input.turno_id,
+      p_turno_id: toCanonicalUuid(input.turno_id, 'turnos_pos'),
       p_denominaciones: input.denominaciones,
       p_justificacion: input.justificacion ?? null,
       p_supervisor_id: input.supervisor_id ?? null,
@@ -188,9 +209,12 @@ export const posCashEngineService = {
   async acumularVentaTurno(
     turnoId: string,
     pagos: { metodo: 'EFECTIVO' | 'NEQUI' | 'DAVIPLATA' | 'QR_BANCOLOMBIA' | 'DATAFONO' | 'CREDITO'; monto: number }[],
-    ventaConsecutivo: string
+    ventaConsecutivo: string,
+    tenantId?: string
   ): Promise<void> {
     const sb = getSupabaseClient();
+    const empresaUuid = resolveTenantUuid(tenantId) || DEFAULT_EMPRESA_ID;
+    const canonicalTurnoId = toCanonicalUuid(turnoId, 'turnos_pos');
 
     let incEfectivo = 0;
     let incNequi = 0;
@@ -209,8 +233,8 @@ export const posCashEngineService = {
 
       // Registrar movimiento individual
       await sb.from('movimientos_pos_caja').insert({
-        empresa_id: DEFAULT_EMPRESA_ID,
-        turno_id: turnoId,
+        empresa_id: empresaUuid,
+        turno_id: canonicalTurnoId,
         tipo_movimiento: 'VENTA',
         metodo_pago: p.metodo,
         monto: p.monto,
@@ -221,7 +245,7 @@ export const posCashEngineService = {
     }
 
     // Actualizar acumuladores del turno
-    const { data: turno } = await sb.from('turnos_pos').select('*').eq('id', turnoId).single();
+    const { data: turno } = await sb.from('turnos_pos').select('*').eq('id', canonicalTurnoId).single();
     if (turno) {
       await sb.from('turnos_pos').update({
         total_efectivo: (turno.total_efectivo || 0) + incEfectivo,
@@ -231,7 +255,7 @@ export const posCashEngineService = {
         total_tarjeta: (turno.total_tarjeta || 0) + incTarjeta,
         total_credito: (turno.total_credito || 0) + incCredito,
         actualizado_en: new Date().toISOString(),
-      }).eq('id', turnoId);
+      }).eq('id', canonicalTurnoId);
     }
   },
 };

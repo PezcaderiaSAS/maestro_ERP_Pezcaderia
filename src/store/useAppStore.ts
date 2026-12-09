@@ -4,7 +4,17 @@ import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
 import { AppRouteId, type ERPViewKey } from '../routes/AppRoute';
 import { type ActiveUserSession, DEFAULT_INITIAL_SELLERS } from '../utils/roleMapper';
 
-export type UserRole = 'admin' | 'vendedor' | 'bodega' | 'administrativo';
+export type UserRole =
+  | 'admin'
+  | 'gerencia'
+  | 'administrativo'
+  | 'supervisor'
+  | 'contador'
+  | 'vendedor'
+  | 'cajero'
+  | 'bodeguero'
+  | 'repartidor'
+  | 'bodega';
 export type ThemeMode = 'pezcaderia-glass' | 'pezcaderia-light' | 'hyper-cobalt' | 'carbon-teal' | 'chrome-violet' | 'legacy' | 'obsidian';
 
 interface AppState {

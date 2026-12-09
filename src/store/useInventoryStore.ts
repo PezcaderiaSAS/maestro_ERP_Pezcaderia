@@ -6,7 +6,123 @@ import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
 import { getSupabaseClient } from '../lib/supabase';
 import { useAuthStore } from './useAuthStore';
 import type { InventoryTransferInput, InventoryAdjustmentInput } from '../schemas/inventory.schema';
-import { L1_BROADCAST_CHANNEL_NAME, type L1CacheSyncEvent } from '../services/tenantIndexedDbService';
+import { L1_BROADCAST_CHANNEL_NAME, tenantIndexedDb, type L1CacheSyncEvent } from '../services/tenantIndexedDbService';
+import {
+  resolveWarehouseKey,
+  resolveWarehouseStockBucket,
+  applyWarehouseStockDeltaImmutable,
+} from '../utils/warehouseKeyResolver';
+import { resolveActorUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
+import { useWarehouseStore } from './useWarehouseStore';
+
+function getActiveTenantIdSafe(): string | null {
+  try {
+    return useAuthStore.getState().activeTenant?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCatalogTenantSafe(key: 'productsCatalog' | 'productPricings', data: any): void {
+  const tenantId = getActiveTenantIdSafe();
+  if (tenantId) {
+    localDb.saveForTenant(key, tenantId, data);
+  }
+  if (!tenantId || (typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test')) {
+    localDb.save(key, data);
+  }
+}
+
+function loadCatalogTenantSafe<T>(key: 'productsCatalog' | 'productPricings', fallback: T): T {
+  const tenantId = getActiveTenantIdSafe();
+  if (tenantId) {
+    const scoped = localDb.loadForTenant<T | null>(key, tenantId, null);
+    if (scoped !== null && (!Array.isArray(scoped) || scoped.length > 0)) {
+      return scoped;
+    }
+    if (tenantId === 'tenant-01') {
+      return localDb.load<T>(key, fallback);
+    }
+    return fallback;
+  }
+  return localDb.load<T>(key, fallback);
+}
+
+const STOCK_RESERVED_STORAGE_PREFIX = 'pezcaderia_stock_reserved::';
+
+function persistStockReservedForTenant(
+  tenantId: string | null,
+  stockReserved: Record<string, Record<string, number>>
+): void {
+  if (!tenantId || typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(`${STOCK_RESERVED_STORAGE_PREFIX}${tenantId}`, JSON.stringify(stockReserved));
+  } catch {
+    // Ignorar quota exceeded
+  }
+}
+
+function rehydrateStockReservedForTenant(
+  tenantId: string | null,
+  bodegas: any[]
+): Record<string, Record<string, number>> {
+  if (!tenantId || typeof localStorage === 'undefined') return {};
+  let persisted: Record<string, Record<string, number>> = {};
+  try {
+    const raw = localStorage.getItem(`${STOCK_RESERVED_STORAGE_PREFIX}${tenantId}`);
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && typeof parsed === 'object') {
+      persisted = parsed;
+    }
+  } catch {
+    persisted = {};
+  }
+
+  let fromActivePrefacturas: Record<string, Record<string, number>> = {};
+  try {
+    const rawPref = localStorage.getItem(`pezcaderia_preventas::${tenantId}`);
+    const prefs = rawPref ? JSON.parse(rawPref) : null;
+    if (Array.isArray(prefs)) {
+      for (const pref of prefs) {
+        if (!pref) continue;
+        const isActive = pref.estado === 'PENDIENTE_COBRO' || pref.estado === 'EN_COBRO';
+        if (!isActive || pref.hardHoldActivo === false) continue;
+        const whTarget = pref.bodegaNombre || pref.bodegaId || 'Bodega Principal';
+        for (const item of pref.items || []) {
+          const sku = item?.sku || item?.productoId;
+          const qty = Number(item?.pesoEstimado > 0 ? item.pesoEstimado : item?.cantidad) || 0;
+          if (!sku || qty <= 0) continue;
+          fromActivePrefacturas = applyWarehouseStockDeltaImmutable(
+            fromActivePrefacturas,
+            sku,
+            qty,
+            whTarget,
+            bodegas
+          );
+        }
+      }
+    }
+  } catch {
+    fromActivePrefacturas = {};
+  }
+
+  // Combinar sin duplicar usando el máximo por bodega/SKU
+  const merged: Record<string, Record<string, number>> = {};
+  const mergeDict = (src: Record<string, Record<string, number>>) => {
+    for (const [bKey, skus] of Object.entries(src || {})) {
+      if (!skus || typeof skus !== 'object') continue;
+      const { matchedKey } = resolveWarehouseStockBucket(merged, bKey, bodegas);
+      if (!merged[matchedKey]) merged[matchedKey] = {};
+      for (const [sku, qty] of Object.entries(skus)) {
+        const val = Math.max(0, Number(qty) || 0);
+        merged[matchedKey][sku] = Math.max(merged[matchedKey][sku] || 0, val);
+      }
+    }
+  };
+  mergeDict(persisted);
+  mergeDict(fromActivePrefacturas);
+  return merged;
+}
 
 export type WmsLifecycleState = 'IDLE' | 'LOADING_STOCK' | 'TRANSFERRING' | 'ADJUSTING';
 
@@ -128,8 +244,8 @@ interface InventoryState {
   isSwitchingCatalog: boolean;
   targetCatalogName: string | null;
   setSwitchingCatalog: (isSwitching: boolean, targetName?: string | null) => void;
-  loadInventory: () => void;
-  loadStock: () => void;
+  loadInventory: (options?: { forceRemote?: boolean }) => Promise<void> | void;
+  loadStock: () => Promise<void> | void;
   setProducts: (productsOrUpdater: any) => void;
   setProductsCatalog: (catalogOrUpdater: any) => void;
   setProductPricings: (pricingsOrUpdater: any) => void;
@@ -137,6 +253,7 @@ interface InventoryState {
   setStockAsync: (stockOrUpdater: any) => Promise<void>;
   getProductoById: (id: string) => Producto | undefined;
   reservarStock: (sku: string, bodega: string, qty: number) => Promise<void>;
+  releaseReservedStock: (sku: string, bodega: string, qty: number) => Promise<void>;
   confirmarDespacho: (sku: string, bodega: string, qtyTeorica: number, qtyReal: number) => Promise<void>;
   fetchStockByWarehouse: (warehouseId: string) => Promise<void>;
   transferStock: (payload: InventoryTransferInput) => Promise<void>;
@@ -163,26 +280,125 @@ export const useInventoryStore = create<InventoryState>()(
   setSwitchingCatalog: (isSwitching: boolean, targetName: string | null = null) =>
     set({ isSwitchingCatalog: isSwitching, targetCatalogName: targetName }),
 
-  loadInventory: async () => {
+  loadInventory: async (options?: { forceRemote?: boolean }) => {
     try {
       const state = get();
-      const catalog = state.productsCatalog && state.productsCatalog.length > 0
-        ? state.productsCatalog
-        : await dataService.getAll<any>('productos_catalogo');
-      const pricings = state.productPricings && state.productPricings.length > 0
-        ? state.productPricings
-        : await dataService.getAll<any>('productos_precios');
+      const tenantId = getActiveTenantIdSafe();
+      const shouldPreferRemote = Boolean(options?.forceRemote || dataService.mode !== 'local');
+
+      let catalog: any[] = [];
+      if (shouldPreferRemote) {
+        try {
+          const remoteCat = await dataService.getAll<any>('productos_catalogo');
+          if (Array.isArray(remoteCat) && remoteCat.length > 0) {
+            catalog = remoteCat;
+            if (tenantId) saveCatalogTenantSafe('productsCatalog', catalog);
+          }
+        } catch {
+          catalog = [];
+        }
+      }
+
+      if (catalog.length === 0 && tenantId) {
+        try {
+          await tenantIndexedDb.init(tenantId);
+          const idbProducts = await tenantIndexedDb.getAllProducts();
+          if (idbProducts.length > 0 && (state.productsCatalog.length === 0 || idbProducts.length > state.productsCatalog.length)) {
+            catalog = idbProducts.map((p) => ({
+              id: p.sku,
+              sku: p.sku,
+              nombre: p.nombre,
+              categoria: p.categoria,
+              unidadMedida: p.unidadMedida || 'kg',
+              codigo_barras: p.codigoBarras,
+              iva: p.tarifaIva ?? 0,
+              ivaIncluido: p.ivaIncluido ?? true,
+              precio_compra: p.costoBase ?? 0,
+              precio_venta_pos: p.precioDetal ?? 0,
+              precio_venta_restaurante: p.precioRestaurante ?? p.precioDetal ?? 0,
+              precio_venta_mayorista: p.precioMayorista ?? p.precioDetal ?? 0,
+              buffer_seguridad: 5,
+              activo: p.activo !== false,
+            }));
+          }
+        } catch {
+          // IndexedDB opcional
+        }
+      }
+
+      if (catalog.length === 0) {
+        catalog = state.productsCatalog && state.productsCatalog.length > 0
+          ? state.productsCatalog
+          : [];
+      }
+
+      if (catalog.length === 0 && !shouldPreferRemote) {
+        catalog = loadCatalogTenantSafe<any[]>('productsCatalog', []);
+        if (catalog.length === 0 && (!tenantId || tenantId === 'tenant-01')) {
+          try {
+            catalog = await dataService.getAll<any>('productos_catalogo');
+          } catch {
+            catalog = [];
+          }
+          if (Array.isArray(catalog) && catalog.length > 0 && tenantId) {
+            saveCatalogTenantSafe('productsCatalog', catalog);
+          }
+        }
+      } else if (catalog.length === 0) {
+        catalog = loadCatalogTenantSafe<any[]>('productsCatalog', []);
+      }
+
+      let pricings: any[] = [];
+      if (shouldPreferRemote) {
+        try {
+          const remotePrc = await dataService.getAll<any>('productos_precios');
+          if (Array.isArray(remotePrc) && remotePrc.length > 0) {
+            pricings = remotePrc;
+            if (tenantId) saveCatalogTenantSafe('productPricings', pricings);
+          }
+        } catch {
+          pricings = [];
+        }
+      }
+
+      if (pricings.length === 0) {
+        pricings = state.productPricings && state.productPricings.length > 0
+          ? state.productPricings
+          : [];
+      }
+
+      if (pricings.length === 0) {
+        if (!shouldPreferRemote) {
+          pricings = loadCatalogTenantSafe<any[]>('productPricings', []);
+          if (pricings.length === 0 && (!tenantId || tenantId === 'tenant-01')) {
+            try {
+              pricings = await dataService.getAll<any>('productos_precios');
+            } catch {
+              pricings = [];
+            }
+          }
+        }
+        if (!Array.isArray(pricings) || pricings.length === 0) {
+          pricings = loadCatalogTenantSafe<any[]>('productPricings', []);
+        } else if (tenantId) {
+          saveCatalogTenantSafe('productPricings', pricings);
+        }
+      }
 
       const latestPricingMap = new Map<string, any>();
       for (let i = 0; i < pricings.length; i++) {
         const pr = pricings[i];
-        const existing = latestPricingMap.get(pr.productoId);
-        if (!existing || (pr.vigenciaDesde && existing.vigenciaDesde && new Date(pr.vigenciaDesde) > new Date(existing.vigenciaDesde))) {
-          latestPricingMap.set(pr.productoId, pr);
+        const prodKey = pr.productoId || pr.producto_id;
+        if (!prodKey) continue;
+        const existing = latestPricingMap.get(prodKey);
+        const prDate = pr.vigenciaDesde || pr.vigencia_desde;
+        const exDate = existing?.vigenciaDesde || existing?.vigencia_desde;
+        if (!existing || (prDate && exDate && new Date(prDate) > new Date(exDate))) {
+          latestPricingMap.set(prodKey, pr);
         }
       }
 
-      const unifiedProducts: Producto[] = catalog.map((cat: any) => {
+      const unifiedProducts: Producto[] = (catalog || []).map((cat: any) => {
         const currentPricing = latestPricingMap.get(cat.id);
         return {
           precio_compra: cat.precio_compra ?? 0,
@@ -202,8 +418,51 @@ export const useInventoryStore = create<InventoryState>()(
     }
   },
 
-  loadStock: () => {
-    dataService.getAll<any>('stock').then(raw => {
+  loadStock: async () => {
+    const tenantId = getActiveTenantIdSafe();
+    const bodegas = useWarehouseStore.getState().bodegas;
+    const restoredReserved = rehydrateStockReservedForTenant(tenantId, bodegas);
+    try {
+      let raw: any = null;
+      if (dataService.mode !== 'local') {
+        raw = await dataService.getAll<any>('stock');
+      } else if (tenantId) {
+        const scopedStock = localDb.loadForTenant<Record<string, Record<string, number>> | null>('stock', tenantId, null);
+        if (scopedStock && Object.keys(scopedStock).length > 0) {
+          raw = scopedStock;
+        } else if (tenantId === 'tenant-01') {
+          raw = await dataService.getAll<any>('stock');
+        } else {
+          raw = {};
+        }
+      } else {
+        raw = await dataService.getAll<any>('stock');
+      }
+
+      // Caso A: filas planas de Supabase `stock_bodegas` ({ bodegaId, sku, cantidad })
+      if (
+        Array.isArray(raw) &&
+        raw.length > 0 &&
+        raw.some((r) => r && typeof r.sku === 'string' && (r.bodegaId || r.bodega_id || r.warehouseId))
+      ) {
+        const aggregated: Record<string, Record<string, number>> = {};
+        for (const row of raw) {
+          if (!row?.sku) continue;
+          const resolved = resolveWarehouseKey(row.bodegaId || row.bodega_id || row.warehouseId, bodegas);
+          if (!aggregated[resolved.bodegaNombre]) aggregated[resolved.bodegaNombre] = {};
+          aggregated[resolved.bodegaNombre][row.sku] = Number(row.cantidad ?? row.quantity ?? 0);
+        }
+        if (tenantId) {
+          localDb.saveForTenant('stock', tenantId, aggregated);
+        }
+        set({
+          stock: aggregated,
+          stockFlatMap: buildStockFlatMap(aggregated),
+          ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
+        });
+        return;
+      }
+
       const saved = (Array.isArray(raw) && raw.length ? raw[0] : raw) || {};
       let needsSave = false;
       const migrated: any = { id: 'singleton' };
@@ -223,8 +482,7 @@ export const useInventoryStore = create<InventoryState>()(
         }
       }
 
-      if (needsSave || (!Array.isArray(raw) && Object.keys(saved).length > 0)) {
-        console.log('Migración de stock ejecutada: array -> dict O(1) vía dataService');
+      if (dataService.mode === 'local' && (needsSave || (!Array.isArray(raw) && Object.keys(saved).length > 0))) {
         if (!Array.isArray(raw) || raw.length === 0) {
           dataService.create('stock', migrated).catch(console.error);
         } else {
@@ -232,14 +490,63 @@ export const useInventoryStore = create<InventoryState>()(
         }
       }
 
-      // Eliminar el id para el estado interno
       const stockState = { ...migrated };
       delete stockState.id;
-      set({ stock: stockState, stockFlatMap: buildStockFlatMap(stockState) });
-    }).catch(err => {
+
+      // Fallback a caché local namespaced si remoto vino vacío
+      if (Object.keys(stockState).length === 0 && tenantId) {
+        const localTenantStock = localDb.loadForTenant<Record<string, Record<string, number>> | null>('stock', tenantId, null);
+        if (localTenantStock && Object.keys(localTenantStock).length > 0) {
+          set({
+            stock: localTenantStock,
+            stockFlatMap: buildStockFlatMap(localTenantStock),
+            ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
+          });
+          return;
+        }
+      }
+
+      set({
+        stock: stockState,
+        stockFlatMap: buildStockFlatMap(stockState),
+        ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
+      });
+    } catch (err) {
+      if (tenantId) {
+        const localTenantStock = localDb.loadForTenant<Record<string, Record<string, number>>>('stock', tenantId, {});
+        if (Object.keys(localTenantStock).length > 0) {
+          set({
+            stock: localTenantStock,
+            stockFlatMap: buildStockFlatMap(localTenantStock),
+            ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
+          });
+          return;
+        }
+        if (tenantId !== 'tenant-01') {
+          set({
+            stock: {},
+            stockFlatMap: new Map<string, number>(),
+            ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
+          });
+          return;
+        }
+      }
+      const fallbackStock = localDb.load<Record<string, Record<string, number>>>('stock', {});
+      if (Object.keys(fallbackStock).length > 0) {
+        set({
+          stock: fallbackStock,
+          stockFlatMap: buildStockFlatMap(fallbackStock),
+          ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
+        });
+        return;
+      }
       console.error('Error loading stock:', err);
-      set({ stock: {}, stockFlatMap: new Map<string, number>() });
-    });
+      set({
+        stock: {},
+        stockFlatMap: new Map<string, number>(),
+        ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
+      });
+    }
   },
 
   setProducts: (productsOrUpdater: any) => set((state) => ({
@@ -249,14 +556,41 @@ export const useInventoryStore = create<InventoryState>()(
   setProductsCatalog: (catalogOrUpdater: any) => {
     const current = get().productsCatalog;
     const newCatalog = typeof catalogOrUpdater === 'function' ? catalogOrUpdater(current) : catalogOrUpdater;
+    const tenantId = getActiveTenantIdSafe();
     try {
-      if (Array.isArray(newCatalog) && newCatalog.length > 200) {
-        localDb.save('productsCatalog', newCatalog.slice(0, 50));
-      } else {
-        localDb.save('productsCatalog', newCatalog);
-      }
+      // Sin truncamiento a 50 ítems: persistir catálogo completo por tenant
+      saveCatalogTenantSafe('productsCatalog', newCatalog);
     } catch (e) {
-      console.warn('QuotaExceeded in localDb for productsCatalog, keeping in memory:', e);
+      console.warn('QuotaExceeded in localDb for productsCatalog, delegating full persistence to IndexedDB:', e);
+    }
+    if (tenantId && Array.isArray(newCatalog) && newCatalog.length > 0) {
+      void tenantIndexedDb
+        .init(tenantId)
+        .then(() =>
+          tenantIndexedDb.bulkUpsertProducts(
+            newCatalog
+              .filter((p: any) => p && p.sku)
+              .map((p: any) => ({
+                sku: String(p.sku),
+                tenantId,
+                nombre: String(p.nombre || p.sku),
+                codigoBarras: p.codigo_barras,
+                categoria: String(p.categoria || 'GENERAL'),
+                precioDetal: Number(p.precio_venta_pos ?? 0),
+                precioMayorista: Number(p.precio_venta_mayorista ?? p.precio_venta_pos ?? 0),
+                precioRestaurante: Number(p.precio_venta_restaurante ?? p.precio_venta_pos ?? 0),
+                cantidadMinimaMayorista: 5,
+                costoBase: Number(p.precio_compra ?? 0),
+                stockDisponible: 0,
+                tarifaIva: Number(p.iva ?? 0),
+                ivaIncluido: p.ivaIncluido ?? true,
+                unidadMedida: p.unidadMedida || 'kg',
+                activo: p.activo !== false,
+                updatedAt: new Date().toISOString(),
+              }))
+          )
+        )
+        .catch(() => {});
     }
     set({ productsCatalog: newCatalog });
     get().loadInventory();
@@ -266,11 +600,8 @@ export const useInventoryStore = create<InventoryState>()(
     const current = get().productPricings;
     const newPricings = typeof pricingsOrUpdater === 'function' ? pricingsOrUpdater(current) : pricingsOrUpdater;
     try {
-      if (Array.isArray(newPricings) && newPricings.length > 200) {
-        localDb.save('productPricings', newPricings.slice(0, 50));
-      } else {
-        localDb.save('productPricings', newPricings);
-      }
+      // Sin truncamiento a 50 ítems: persistir matriz completa de precios por tenant
+      saveCatalogTenantSafe('productPricings', newPricings);
     } catch (e) {
       console.warn('QuotaExceeded in localDb for productPricings, keeping in memory:', e);
     }
@@ -280,36 +611,90 @@ export const useInventoryStore = create<InventoryState>()(
 
   setStock: (stockOrUpdater: any) => set((state) => {
     const newStock = typeof stockOrUpdater === 'function' ? stockOrUpdater(state.stock) : stockOrUpdater;
-    
-    // Persistir de forma asíncrona mediante la abstracción dataService
-    dataService.getAll<any>('stock').then(raw => {
-      const id = (Array.isArray(raw) && raw.length > 0 && raw[0].id) ? raw[0].id : 'singleton';
-      const payload = { id, ...newStock };
-      
-      if (!Array.isArray(raw) || raw.length === 0) {
-        dataService.create('stock', payload).catch(console.error);
-      } else {
-        dataService.update('stock', id, payload).catch(console.error);
-      }
-    }).catch(console.error);
+    const tenantId = getActiveTenantIdSafe();
+
+    if (tenantId) {
+      try {
+        localDb.saveForTenant('stock', tenantId, newStock);
+      } catch {}
+    }
+
+    if (dataService.mode === 'local') {
+      dataService.getAll<any>('stock').then(raw => {
+        const id = (Array.isArray(raw) && raw.length > 0 && raw[0].id) ? raw[0].id : 'singleton';
+        const payload = { id, ...newStock };
+
+        if (!Array.isArray(raw) || raw.length === 0) {
+          dataService.create('stock', payload).catch(console.error);
+        } else {
+          dataService.update('stock', id, payload).catch(console.error);
+        }
+      }).catch(console.error);
+    }
 
     return { stock: newStock, stockFlatMap: buildStockFlatMap(newStock) };
   }),
 
   setStockAsync: async (stockOrUpdater: any) => {
     const state = get();
-    const newStock = typeof stockOrUpdater === 'function' ? stockOrUpdater(state.stock) : stockOrUpdater;
-    
-    const raw = await dataService.getAll<any>('stock');
-    const id = (Array.isArray(raw) && raw.length > 0 && raw[0].id) ? raw[0].id : 'singleton';
-    const payload = { id, ...newStock };
-    
-    if (!Array.isArray(raw) || raw.length === 0) {
-      await dataService.create('stock', payload);
-    } else {
-      await dataService.update('stock', id, payload);
+    const prevStock = state.stock || {};
+    const newStock = typeof stockOrUpdater === 'function' ? stockOrUpdater(prevStock) : stockOrUpdater;
+    const tenantId = getActiveTenantIdSafe();
+
+    if (tenantId) {
+      try {
+        localDb.saveForTenant('stock', tenantId, newStock);
+      } catch {}
     }
-    
+
+    if (dataService.mode === 'local') {
+      const raw = await dataService.getAll<any>('stock');
+      const id = (Array.isArray(raw) && raw.length > 0 && raw[0].id) ? raw[0].id : 'singleton';
+      const payload = { id, ...newStock };
+
+      if (!Array.isArray(raw) || raw.length === 0) {
+        await dataService.create('stock', payload);
+      } else {
+        await dataService.update('stock', id, payload);
+      }
+    } else if (tenantId) {
+      const bodegas = useWarehouseStore.getState().bodegas;
+      const products = state.products || [];
+      const tenantUuid = resolveTenantUuid(tenantId);
+      const changedRows: Array<Record<string, any>> = [];
+
+      for (const [bKey, skuDict] of Object.entries(newStock || {})) {
+        if (!skuDict || typeof skuDict !== 'object') continue;
+        const resolved = resolveWarehouseKey(bKey, bodegas);
+        const prevDict = prevStock[bKey] || {};
+        for (const [sku, qtyVal] of Object.entries(skuDict as Record<string, number>)) {
+          const nextQty = Number(qtyVal) || 0;
+          if (prevDict[sku] !== nextQty) {
+            const matchedProd = products.find((p) => p.sku === sku || p.id === sku);
+            changedRows.push({
+              tenant_id: tenantUuid,
+              bodega_id: resolved.bodegaUuid,
+              producto_id: matchedProd?.id ? toCanonicalUuid(String(matchedProd.id), 'productos_catalogo') : null,
+              sku,
+              cantidad: nextQty,
+              updated_at: new Date().toISOString(),
+            });
+          }
+        }
+      }
+
+      if (changedRows.length > 0 && changedRows.length <= 500) {
+        try {
+          const sb = getSupabaseClient();
+          await sb
+            .from('stock_bodegas')
+            .upsert(changedRows, { onConflict: 'tenant_id,bodega_id,sku' });
+        } catch {
+          // Conserva persistencia local tenant-scoped si está offline
+        }
+      }
+    }
+
     set({ stock: newStock, stockFlatMap: buildStockFlatMap(newStock) });
   },
 
@@ -317,34 +702,58 @@ export const useInventoryStore = create<InventoryState>()(
 
   reservarStock: async (sku, bodega, qty) => {
     const state = get();
-    const newStockReserved = { ...state.stockReserved };
-    if (!newStockReserved[bodega]) newStockReserved[bodega] = {};
-    const currentReserved = newStockReserved[bodega][sku] || 0;
-    newStockReserved[bodega][sku] = currentReserved + qty;
+    const bodegas = useWarehouseStore.getState().bodegas;
+    const tenantId = getActiveTenantIdSafe();
+    const nextStockReserved = applyWarehouseStockDeltaImmutable(
+      state.stockReserved,
+      sku,
+      Math.abs(Number(qty) || 0),
+      bodega,
+      bodegas
+    );
+    persistStockReservedForTenant(tenantId, nextStockReserved);
+    set({ stockReserved: nextStockReserved });
+  },
 
-    set({ stockReserved: newStockReserved });
-    // Aquí persistiríamos async (e.g. dataService.update)
+  releaseReservedStock: async (sku, bodega, qty) => {
+    const state = get();
+    const bodegas = useWarehouseStore.getState().bodegas;
+    const tenantId = getActiveTenantIdSafe();
+    const nextStockReserved = applyWarehouseStockDeltaImmutable(
+      state.stockReserved,
+      sku,
+      -Math.abs(Number(qty) || 0),
+      bodega,
+      bodegas
+    );
+    persistStockReservedForTenant(tenantId, nextStockReserved);
+    set({ stockReserved: nextStockReserved });
   },
 
   confirmarDespacho: async (sku, bodega, qtyTeorica, qtyReal) => {
     const state = get();
-    // 1. Liberar la reserva teórica
-    const newStockReserved = { ...state.stockReserved };
-    if (!newStockReserved[bodega]) newStockReserved[bodega] = {};
-    const currentReserved = newStockReserved[bodega][sku] || 0;
-    newStockReserved[bodega][sku] = Math.max(0, currentReserved - qtyTeorica);
+    const bodegas = useWarehouseStore.getState().bodegas;
+    const tenantId = getActiveTenantIdSafe();
+    const newStockReserved = applyWarehouseStockDeltaImmutable(
+      state.stockReserved,
+      sku,
+      -Math.abs(Number(qtyTeorica) || 0),
+      bodega,
+      bodegas
+    );
+    persistStockReservedForTenant(tenantId, newStockReserved);
+    const { matchedKey } = resolveWarehouseStockBucket(state.stock, bodega, bodegas);
+    const newStock = applyWarehouseStockDeltaImmutable(
+      state.stock,
+      sku,
+      -Math.abs(Number(qtyReal) || 0),
+      bodega,
+      bodegas
+    );
 
-    // 2. Descontar el stock real de la bodega usando qtyReal (procesando mermas si hubo)
-    const newStock = { ...state.stock };
-    if (!newStock[bodega]) newStock[bodega] = {};
-    const currentReal = newStock[bodega][sku] || 0;
-    newStock[bodega][sku] = Math.max(0, currentReal - qtyReal);
-
-    // Actualizar estados
     set({ stockReserved: newStockReserved, stock: newStock, stockFlatMap: buildStockFlatMap(newStock) });
-    
-    // Persistir stock real asíncronamente
-    await state.setStockAsync(newStock);
+    await get().setStockAsync(newStock);
+    broadcastL1StockMutation(sku, matchedKey, newStock[matchedKey]?.[sku] ?? 0);
   },
 
   resetError: () => set({ error: null }),
@@ -369,26 +778,35 @@ export const useInventoryStore = create<InventoryState>()(
   fetchStockByWarehouse: async (warehouseId: string) => {
     set({ wmsState: 'LOADING_STOCK', isLoading: true, error: null });
     try {
+      const bodegas = useWarehouseStore.getState().bodegas;
+      const resolved = resolveWarehouseKey(warehouseId, bodegas);
       const supabase = getSupabaseClient();
       const { data, error } = await supabase
         .from('wms_stock')
         .select('id, sku, quantity, batch_id')
-        .eq('warehouse_id', warehouseId);
+        .eq('warehouse_id', resolved.bodegaUuid);
 
       if (error) throw error;
 
       const rows: WmsStockItem[] = Array.isArray(data) ? data : [];
       const currentStock = get().stock;
-      const nextWarehouseStock: Record<string, number> = { ...(currentStock[warehouseId] || {}) };
+      const { matchedKey, bucket } = resolveWarehouseStockBucket(currentStock, resolved.bodegaNombre, bodegas);
+      const nextWarehouseStock: Record<string, number> = { ...bucket };
       for (let i = 0; i < rows.length; i++) {
         const r = rows[i];
-        nextWarehouseStock[r.sku] = (nextWarehouseStock[r.sku] || 0) + Number(r.quantity || 0);
+        nextWarehouseStock[r.sku] = Number(r.quantity || 0);
       }
-      const nextStock = { ...currentStock, [warehouseId]: nextWarehouseStock };
+      const nextStock = { ...currentStock, [matchedKey]: nextWarehouseStock };
+      const tenantId = getActiveTenantIdSafe();
+      if (tenantId) {
+        try {
+          localDb.saveForTenant('stock', tenantId, nextStock);
+        } catch {}
+      }
 
       set({
         wmsState: 'IDLE',
-        currentWarehouseId: warehouseId,
+        currentWarehouseId: resolved.bodegaNombre,
         wmsStock: rows,
         stock: nextStock,
         stockFlatMap: buildStockFlatMap(nextStock),
@@ -406,37 +824,41 @@ export const useInventoryStore = create<InventoryState>()(
       const tenantId = authState.activeTenant?.id || authState.currentUser?.tenantId || null;
       const branchId = (authState.currentUser as any)?.branchId || tenantId;
       const actorId = authState.currentUser?.id || null;
+      const bodegas = useWarehouseStore.getState().bodegas;
+      const srcWh = resolveWarehouseKey(payload.sourceWarehouseId, bodegas);
+      const dstWh = resolveWarehouseKey(payload.targetWarehouseId, bodegas);
 
       const supabase = getSupabaseClient();
       const { data, error } = await supabase.rpc('rpc_transfer_stock', {
-        p_tenant_id: tenantId,
-        p_branch_id: branchId,
-        p_source_warehouse_id: payload.sourceWarehouseId,
-        p_target_warehouse_id: payload.targetWarehouseId,
+        p_tenant_id: tenantId ? resolveTenantUuid(tenantId) : null,
+        p_branch_id: branchId ? resolveTenantUuid(branchId) : null,
+        p_source_warehouse_id: srcWh.bodegaUuid,
+        p_target_warehouse_id: dstWh.bodegaUuid,
         p_batch_id: payload.batchId || null,
         p_sku: payload.sku,
         p_quantity: payload.quantity,
-        p_actor_id: actorId,
+        p_actor_id: actorId ? resolveActorUuid(actorId) : null,
         p_notes: payload.notes || 'Traslado de stock',
       });
 
       if (error) throw error;
       if (data && data.success === false) throw new Error(data.error);
 
-      // Reflejar traslado inmediatamente en caché L1 (stock + stockFlatMap) para POSView
+      // Reflejar traslado inmediatamente en caché L1 (stock + stockFlatMap) con clave canónica
       const prevStock = get().stock;
-      const srcDict = { ...(prevStock[payload.sourceWarehouseId] || {}) };
-      const dstDict = { ...(prevStock[payload.targetWarehouseId] || {}) };
-      srcDict[payload.sku] = Math.max(0, (srcDict[payload.sku] || 0) - payload.quantity);
-      dstDict[payload.sku] = (dstDict[payload.sku] || 0) + payload.quantity;
-      const nextStock = {
-        ...prevStock,
-        [payload.sourceWarehouseId]: srcDict,
-        [payload.targetWarehouseId]: dstDict,
-      };
+      let nextStock = applyWarehouseStockDeltaImmutable(prevStock, payload.sku, -payload.quantity, srcWh.bodegaNombre, bodegas);
+      nextStock = applyWarehouseStockDeltaImmutable(nextStock, payload.sku, payload.quantity, dstWh.bodegaNombre, bodegas);
+      const srcKey = resolveWarehouseStockBucket(nextStock, srcWh.bodegaNombre, bodegas).matchedKey;
+      const dstKey = resolveWarehouseStockBucket(nextStock, dstWh.bodegaNombre, bodegas).matchedKey;
+
       set({ stock: nextStock, stockFlatMap: buildStockFlatMap(nextStock) });
-      broadcastL1StockMutation(payload.sku, payload.sourceWarehouseId, srcDict[payload.sku]);
-      broadcastL1StockMutation(payload.sku, payload.targetWarehouseId, dstDict[payload.sku]);
+      if (tenantId) {
+        try {
+          localDb.saveForTenant('stock', tenantId, nextStock);
+        } catch {}
+      }
+      broadcastL1StockMutation(payload.sku, srcKey, nextStock[srcKey]?.[payload.sku] ?? 0);
+      broadcastL1StockMutation(payload.sku, dstKey, nextStock[dstKey]?.[payload.sku] ?? 0);
 
       const { currentWarehouseId } = get();
       if (currentWarehouseId) {
@@ -456,17 +878,19 @@ export const useInventoryStore = create<InventoryState>()(
       const tenantId = authState.activeTenant?.id || authState.currentUser?.tenantId || null;
       const branchId = (authState.currentUser as any)?.branchId || tenantId;
       const actorId = authState.currentUser?.id || null;
+      const bodegas = useWarehouseStore.getState().bodegas;
+      const targetWh = resolveWarehouseKey(payload.warehouseId, bodegas);
 
       const supabase = getSupabaseClient();
       const { data, error } = await supabase.rpc('rpc_adjust_stock', {
-        p_tenant_id: tenantId,
-        p_branch_id: branchId,
-        p_warehouse_id: payload.warehouseId,
+        p_tenant_id: tenantId ? resolveTenantUuid(tenantId) : null,
+        p_branch_id: branchId ? resolveTenantUuid(branchId) : null,
+        p_warehouse_id: targetWh.bodegaUuid,
         p_batch_id: payload.batchId || null,
         p_sku: payload.sku,
         p_quantity: payload.quantity,
         p_movement_type: payload.movementType,
-        p_actor_id: actorId,
+        p_actor_id: actorId ? resolveActorUuid(actorId) : null,
         p_notes: payload.notes,
       });
 
@@ -474,13 +898,19 @@ export const useInventoryStore = create<InventoryState>()(
       if (data && data.success === false) throw new Error(data.error);
 
       const prevStock = get().stock;
-      const whDict = { ...(prevStock[payload.warehouseId] || {}) };
-      whDict[payload.sku] = Math.max(0, (whDict[payload.sku] || 0) + payload.quantity);
-      const nextStock = { ...prevStock, [payload.warehouseId]: whDict };
+      const nextStock = applyWarehouseStockDeltaImmutable(prevStock, payload.sku, payload.quantity, targetWh.bodegaNombre, bodegas);
+      const { matchedKey } = resolveWarehouseStockBucket(nextStock, targetWh.bodegaNombre, bodegas);
+
       set({ stock: nextStock, stockFlatMap: buildStockFlatMap(nextStock) });
+      if (tenantId) {
+        try {
+          localDb.saveForTenant('stock', tenantId, nextStock);
+        } catch {}
+      }
+      broadcastL1StockMutation(payload.sku, matchedKey, nextStock[matchedKey]?.[payload.sku] ?? 0);
 
       const { currentWarehouseId } = get();
-      if (currentWarehouseId === payload.warehouseId) {
+      if (currentWarehouseId === payload.warehouseId || currentWarehouseId === targetWh.bodegaNombre) {
         await get().fetchStockByWarehouse(currentWarehouseId);
       } else {
         set({ wmsState: 'IDLE', isLoading: false });

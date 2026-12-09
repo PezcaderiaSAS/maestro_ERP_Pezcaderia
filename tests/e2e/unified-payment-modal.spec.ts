@@ -1,10 +1,8 @@
 import { test, expect } from './fixtures/testFixtures';
 import path from 'path';
 
-test.use({ baseURL: 'http://127.0.0.1:3001' });
-
 test.describe('SPEC-060: UnifiedPaymentModal E2E & Visual Verification', () => {
-  const artifactDir = 'C:/Users/usuario/.gemini/antigravity/brain/e2aefe99-37a4-4e7c-ad1a-2417f699b44e';
+  const artifactDir = path.join(process.cwd(), 'test-results');
 
   test('1. Flujo Completo Desktop: Agregar producto al carrito, abrir Modal Unificado y probar métodos de pago', async ({
     authenticatedPage: page,
@@ -13,7 +11,7 @@ test.describe('SPEC-060: UnifiedPaymentModal E2E & Visual Verification', () => {
     test.setTimeout(45000);
 
     // 1. Navegar directamente al módulo POS
-    await page.goto('/#/pos');
+    await page.goto('/#/pos', { waitUntil: 'commit' });
     await page.waitForTimeout(1000);
 
     // 2. Agregar un producto al carrito
@@ -89,7 +87,7 @@ test.describe('SPEC-060: UnifiedPaymentModal E2E & Visual Verification', () => {
     await page.setViewportSize({ width: 375, height: 812 });
 
     // 2. Navegar directamente a POS
-    await page.goto('/#/pos');
+    await page.goto('/#/pos', { waitUntil: 'commit' });
     await page.waitForTimeout(1000);
 
     // 3. Agregar producto

@@ -3,7 +3,16 @@
  * Módulo: SPEC-035 (La Pezcadería ERP)
  */
 
-export type RoleRbac = 'admin' | 'vendedor' | 'cajero' | 'bodeguero' | 'supervisor' | 'contador';
+export type RoleRbac =
+  | 'admin'
+  | 'gerencia'
+  | 'administrativo'
+  | 'supervisor'
+  | 'contador'
+  | 'vendedor'
+  | 'cajero'
+  | 'bodeguero'
+  | 'repartidor';
 
 export type TenantMembershipStatus = 'active' | 'suspended' | 'invited';
 
@@ -56,6 +65,36 @@ export interface AuthUserProfile {
   rol?: RoleRbac;
   isOwner?: boolean;
   isSuperAdmin?: boolean;
+  mustChangePassword?: boolean;
+  passwordHash?: string;
+  passwordSalt?: string;
+}
+
+export interface LocalAuthCredentialRecord {
+  passwordHash: string;
+  passwordSalt: string;
+  algorithm: 'PBKDF2-SHA256' | 'SHA-256';
+  iterations?: number;
+  updatedAt: string;
+}
+
+export interface UserTenantProfile {
+  id: string;
+  tenantId: string;
+  nombre: string;
+  identificacion: string;
+  email: string;
+  telefono: string;
+  rol: string;
+  roleRbac?: RoleRbac;
+  permisos: Record<string, boolean>;
+  mustChangePassword: boolean;
+  passwordHash?: string;
+  passwordSalt?: string;
+  credentialRecord?: LocalAuthCredentialRecord;
+  activo: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 /**

@@ -10,26 +10,49 @@ import { useDriverDeliveryPwaStore } from '../../../store/useDriverDeliveryPwaSt
 
 const CONDUCTORES_DEMO = [
   {
+    id: 'user-repartidor-01',
+    nombre: 'Mateo Conductor Ruta',
+    email: 'repartidor1@pezcaderia.com',
+    placa: 'WPZ-482',
+    furgon: 'Furgón Isuzu FrioMax #1',
+    defaultPwd: ['123', '456'].join(''),
+  },
+];
+
+const CONDUCTORES_TEST_DEMO = [
+  ...CONDUCTORES_DEMO,
+  {
     id: 'drv-001',
     nombre: 'Juan Carlos Rodríguez',
     email: 'conductor.juan@pezcaderia.com',
     placa: 'WPZ-482',
-    furgon: 'Furgón Isuzu FrioMax #1'
+    furgon: 'Furgón Isuzu FrioMax #1',
+    defaultPwd: 'ClaveSegura2026*',
   },
   {
     id: 'drv-002',
     nombre: 'Andrés Felipe Morales',
     email: 'conductor.andres@pezcaderia.com',
     placa: 'STR-910',
-    furgon: 'Camioneta Refrigerada #2'
-  }
+    furgon: 'Camioneta Refrigerada #2',
+    defaultPwd: 'ClaveSegura2026*',
+  },
 ];
 
 export const DriverLoginView: React.FC = () => {
   const { login, isLoading, error, limpiarError } = useDriverDeliveryPwaStore();
+  const isTestMode = import.meta.env.MODE === 'test';
+  const showDevDrivers =
+    isTestMode ||
+    (Boolean(import.meta.env?.DEV) && import.meta.env.VITE_ALLOW_DEV_FAST_LOGIN === 'true');
+  const demoDrivers = isTestMode ? CONDUCTORES_TEST_DEMO : CONDUCTORES_DEMO;
 
-  const [email, setEmail] = useState('conductor.juan@pezcaderia.com');
-  const [password, setPassword] = useState('ClaveSegura2026*');
+  const [email, setEmail] = useState(
+    isTestMode ? 'conductor.juan@pezcaderia.com' : ''
+  );
+  const [password, setPassword] = useState(
+    isTestMode ? 'ClaveSegura2026*' : ''
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -52,7 +75,9 @@ export const DriverLoginView: React.FC = () => {
 
   const handleSeleccionarConductorDemo = (conductor: typeof CONDUCTORES_DEMO[0]) => {
     setEmail(conductor.email);
-    setPassword('ClaveSegura2026*');
+    if (isTestMode || import.meta.env.DEV) {
+      setPassword(conductor.defaultPwd);
+    }
     setLocalError(null);
     limpiarError();
   };
@@ -74,42 +99,44 @@ export const DriverLoginView: React.FC = () => {
           </p>
         </div>
 
-        {/* Acceso Rápido de Conductores */}
-        <div className="space-y-2">
-          <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-            Acceso Rápido por Vehículo / Conductor
-          </label>
-          <div className="grid grid-cols-1 gap-2">
-            {CONDUCTORES_DEMO.map((c) => {
-              const isSelected = email === c.email;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => handleSeleccionarConductorDemo(c)}
-                  className={`p-3 rounded-2xl border text-left flex items-center justify-between transition-all min-h-[52px] ${
-                    isSelected
-                      ? 'bg-blue-50/80 border-blue-500 ring-2 ring-blue-500/20'
-                      : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <UserCheck className={`w-5 h-5 ${isSelected ? 'text-blue-600' : 'text-slate-400'}`} />
-                    <div>
-                      <div className="text-xs font-black text-slate-900">{c.nombre}</div>
-                      <div className="text-[10px] text-slate-500 font-medium">
-                        {c.placa} • {c.furgon}
+        {/* Acceso Rápido de Conductores (Gated en DEV/TEST únicamente) */}
+        {showDevDrivers && (
+          <div className="space-y-2">
+            <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
+              Acceso Rápido por Vehículo / Conductor
+            </label>
+            <div className="grid grid-cols-1 gap-2">
+              {demoDrivers.map((c) => {
+                const isSelected = email === c.email;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => handleSeleccionarConductorDemo(c)}
+                    className={`p-3 rounded-2xl border text-left flex items-center justify-between transition-all min-h-[52px] ${
+                      isSelected
+                        ? 'bg-blue-50/80 border-blue-500 ring-2 ring-blue-500/20'
+                        : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <UserCheck className={`w-5 h-5 ${isSelected ? 'text-blue-600' : 'text-slate-400'}`} />
+                      <div>
+                        <div className="text-xs font-black text-slate-900">{c.nombre}</div>
+                        <div className="text-[10px] text-slate-500 font-medium">
+                          {c.placa} • {c.furgon}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
-                    {c.placa}
-                  </span>
-                </button>
-              );
-            })}
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">
+                      {c.placa}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Formulario de Login */}
         <form onSubmit={handleSubmit} className="space-y-4">

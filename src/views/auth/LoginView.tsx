@@ -1,18 +1,32 @@
 import React, { useState, useEffect } from 'react';
 import { Lock, Mail, Building2, LogIn, Sparkles, AlertCircle } from 'lucide-react';
-import { authService } from '../../services/authService';
-import { userManagementService } from '../../services/userManagementService';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useAppStore } from '../../store/useAppStore';
 import { TenantOnboardingWizard } from './components/TenantOnboardingWizard';
 import { MandatoryChangePasswordModal } from './components/MandatoryChangePasswordModal';
 import { DevFastLoginDrawer } from './components/DevFastLoginDrawer';
-import type { AuthUserProfile } from '../../types/auth.types';
+import type { AuthUserProfile, RoleRbac, TenantData } from '../../types/auth.types';
 import Swal from 'sweetalert2';
-import { ferreteriaJosaseService } from '../../services/ferreteriaJosaseService';
 import { databasePurgeService } from '../../services/databasePurgeService';
 import { prefacturaService } from '../../services/prefacturaService';
 import { cashService } from '../../services/cashService';
+
+function getDefaultRouteForRole(role?: RoleRbac): 'dashboard' | 'pos' | 'caja' | 'inventario' | 'contabilidad' | 'repartidor' {
+  switch (role) {
+    case 'repartidor':
+      return 'repartidor';
+    case 'cajero':
+      return 'caja';
+    case 'bodeguero':
+      return 'inventario';
+    case 'vendedor':
+      return 'pos';
+    case 'contador':
+      return 'contabilidad';
+    default:
+      return 'dashboard';
+  }
+}
 
 export interface LoginViewProps {
   onLoginSuccess?: (user: AuthUserProfile) => void;
@@ -35,6 +49,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const [pendingChangeUserId, setPendingChangeUserId] = useState<string | null>(null);
   const [pendingChangeUserEmail, setPendingChangeUserEmail] = useState<string>('');
   const [pendingUserProfile, setPendingUserProfile] = useState<AuthUserProfile | null>(null);
+  const [pendingUserTenant, setPendingUserTenant] = useState<TenantData | null>(null);
 
   const pendingInviteToken = useAuthStore((s) => s.pendingInviteToken);
   const setPendingInviteToken = useAuthStore((s) => s.setPendingInviteToken);
@@ -53,6 +68,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   }, [pendingInviteToken, setPendingInviteToken]);
 
   const handleDirectDemoJosase = async () => {
+    if (!showDevDrawer) return;
     setCargando(true);
     setErrorGlobal(null);
     try {
@@ -92,6 +108,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       });
       prefacturaService.asegurarPreventasSemillaDemo('tenant-03');
 
+      cashService.setTenantId('tenant-03');
       const turnoExistente = cashService.getTurnoActivo('CAJA-1');
       if (!turnoExistente) {
         cashService.abrirTurno('CAJA-1', 'user-josase-01', 100000, undefined, 'Apertura Demo Mostrador Josase');
@@ -101,8 +118,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
         empleadoId: 'user-josase-01',
         nombre: 'Diego Díaz',
         identificacion: 'user-josase-01',
-        cargo: 'ASESOR MOSTRADOR',
-        rol: 'vendedor',
+        cargo: 'ADMINISTRADOR',
+        rol: 'admin',
+        rolRbac: 'admin',
         turnoIniciadoAt: new Date().toISOString(),
       });
 
@@ -140,7 +158,9 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
     setCargando(true);
     try {
-      const res = await authService.loginWithEmail(email.trim().toLowerCase(), password);
+      const res = await useAuthStore
+        .getState()
+        .loginWithEmail(email.trim().toLowerCase(), password);
 
       if (!res.ok || !res.user) {
         setErrorGlobal(res.error || 'Credenciales de acceso inválidas');
@@ -151,27 +171,20 @@ export const LoginView: React.FC<LoginViewProps> = ({
       const userProfile = res.user;
 
       // Verificar si el usuario requiere cambio obligatorio de contraseña (cédula provisional)
-      const usuarioEnTenant = userManagementService.obtenerUsuarioPorId(userProfile.id);
-
-      if (usuarioEnTenant?.mustChangePassword) {
+      if (res.requiresPasswordChange) {
         setPendingChangeUserId(userProfile.id);
         setPendingChangeUserEmail(userProfile.email);
         setPendingUserProfile(userProfile);
+        setPendingUserTenant(res.tenant ?? null);
         setCargando(false);
         return;
       }
 
-      // Login exitoso normal
-      useAuthStore.setState({
-        status: 'authenticated',
-        currentUser: userProfile,
-        isLoading: false,
-      });
-
+      // Login exitoso persistido por useAuthStore
       if (onLoginSuccess) {
         onLoginSuccess(userProfile);
       } else {
-        setCurrentView('dashboard');
+        setCurrentView(getDefaultRouteForRole(userProfile.rol));
       }
     } catch (err: any) {
       setErrorGlobal(err.message || 'Error al conectar con el servidor de autenticación');
@@ -237,20 +250,23 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const handlePasswordChangedSuccess = () => {
     setPendingChangeUserId(null);
     if (pendingUserProfile) {
-      useAuthStore.setState({
-        status: 'authenticated',
-        currentUser: pendingUserProfile,
-        isLoading: false,
-      });
+      const finalizedUser: AuthUserProfile = {
+        ...pendingUserProfile,
+        mustChangePassword: false,
+      };
+      useAuthStore.getState().finalizeEmailLogin(finalizedUser, pendingUserTenant);
       if (onLoginSuccess) {
-        onLoginSuccess(pendingUserProfile);
+        onLoginSuccess(finalizedUser);
       } else {
-        setCurrentView('dashboard');
+        setCurrentView(getDefaultRouteForRole(finalizedUser.rol));
       }
     }
   };
 
-  const showDevDrawer = isDevMode ?? (import.meta.env?.DEV || false);
+  const showDevDrawer =
+    isDevMode ??
+    (import.meta.env.MODE === 'test' ||
+      (Boolean(import.meta.env?.DEV) && import.meta.env.VITE_ALLOW_DEV_FAST_LOGIN === 'true'));
 
   return (
     <div className="min-h-screen w-full bg-[#070A10] text-slate-100 flex flex-col justify-center items-center relative overflow-hidden p-4 sm:p-6 select-none font-sans">
@@ -370,7 +386,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
               <button
                 type="submit"
-                onClick={handleLogin}
                 disabled={cargando}
                 className="w-full mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-bold text-xs uppercase tracking-wider flex items-center justify-center space-x-2 shadow-lg shadow-cyan-500/20 transition-all min-h-[46px] disabled:opacity-50"
               >
@@ -423,90 +438,164 @@ export const LoginView: React.FC<LoginViewProps> = ({
               <span>Continuar con Google</span>
             </button>
 
-            {/* Accesos Rápidos de Demostración & Operación */}
-            <div className="mt-5 pt-4 border-t border-white/10">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-semibold text-slate-400">
-                  Accesos Rápidos de Prueba / Demo:
-                </span>
-                <span className="text-[10px] text-cyan-400 font-mono bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-500/20">
-                  1-Clic
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  id="btn-fast-demo-josase"
-                  data-testid="btn-fast-demo-josase"
-                  onClick={handleDirectDemoJosase}
-                  disabled={cargando}
-                  className="col-span-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-600/30 via-blue-600/30 to-indigo-600/30 hover:from-cyan-500/40 hover:to-indigo-500/40 border border-cyan-400/50 text-left transition-all group flex items-center justify-between shadow-lg shadow-cyan-950/30 active:scale-[0.99] cursor-pointer"
-                  title="Acceso 1-clic con Asesor Diego Díaz, Turno de caja abierto ($100.000) y preventas semilla"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 font-bold text-sm shrink-0">
-                      🔨
+            {/* Accesos Rápidos de Demostración & Operación (Gated en DEV/TEST únicamente) */}
+            {showDevDrawer && (
+              <div className="mt-5 pt-4 border-t border-white/10">
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-[11px] font-semibold text-slate-400">
+                    Accesos Rápidos de Prueba / Demo:
+                  </span>
+                  <span className="text-[10px] text-cyan-400 font-mono bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-500/20">
+                    1-Clic
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    id="btn-fast-demo-josase"
+                    data-testid="btn-fast-demo-josase"
+                    onClick={handleDirectDemoJosase}
+                    disabled={cargando}
+                    className="col-span-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-600/30 via-blue-600/30 to-indigo-600/30 hover:from-cyan-500/40 hover:to-indigo-500/40 border border-cyan-400/50 text-left transition-all group flex items-center justify-between shadow-lg shadow-cyan-950/30 active:scale-[0.99] cursor-pointer"
+                    title="Acceso 1-clic con Asesor Diego Díaz, Turno de caja abierto ($100.000) y preventas semilla"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-300 font-bold text-sm shrink-0">
+                        🔨
+                      </div>
+                      <div>
+                        <p className="text-xs font-black text-cyan-200 group-hover:text-white flex items-center gap-1.5">
+                          <span>Mostrador Ferretería Josase</span>
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-300 font-mono">1-CLIC FULL</span>
+                        </p>
+                        <p className="text-[10px] text-slate-300 font-mono truncate">Diego Díaz • Caja Abierta • Preventas Semilla • Kanban</p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-xs font-black text-cyan-200 group-hover:text-white flex items-center gap-1.5">
-                        <span>Mostrador Ferretería Josase</span>
-                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-cyan-400/20 text-cyan-300 font-mono">1-CLIC FULL</span>
-                      </p>
-                      <p className="text-[10px] text-slate-300 font-mono truncate">Diego Díaz • Caja Abierta • Preventas Semilla • Kanban</p>
-                    </div>
-                  </div>
-                  <Sparkles className="w-4 h-4 text-cyan-400 animate-pulse shrink-0" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('pezcaderia.2022@gmail.com');
-                    setPassword('admin123');
-                    setErrorGlobal(null);
-                  }}
-                  className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-cyan-950/40 border border-white/10 hover:border-cyan-500/40 text-left transition-all group"
-                >
-                  <p className="text-[11px] font-bold text-slate-200 group-hover:text-cyan-300">👑 SuperAdmin</p>
-                  <p className="text-[10px] text-slate-400 truncate font-mono">pezcaderia.2022...</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('admin.dueno@pezcaderia.com');
-                    setPassword('123456');
-                    setErrorGlobal(null);
-                  }}
-                  className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-emerald-950/40 border border-white/10 hover:border-emerald-500/40 text-left transition-all group"
-                >
-                  <p className="text-[11px] font-bold text-slate-200 group-hover:text-emerald-300">🛡️ Don Fernando</p>
-                  <p className="text-[10px] text-slate-400 truncate font-mono">admin.dueno...</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('caja1@pezcaderia.com');
-                    setPassword('123456');
-                    setErrorGlobal(null);
-                  }}
-                  className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-amber-950/40 border border-white/10 hover:border-amber-500/40 text-left transition-all group"
-                >
-                  <p className="text-[11px] font-bold text-slate-200 group-hover:text-amber-300">🛒 Cajero</p>
-                  <p className="text-[10px] text-slate-400 truncate font-mono">caja1@pezca...</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('vendedor1@pezcaderia.com');
-                    setPassword('123456');
-                    setErrorGlobal(null);
-                  }}
-                  className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-blue-950/40 border border-white/10 hover:border-blue-500/40 text-left transition-all group"
-                >
-                  <p className="text-[11px] font-bold text-slate-200 group-hover:text-blue-300">👤 Vendedor</p>
-                  <p className="text-[10px] text-slate-400 truncate font-mono">vendedor1@pezca...</p>
-                </button>
+                    <Sparkles className="w-4 h-4 text-cyan-400 animate-pulse shrink-0" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('pezcaderia.2022@gmail.com');
+                      setPassword('admin123');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-cyan-950/40 border border-white/10 hover:border-cyan-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-cyan-300">👑 SuperAdmin</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">pezcaderia.2022...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('admin.dueno@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-emerald-950/40 border border-white/10 hover:border-emerald-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-emerald-300">🛡️ Don Fernando</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">admin.dueno...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('caja1@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-amber-950/40 border border-white/10 hover:border-amber-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-amber-300">🛒 Cajero</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">caja1@pezca...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('vendedor1@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-blue-950/40 border border-white/10 hover:border-blue-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-blue-300">👤 Vendedor</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">vendedor1@pezca...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('gerencia@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-indigo-950/40 border border-white/10 hover:border-indigo-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-indigo-300">📊 Gerencia</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">gerencia@pezca...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('administrativo@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-teal-950/40 border border-white/10 hover:border-teal-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-teal-300">🗂️ Administrativo</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">administrativo@...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('supervisor@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-sky-950/40 border border-white/10 hover:border-sky-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-sky-300">🔍 Supervisor</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">supervisor@pezca...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('contador@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-violet-950/40 border border-white/10 hover:border-violet-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-violet-300">📑 Contador</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">contador@pezca...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('bodega1@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-purple-950/40 border border-white/10 hover:border-purple-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-purple-300">📦 Bodeguero</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">bodega1@pezca...</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmail('repartidor1@pezcaderia.com');
+                      setPassword('123456');
+                      setErrorGlobal(null);
+                    }}
+                    className="py-1.5 px-2.5 rounded-lg bg-slate-950/80 hover:bg-lime-950/40 border border-white/10 hover:border-lime-500/40 text-left transition-all group"
+                  >
+                    <p className="text-[11px] font-bold text-slate-200 group-hover:text-lime-300">🚚 Repartidor</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">repartidor1@pez...</p>
+                  </button>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         ) : (
           /* Vista: Pestaña Registrar Empresa */

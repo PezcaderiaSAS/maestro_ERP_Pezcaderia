@@ -30,15 +30,18 @@ interface CashState {
   loadMovimientos: (turnoId: string) => Promise<void>;
   clearError: () => void;
   isSaldoEnmascarado: (rol?: string) => boolean;
+  reset: () => void;
 }
 
 export const useCashStore = create<CashState>()(
   zustandConsoleMiddleware((set, get) => {
 
     // Conectar callbacks del servicio legacy (Inversión de Dependencias)
-    cashService.setCallbacks({
-      onTurnoActivo: (turno) => set({ turnoActivo: turno }),
-    });
+    if (typeof cashService?.setCallbacks === 'function') {
+      cashService.setCallbacks({
+        onTurnoActivo: (turno) => set({ turnoActivo: turno }),
+      });
+    }
 
     return {
       // ── Estado inicial ────────────────────────────────────────────────────
@@ -53,10 +56,16 @@ export const useCashStore = create<CashState>()(
         set({ isLoading: true, error: null });
         try {
           const turnos = await dataService.getAll<TurnoCaja>('turnos_caja');
-          const turno = turnos.find(t => t.cajaId === cajaId && t.estado === 'ABIERTO') || null;
+          let turno = turnos.find(t => t.cajaId === cajaId && t.estado === 'ABIERTO') || null;
+          if (turno) {
+            cashService.syncTurnoRemoto?.(turno);
+          } else {
+            turno = cashService.getTurnoActivo(cajaId) || cashService.getTurnos().find(t => t.estado === 'ABIERTO') || null;
+          }
           set({ turnoActivo: turno });
         } catch (e: any) {
-          set({ turnoActivo: null, error: e.message || 'Error al cargar turno activo' });
+          const localTurno = cashService.getTurnoActivo(cajaId) || cashService.getTurnos().find(t => t.estado === 'ABIERTO') || null;
+          set({ turnoActivo: localTurno, error: localTurno ? null : (e.message || 'Error al cargar turno activo') });
         } finally {
           set({ isLoading: false });
         }
@@ -66,10 +75,18 @@ export const useCashStore = create<CashState>()(
         set({ isLoading: true, error: null });
         try {
           const turnos = await dataService.getAll<TurnoCaja>('turnos_caja');
-          const turno = turnos.find(t => t.cajeroId === cajeroId && t.estado === 'ABIERTO') || null;
+          let turno = turnos.find(t => t.cajeroId === cajeroId && t.estado === 'ABIERTO') || null;
+          if (turno) {
+            cashService.syncTurnoRemoto?.(turno);
+          } else {
+            turno = cashService.getTurnos().find(t => (t.cajeroId === cajeroId || t.estado === 'ABIERTO') && t.estado === 'ABIERTO') || null;
+          }
           set({ turnoActivo: turno });
         } catch (e: any) {
-          set({ turnoActivo: null, error: e.message || 'Error al cargar turno del cajero' });
+          const localTurno = cashService.getTurnos().find(t => t.cajeroId === cajeroId && t.estado === 'ABIERTO')
+            || cashService.getTurnos().find(t => t.estado === 'ABIERTO')
+            || null;
+          set({ turnoActivo: localTurno, error: localTurno ? null : (e.message || 'Error al cargar turno del cajero') });
         } finally {
           set({ isLoading: false });
         }
@@ -87,9 +104,10 @@ export const useCashStore = create<CashState>()(
         set({ isLoading: true, error: null });
         try {
           const cajas = await dataService.getAll<Caja>('cajas');
-          set({ cajas });
+          set({ cajas: cajas.length > 0 ? cajas : cashService.getCajas() });
         } catch (e: any) {
-          set({ error: e.message || 'Error al cargar cajas' });
+          const localCajas = cashService.getCajas();
+          set({ cajas: localCajas, error: localCajas.length > 0 ? null : (e.message || 'Error al cargar cajas') });
         } finally {
           set({ isLoading: false });
         }
@@ -100,9 +118,12 @@ export const useCashStore = create<CashState>()(
         set({ isLoading: true, error: null });
         try {
           const resultado = cashService.abrirTurno(cajaId, cajeroId, baseInicial);
-          if (resultado.error) {
-            set({ error: resultado.error });
-            return { ok: false, error: resultado.error };
+          if (resultado.error || !resultado.data) {
+            set({ error: resultado.error || 'Error al abrir el turno' });
+            return { ok: false, error: resultado.error || 'Error al abrir el turno' };
+          }
+          if (dataService.mode !== 'local') {
+            await dataService.create('turnos_caja', resultado.data).catch(() => {});
           }
           // onTurnoActivo callback ya actualiza turnoActivo en el store
           return { ok: true };
@@ -120,13 +141,16 @@ export const useCashStore = create<CashState>()(
         try {
           const resultado = cashService.cerrarTurno(
             turnoId,
-            { ...recaudoFisico, transferencia: recaudoFisico.datafono },
+            { ...recaudoFisico },
             justificacion,
             get().turnoActivo?.createdBy || ''
           );
-          if (resultado.error) {
-            set({ error: resultado.error });
-            return { ok: false, error: resultado.error };
+          if (resultado.error || !resultado.data) {
+            set({ error: resultado.error || 'Error al cerrar el turno' });
+            return { ok: false, error: resultado.error || 'Error al cerrar el turno' };
+          }
+          if (dataService.mode !== 'local') {
+            await dataService.update('turnos_caja', turnoId, resultado.data).catch(() => {});
           }
           // onTurnoActivo(null) callback ya limpia turnoActivo en el store
           return { ok: true };
@@ -146,9 +170,16 @@ export const useCashStore = create<CashState>()(
             turnoId, cajaId, tipo, metodoPago, monto, concepto, null,
             get().turnoActivo?.createdBy || ''
           );
-          if (resultado.error) {
-            set({ error: resultado.error });
-            return { ok: false, error: resultado.error };
+          if (resultado.error || !resultado.data) {
+            set({ error: resultado.error || 'Error al registrar movimiento' });
+            return { ok: false, error: resultado.error || 'Error al registrar movimiento' };
+          }
+          if (dataService.mode !== 'local') {
+            await dataService.create('movimientos_caja', resultado.data).catch(() => {});
+            const updatedTurno = cashService.getTurnos().find((t) => t.id === turnoId);
+            if (updatedTurno) {
+              await dataService.update('turnos_caja', turnoId, updatedTurno).catch(() => {});
+            }
           }
           // Refrescar lista de movimientos si está cargada
           if (get().movimientos.length > 0 && resultado.data) {
@@ -167,14 +198,37 @@ export const useCashStore = create<CashState>()(
       loadMovimientos: async (turnoId: string) => {
         set({ isLoading: true, error: null });
         try {
-          const movimientos = cashService.getMovimientos(turnoId);
-          set({ movimientos });
+          const localMovs = cashService.getMovimientos(turnoId);
+          if (dataService.mode !== 'local') {
+            try {
+              const remoteAll = await dataService.getAll<MovimientoCaja>('movimientos_caja');
+              const remoteForTurno = remoteAll.filter((m) => m.turnoId === turnoId);
+              if (remoteForTurno.length > 0) {
+                const map = new Map<string, MovimientoCaja>();
+                for (const m of localMovs) map.set(m.id, m);
+                for (const m of remoteForTurno) map.set(m.id, m);
+                set({ movimientos: Array.from(map.values()) });
+                return;
+              }
+            } catch {
+              // Fallback silencioso a caché local
+            }
+          }
+          set({ movimientos: localMovs });
         } catch (e: any) {
           set({ error: e.message || 'Error al cargar movimientos' });
         } finally {
           set({ isLoading: false });
         }
       },
+
+      reset: () => set({
+        turnoActivo: null,
+        cajas: [],
+        movimientos: [],
+        isLoading: false,
+        error: null,
+      }),
     };
   })
 );

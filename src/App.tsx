@@ -10,6 +10,8 @@ import { ConsentGateModal } from './components/legal/ConsentGateModal';
 import { PwaUpdatePromptModal } from './components/pwa/PwaUpdatePromptModal';
 import { RouteLoadingFallback } from './components/common/RouteLoadingFallback';
 import { LoginView } from './views/auth/LoginView';
+import { TenantOnboardingWizard } from './views/auth/components/TenantOnboardingWizard';
+import { tenantOnboardingService } from './services/tenantOnboardingService';
 
 const DevTestDashboard = lazy(() =>
   import('./dev/DevTestDashboard').then((m) => ({ default: m.DevTestDashboard }))
@@ -111,17 +113,36 @@ export default function App() {
   useOutboxWorker();
   const { handleCancelarPedidoDigital, handleAprobarPedidoManual } = useDigitalOrdersIntegration();
 
-  const isAuthenticated = authStatus !== 'unauthenticated' && Boolean(authUser);
+  const isAuthenticated =
+    authStatus === 'authenticated' && Boolean(authUser) && Boolean(activeTenant);
+  const needsOnboarding = authStatus === 'needs_onboarding' && Boolean(authUser);
   const effectiveRole = resolveEffectiveRole(authUser?.rol, userRole);
   const tenantConfig = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
 
+  // Sincroniza sesión del portal móvil si el usuario autenticado es repartidor
+  useEffect(() => {
+    if (isAuthenticated && effectiveRole === 'repartidor' && authUser) {
+      void import('./store/useDriverDeliveryPwaStore').then(({ useDriverDeliveryPwaStore }) => {
+        const pwaStore = useDriverDeliveryPwaStore.getState();
+        if (!pwaStore.session || pwaStore.session.email.toLowerCase() !== authUser.email.toLowerCase()) {
+          pwaStore.syncFromAuthUser({
+            id: authUser.id,
+            email: authUser.email,
+            nombre: authUser.nombre,
+          });
+        }
+      });
+    }
+  }, [isAuthenticated, effectiveRole, authUser]);
+
   // Modo PWA Standalone para Conductor / Repartidor Móvil:
-  // - Sin sesión ERP (!isAuthenticated): permite login autónomo de conductor (/repartidor -> DriverLoginView).
+  // - Sin sesión ERP (!isAuthenticated && !needsOnboarding): permite login autónomo de conductor (/repartidor -> DriverLoginView).
   // - Con sesión ERP (isAuthenticated): exige autorización RBAC/Tenant; roles no autorizados (cajero, vendedor, contador)
   //   continúan al shell ERP donde AppRouter renderiza HTTP 403 (data-testid="rbac-403-view").
   if (
     currentView === AppRouteId.DRIVER_PORTAL &&
-    (!isAuthenticated || isRouteAuthorized(AppRouteId.DRIVER_PORTAL, effectiveRole, tenantConfig))
+    ((!isAuthenticated && !needsOnboarding) ||
+      (isAuthenticated && isRouteAuthorized(AppRouteId.DRIVER_PORTAL, effectiveRole, tenantConfig)))
   ) {
     return (
       <div className="w-screen h-screen overflow-y-auto bg-slate-950 font-sans select-none">
@@ -138,11 +159,43 @@ export default function App() {
     );
   }
 
+  // Onboarding pendiente tras autenticación inicial sin empresa asignada
+  if (needsOnboarding && authUser) {
+    return (
+      <div className="w-screen h-screen overflow-y-auto bg-[#070A10] font-sans select-none flex items-center justify-center p-4">
+        <TenantOnboardingWizard
+          onSuccess={({ tenantId, razonSocial }) => {
+            const tenant = tenantOnboardingService.obtenerTenantPorId(tenantId) || {
+              id: tenantId,
+              razonSocial,
+              nit: '',
+              ciudad: 'Bucaramanga',
+              telefono: '',
+              activo: true,
+              createdAt: new Date().toISOString(),
+            };
+            useAuthStore.getState().setSession({
+              status: 'authenticated',
+              currentUser: { ...authUser, tenantId, rol: 'admin', isOwner: true },
+              activeTenant: tenant,
+            });
+          }}
+          onCancel={() => {
+            void useAuthStore.getState().logout();
+          }}
+        />
+        <ConsentGateModal />
+      </div>
+    );
+  }
+
   // Guardia de Autenticación SPEC-035 / SPEC-036
   if (!isAuthenticated) {
     return (
       <div className="w-screen h-screen overflow-y-auto bg-[#070A10] font-sans select-none">
-        <LoginView isDevMode={import.meta.env.DEV} />
+        <LoginView
+          isDevMode={import.meta.env.DEV && import.meta.env.VITE_ALLOW_DEV_FAST_LOGIN === 'true'}
+        />
         <ConsentGateModal />
         {import.meta.env.DEV && (
           <Suspense fallback={null}>

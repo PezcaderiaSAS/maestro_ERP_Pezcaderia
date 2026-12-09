@@ -37,10 +37,47 @@ export interface CashServiceCallbacks {
 // ── Legacy sync CashService (preservado para compatibilidad con localDb) ──────
 class LegacyCashService {
   private callbacks: CashServiceCallbacks = {};
+  private activeTenantId: string | null = null;
 
   /** Inyecta callbacks de integración (store, contabilidad) sin crear imports circulares. */
   public setCallbacks(cb: CashServiceCallbacks): void {
     this.callbacks = cb;
+  }
+
+  public setTenantId(tenantId: string | null): void {
+    this.activeTenantId = tenantId ? tenantId.trim() || null : null;
+  }
+
+  public getTenantId(): string | null {
+    if (this.activeTenantId) return this.activeTenantId;
+    try {
+      const persisted = localDb.load<any>('auth_session', null);
+      return persisted?.activeTenant?.id || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private loadScoped<T>(key: localDb.DbKey, fallback: T): T {
+    const tenantId = this.getTenantId();
+    if (tenantId) {
+      const scoped = localDb.loadForTenant<T | null>(key, tenantId, null);
+      if (scoped !== null) return scoped;
+      if (tenantId === 'tenant-01') {
+        return localDb.load<T>(key, fallback);
+      }
+      return fallback;
+    }
+    return localDb.load<T>(key, fallback);
+  }
+
+  private saveScoped<T>(key: localDb.DbKey, data: T): void {
+    const tenantId = this.getTenantId();
+    if (tenantId) {
+      localDb.saveForTenant(key, tenantId, data);
+      return;
+    }
+    localDb.save(key, data);
   }
 
   constructor() {
@@ -49,11 +86,11 @@ class LegacyCashService {
   }
 
   public seedCajasParaBodegas(): void {
-    const bodegas = localDb.load<any[]>('bodegas', [
+    const bodegas = this.loadScoped<any[]>('bodegas', [
       { id: '1', nombre: 'Bodega Principal', activa: true },
       { id: '2', nombre: 'Bodega Averías', activa: true }
     ]);
-    const cajas = localDb.load<Caja[]>('cajas', []);
+    const cajas = this.loadScoped<Caja[]>('cajas', []);
     let modified = false;
 
     cajas.forEach(c => {
@@ -73,10 +110,10 @@ class LegacyCashService {
       }
     });
 
-    if (modified) localDb.save('cajas', cajas);
+    if (modified) this.saveScoped('cajas', cajas);
   }
 
-  public getCajas(): Caja[] { return localDb.load<Caja[]>('cajas', []); }
+  public getCajas(): Caja[] { return this.loadScoped<Caja[]>('cajas', []); }
   public getCajasPorBodega(bodegaId: string): Caja[] {
     return this.getCajas().filter(c => c.bodegaId === bodegaId && c.activa);
   }
@@ -86,14 +123,31 @@ class LegacyCashService {
       const cajas = this.getCajas();
       const i = cajas.findIndex(c => c.id === caja.id);
       if (i >= 0) cajas[i] = caja; else cajas.push(caja);
-      localDb.save('cajas', cajas);
+      this.saveScoped('cajas', cajas);
       return { data: caja, error: null };
     } catch (e: any) { return { data: null, error: e.message || 'Error al guardar la caja' }; }
   }
 
-  public getTurnos(): TurnoCaja[] { return localDb.load<TurnoCaja[]>('turnosCaja', []); }
+  public getTurnos(): TurnoCaja[] { return this.loadScoped<TurnoCaja[]>('turnosCaja', []); }
   public getTurnoActivo(cajaId: string): TurnoCaja | null {
     return this.getTurnos().find(t => t.cajaId === cajaId && t.estado === 'ABIERTO') || null;
+  }
+
+  /**
+   * Sincroniza en caché scoped local un turno cargado desde Supabase para que
+   * `registrarMovimiento` y `cerrarTurno` no fallen con 'Turno no encontrado'.
+   */
+  public syncTurnoRemoto(turno: TurnoCaja | null): void {
+    if (!turno || !turno.id) return;
+    const turnos = this.getTurnos();
+    const idx = turnos.findIndex(t => t.id === turno.id);
+    if (idx === -1) {
+      turnos.push(turno);
+      this.saveScoped('turnosCaja', turnos);
+    } else if (turno.updatedAt && turnos[idx].updatedAt && turno.updatedAt > turnos[idx].updatedAt) {
+      turnos[idx] = turno;
+      this.saveScoped('turnosCaja', turnos);
+    }
   }
 
   public abrirTurno(
@@ -127,7 +181,7 @@ class LegacyCashService {
 
       const turnos = this.getTurnos();
       turnos.push(nuevoTurno);
-      localDb.save('turnosCaja', turnos);
+      this.saveScoped('turnosCaja', turnos);
 
       if (baseInicial > 0) {
         this.registrarMovimiento(nuevoTurno.id, cajaId, 'INGRESO_BASE_INICIAL', 'EFECTIVO', baseInicial, 'Apertura de caja - Base Inicial', null, cajeroId);
@@ -171,7 +225,7 @@ class LegacyCashService {
       turno.updatedAt = new Date().toISOString();
       turno.updatedBy = usuarioId;
       turnos[index] = turno;
-      localDb.save('turnosCaja', turnos);
+      this.saveScoped('turnosCaja', turnos);
 
       const registrarAjuste = (dif: number, mp: MetodoPago) => {
         if (dif === 0) return;
@@ -195,7 +249,7 @@ class LegacyCashService {
   }
 
   public getMovimientos(turnoId?: string): MovimientoCaja[] {
-    const todos = localDb.load<MovimientoCaja[]>('movimientosCaja', []);
+    const todos = this.loadScoped<MovimientoCaja[]>('movimientosCaja', []);
     return turnoId ? todos.filter(m => m.turnoId === turnoId) : todos;
   }
 
@@ -219,9 +273,9 @@ class LegacyCashService {
         tipo, metodoPago, monto, concepto, referenciaId,
         createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), createdBy: usuarioId
       };
-      const movimientos = localDb.load<MovimientoCaja[]>('movimientosCaja', []);
+      const movimientos = this.loadScoped<MovimientoCaja[]>('movimientosCaja', []);
       movimientos.push(nuevoMovimiento);
-      localDb.save('movimientosCaja', movimientos);
+      this.saveScoped('movimientosCaja', movimientos);
 
       if (!['AJUSTE_FALTANTE', 'AJUSTE_SOBRANTE'].includes(tipo)) {
         const esIngreso = ['INGRESO_VENTA', 'INGRESO_ABONO', 'INGRESO_TRASLADO', 'INGRESO_BASE_INICIAL'].includes(tipo);
@@ -231,7 +285,7 @@ class LegacyCashService {
         if (metodoPago === 'DATAFONO') turno.totalDatafono += delta;
         if (metodoPago === 'TRANSFERENCIA') turno.totalTransferencias += delta;
         turnos[idx] = turno;
-        localDb.save('turnosCaja', turnos);
+        this.saveScoped('turnosCaja', turnos);
       }
 
       return { data: nuevoMovimiento, error: null };
@@ -284,9 +338,9 @@ class LegacyCashService {
         createdBy: params.usuarioId,
       };
 
-      const movimientos = localDb.load<MovimientoCaja[]>('movimientosCaja', []);
+      const movimientos = this.loadScoped<MovimientoCaja[]>('movimientosCaja', []);
       movimientos.push(nuevoMovimiento);
-      localDb.save('movimientosCaja', movimientos);
+      this.saveScoped('movimientosCaja', movimientos);
 
       const delta = -params.monto;
       turno.saldoTeoricoGlobal += delta;
@@ -294,7 +348,7 @@ class LegacyCashService {
       if (params.metodoPago === 'DATAFONO') turno.totalDatafono += delta;
       if (params.metodoPago === 'TRANSFERENCIA') turno.totalTransferencias += delta;
       turnos[idx] = turno;
-      localDb.save('turnosCaja', turnos);
+      this.saveScoped('turnosCaja', turnos);
 
       if (params.categoriaEgreso) {
         this.incrementarUsoCategoria(params.categoriaEgreso);
@@ -307,15 +361,15 @@ class LegacyCashService {
   }
 
   public seedCategoriasGastos(): void {
-    const existentes = localDb.load<CategoriaGastoConfig[]>('categoriasGastos', []);
+    const existentes = this.loadScoped<CategoriaGastoConfig[]>('categoriasGastos', []);
     if (!existentes || existentes.length === 0) {
-      localDb.save('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
+      this.saveScoped('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
     }
   }
 
   public getCategoriasGastos(tenantId?: string): CategoriaGastoConfig[] {
     this.seedCategoriasGastos();
-    const categorias = localDb.load<CategoriaGastoConfig[]>('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
+    const categorias = this.loadScoped<CategoriaGastoConfig[]>('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
     return categorias.filter(c => c.activa !== false && (!tenantId || !c.tenantId || c.tenantId === tenantId || c.tenantId === 'default'));
   }
 
@@ -333,7 +387,7 @@ class LegacyCashService {
     const normalizar = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     const normBuscada = normalizar(nombreLimpio);
 
-    const todas = localDb.load<CategoriaGastoConfig[]>('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
+    const todas = this.loadScoped<CategoriaGastoConfig[]>('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
     const existente = todas.find(c => normalizar(c.nombre) === normBuscada);
     if (existente) {
       return existente; // EARS-W01: retorno amigable sin duplicar
@@ -353,20 +407,20 @@ class LegacyCashService {
     };
 
     todas.push(nueva);
-    localDb.save('categoriasGastos', todas);
+    this.saveScoped('categoriasGastos', todas);
     return nueva;
   }
 
   public incrementarUsoCategoria(nombreOCodigo: string): void {
     if (!nombreOCodigo) return;
-    const todas = localDb.load<CategoriaGastoConfig[]>('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
+    const todas = this.loadScoped<CategoriaGastoConfig[]>('categoriasGastos', CATEGORIAS_SEMILLA_GASTOS);
     const normalizar = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     const norm = normalizar(nombreOCodigo);
 
     const cat = todas.find(c => normalizar(c.id) === norm || normalizar(c.nombre) === norm);
     if (cat) {
       cat.vecesUsada = (cat.vecesUsada || 0) + 1;
-      localDb.save('categoriasGastos', todas);
+      this.saveScoped('categoriasGastos', todas);
     }
   }
 
@@ -395,7 +449,7 @@ class LegacyCashService {
     }).slice(0, limite);
   }
 
-  public getTraslados(): TrasladoDinero[] { return localDb.load<TrasladoDinero[]>('trasladosDinero', []); }
+  public getTraslados(): TrasladoDinero[] { return this.loadScoped<TrasladoDinero[]>('trasladosDinero', []); }
 
   public trasladarDinero(turnoOrigenId: string, cajaDestinoId: string, metodoPago: MetodoPago, monto: number, concepto: string, usuarioId: string): ResultadoOperacion<TrasladoDinero> {
     try {
@@ -413,7 +467,7 @@ class LegacyCashService {
       };
       const traslados = this.getTraslados();
       traslados.push(nuevoTraslado);
-      localDb.save('trasladosDinero', traslados);
+      this.saveScoped('trasladosDinero', traslados);
       this.registrarMovimiento(turnoOrigen.id, turnoOrigen.cajaId, 'EGRESO_TRASLADO', metodoPago, monto, `Traslado saliente: ${concepto}`, nuevoTraslado.id, usuarioId);
       this.registrarMovimiento(turnoDestino.id, turnoDestino.cajaId, 'INGRESO_TRASLADO', metodoPago, monto, `Traslado entrante: ${concepto}`, nuevoTraslado.id, usuarioId);
 

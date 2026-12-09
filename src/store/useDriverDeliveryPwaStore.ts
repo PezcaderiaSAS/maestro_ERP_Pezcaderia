@@ -27,6 +27,7 @@ interface DriverDeliveryPwaState {
 
   // Acciones
   login: (email: string, password: string) => Promise<boolean>;
+  syncFromAuthUser: (authUser: { id: string; email: string; nombre: string }) => void;
   logout: () => void;
   cargarRutaActiva: () => Promise<void>;
   seleccionarParada: (stop: DriverDeliveryStop | null) => void;
@@ -37,7 +38,12 @@ interface DriverDeliveryPwaState {
 }
 
 export const useDriverDeliveryPwaStore = create<DriverDeliveryPwaState>((set, get) => {
-  const initialSession = driverDeliveryPwaService.obtenerSesionActual();
+  let initialSession: DriverSession | null = null;
+  try {
+    initialSession = driverDeliveryPwaService?.obtenerSesionActual?.() ?? null;
+  } catch {
+    // Evitar error TDZ por importación circular durante evaluación inicial de módulos
+  }
 
   return {
     session: initialSession,
@@ -67,6 +73,11 @@ export const useDriverDeliveryPwaStore = create<DriverDeliveryPwaState>((set, ge
         });
         return false;
       }
+    },
+
+    syncFromAuthUser: (authUser: { id: string; email: string; nombre: string }) => {
+      const session = driverDeliveryPwaService.syncSessionFromAuthUser(authUser);
+      set({ session });
     },
 
     logout: () => {

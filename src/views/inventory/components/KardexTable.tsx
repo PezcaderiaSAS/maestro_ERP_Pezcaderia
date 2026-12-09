@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   FileSpreadsheet,
   FileText,
@@ -19,6 +19,8 @@ import {
   type KardexCursor,
 } from '../../../services/inventoryService';
 import type { KardexMovement, TipoMovimientoKardex } from '../../../types/erp.types';
+import { useMovementStore } from '../../../store/useMovementStore';
+import { useAuthStore } from '../../../store/useAuthStore';
 
 interface KardexTableProps {
   initialSku?: string;
@@ -52,16 +54,23 @@ export const KardexTable: React.FC<KardexTableProps> = ({
     }
   };
 
+  const movimientosStore = useMovementStore((s) => s.movimientos);
+  const activeTenantId = useAuthStore((s) => s.activeTenant?.id);
+
   // T-053-11: Paginación Keyset Cursor (created_at, id) LIMIT 50 (sin cargar/ordenar 100k registros síncronos)
   const [extraMovements, setExtraMovements] = useState<KardexMovement[]>([]);
   const [extraCursor, setExtraCursor] = useState<KardexCursor | null>(null);
   const [extraHasMore, setExtraHasMore] = useState<boolean | null>(null);
 
-  const initialKeysetPage = useMemo(() => {
+  useEffect(() => {
     setExtraMovements([]);
     setExtraCursor(null);
     setExtraHasMore(null);
+  }, [searchTerm, selectedTipo, selectedBodega, fechaInicio, fechaFin, movimientosStore.length, activeTenantId]);
+
+  const initialKeysetPage = useMemo(() => {
     return obtenerKardexPaginadoKeyset({
+      tenantId: activeTenantId,
       limit: 50,
       cursor: null,
       searchTerm,
@@ -70,7 +79,7 @@ export const KardexTable: React.FC<KardexTableProps> = ({
       fechaInicio: fechaInicio || undefined,
       fechaFin: fechaFin || undefined,
     });
-  }, [searchTerm, selectedTipo, selectedBodega, fechaInicio, fechaFin]);
+  }, [searchTerm, selectedTipo, selectedBodega, fechaInicio, fechaFin, movimientosStore.length, activeTenantId]);
 
   const filteredMovements = useMemo(() => {
     if (extraMovements.length === 0) return initialKeysetPage.items;
@@ -83,6 +92,7 @@ export const KardexTable: React.FC<KardexTableProps> = ({
   const handleLoadMoreKeyset = () => {
     if (!activeNextCursor) return;
     const nextPage = obtenerKardexPaginadoKeyset({
+      tenantId: activeTenantId,
       limit: 50,
       cursor: activeNextCursor,
       searchTerm,

@@ -1,99 +1,77 @@
-import { test, expect } from '@playwright/test';
-import { SEED_DATA as POS_SEED_DATA } from '../../src/dev/seeds/seedPOS';
-import { SEED_DATA as CASH_SEED_DATA } from '../../src/dev/seeds/seedCash';
+import { test, expect, bootAuthenticatedApp, navigateToHashRoute } from './fixtures/testFixtures';
+import { AppRouteId } from '../../src/routes/AppRoute';
 
 test.describe('SPEC-039: Flujo E2E Multivendedor - Caja Única (Mostrador ➔ Cola Comandas ➔ Recaudo Central)', () => {
   test.beforeEach(async ({ page }) => {
-    // 1. Establecer Viewport de Laptop Estándar (1366x768) para validar ergonomía y responsive
-    await page.setViewportSize({ width: 1366, height: 768 });
-
-    // 2. Sembrar datos deterministas con turno de caja abierto en Bodega Principal
-    const seedData = {
-      ...POS_SEED_DATA,
-      ...CASH_SEED_DATA,
-      pezcaderia_bodegas: [
-        { id: 'b1', nombre: 'Bodega Principal', activa: true },
-      ],
-      pezcaderia_cajas: [
-        { id: 'caja-1', bodegaId: 'b1', nombre: 'Caja POS Principal', tipo: 'MENOR', activa: true },
-        { id: 'caja-test-menor', bodegaId: 'b1', nombre: 'Caja Menor', tipo: 'MENOR', activa: true },
-      ],
-      pezcaderia_turnos_caja: [
-        {
-          id: 'trn-test-01',
-          cajaId: 'caja-1',
-          cajeroId: 'usr-vendedor-01',
-          fechaApertura: new Date().toISOString(),
-          fechaCierre: null,
-          baseInicial: 200000,
-          saldoTeoricoGlobal: 255000,
-          totalEfectivo: 255000,
-          totalDatafono: 0,
-          totalTransferencias: 0,
-          saldoFisicoEfectivo: null,
-          diferenciaEfectivo: null,
-          estado: 'ABIERTO',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          createdBy: 'admin',
-        },
-      ],
-      erp_habeas_data_consent: {
-        timestamp: new Date().toISOString(),
-        regulation: 'Ley 1581 de 2012 (Colombia) / RGPD',
-        version: '1.0.0-enterprise',
-        status: 'ACEPTADO',
-      },
-      pezcaderia_stock: {
-        b1: {
-          'PES-ENT-001': 25,
-          'FIL-LIM-002': 18,
-          'CAM-TIG-003': 12,
+    await bootAuthenticatedApp(page, {
+      viewport: { width: 1366, height: 768 },
+      hashRoute: '#/pos',
+      seedOverrides: {
+        pezcaderia_bodegas: [{ id: 'b1', nombre: 'Bodega Principal', activa: true }],
+        pezcaderia_cajas: [
+          { id: 'caja-1', bodegaId: 'b1', nombre: 'Caja POS Principal', tipo: 'MENOR', activa: true },
+          { id: 'caja-test-menor', bodegaId: 'b1', nombre: 'Caja Menor', tipo: 'MENOR', activa: true },
+        ],
+        pezcaderia_turnos_caja: [
+          {
+            id: 'trn-test-01',
+            cajaId: 'caja-1',
+            cajeroId: 'usr-admin-01',
+            fechaApertura: new Date().toISOString(),
+            fechaCierre: null,
+            baseInicial: 200000,
+            saldoTeoricoGlobal: 255000,
+            totalEfectivo: 255000,
+            totalDatafono: 0,
+            totalTransferencias: 0,
+            saldoFisicoEfectivo: null,
+            diferenciaEfectivo: null,
+            estado: 'ABIERTO',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            createdBy: 'admin',
+          },
+        ],
+        pezcaderia_stock: {
+          b1: {
+            'PES-ENT-001': 25,
+            'FIL-LIM-002': 18,
+            'CAM-TIG-003': 12,
+          },
         },
       },
-    };
-
-    await page.addInitScript((data) => {
-      localStorage.clear();
-      for (const [key, value] of Object.entries(data)) {
-        localStorage.setItem(key, JSON.stringify(value));
-      }
-    }, seedData);
-
-    await page.goto('/', { waitUntil: 'domcontentloaded' });
-    await expect(page.locator('.sidebar-menu, aside')).toBeVisible({ timeout: 20000 });
+    });
+    await navigateToHashRoute(page, AppRouteId.POS);
   });
 
   test('Debe completar el ciclo: Vendedor crea comanda en mostrador -> Cajero la toma en Cola Central -> Cobro exitoso y emisión de recibo', async ({
     page,
   }) => {
-    // Aumentar timeout para garantizar la ejecución fluida de pasos secuenciales
     test.setTimeout(45000);
 
-    // PASO 1: Navegar al módulo de POS
-    await page.click('[data-testid="nav-pos"]');
-    await page.waitForLoadState('domcontentloaded');
-
-    // PASO 2: Vendedor en Mostrador busca y agrega un producto del mar al pedido
+    // PASO 2: Vendedor en Mostrador busca y agrega un producto del mar al pedido (confirmando báscula si aplica)
     const productItem = page.locator('text=Salmón Fresco').first();
     await expect(productItem).toBeVisible({ timeout: 15000 });
+    await productItem.click({ force: true });
+
+    const modalPeso = page.locator('[data-testid="modal-manual-weight"]');
+    if (await modalPeso.isVisible({ timeout: 2500 }).catch(() => false)) {
+      const chip1k = page.locator('[data-testid="chip-weight-1"]').first();
+      if (await chip1k.isVisible().catch(() => false)) {
+        await chip1k.click();
+      }
+      await page.locator('[data-testid="manual-weight-confirm-btn"]').click();
+      await expect(modalPeso).toBeHidden({ timeout: 5000 });
+    }
 
     const btnCobrar = page.locator('[data-testid="btn-cobrar"]');
+    await expect(btnCobrar).toBeEnabled({ timeout: 10000 });
 
-    // Clic en el producto para agregarlo al carrito
-    await expect(async () => {
-      if (await btnCobrar.isDisabled()) {
-        await productItem.click({ force: true });
-      }
-      await expect(btnCobrar).toBeEnabled({ timeout: 1000 });
-    }).toPass({ timeout: 15000 });
+    // PASO 3: Asesor Comercial pulsa botón 'EMITIR COMANDA (F6)' para enviar preventa a Caja Central
+    const btnEmitir = page.locator('[data-testid="btn-emitir-preventa-f6"]').first();
+    await expect(btnEmitir).toBeEnabled({ timeout: 5000 });
+    await btnEmitir.click();
 
-    // PASO 3: Asesor Comercial pulsa botón 'En Espera' para enviar preventa a Caja Central
-    const btnEnEspera = page.locator('button:has-text("En Espera")').first();
-    await expect(btnEnEspera).toBeVisible({ timeout: 5000 });
-    await btnEnEspera.click();
-
-    // SweetAlert modal para asignar alias o confirmación
     const swalContainer = page.locator('.swal2-container');
     await expect(swalContainer).toBeVisible({ timeout: 5000 });
 
@@ -102,15 +80,12 @@ test.describe('SPEC-039: Flujo E2E Multivendedor - Caja Única (Mostrador ➔ Co
       await swalInput.fill('Preventa Mostrador 1 - Cliente VIP');
     }
 
-    const swalConfirm = page.locator('.swal2-confirm');
-    await swalConfirm.click();
+    await page.locator('.swal2-confirm').click();
     await expect(swalContainer).not.toBeAttached({ timeout: 10000 });
 
-    // PASO 4: Verificar que el botón de '📋 Comandas' refleje al menos 1 orden en espera
+    // PASO 4: Abrir Cola Central de Preventas
     const btnComandas = page.locator('[data-testid="btn-open-comandas-drawer"]');
     await expect(btnComandas).toBeVisible({ timeout: 5000 });
-
-    // PASO 5: Cajero Central abre la Cola de Comandas para cobrar
     await btnComandas.click();
 
     // Verificar que el Drawer de Comandas se abra con la lista
@@ -126,17 +101,26 @@ test.describe('SPEC-039: Flujo E2E Multivendedor - Caja Única (Mostrador ➔ Co
     await expect(drawerTitle).not.toBeVisible({ timeout: 5000 });
     await expect(btnCobrar).toBeEnabled({ timeout: 5000 });
 
-    // PASO 7: Cajero confirma el cobro en ventanilla
+    // PASO 7: Cajero confirma el cobro en ventanilla vía UnifiedPaymentModal
     await btnCobrar.click();
+    const paymentModal = page.locator('[data-testid="unified-payment-modal"]');
+    await expect(paymentModal).toBeVisible({ timeout: 8000 });
+    const btnExacto = paymentModal.locator('[data-testid="btn-efectivo-exacto-directo"]');
+    if (await btnExacto.isVisible({ timeout: 2000 }).catch(() => false)) {
+      await btnExacto.click();
+    } else {
+      await paymentModal.locator('button:has-text("Exacto")').first().click();
+      await paymentModal.locator('[data-testid="btn-confirmar-pago"]').click();
+    }
+    await expect(paymentModal).toBeHidden({ timeout: 10000 });
 
     // PASO 8: Validar confirmación de recaudo y tirilla emitida
     const swalTitle = page.locator('.swal2-title');
     await expect(swalTitle).toBeVisible({ timeout: 15000 });
-    await expect(swalTitle).toContainText(/Venta procesada|Venta Exitosa|Cobro Exitoso|Completada/i);
+    await expect(swalTitle).toContainText(/Venta procesada|Venta Exitosa|Cobro Exitoso|Completada|Factura Electrónica/i);
 
-    // Confirmar cierre del diálogo
     const swalOk = page.locator('.swal2-confirm');
-    if (await swalOk.isVisible()) {
+    if (await swalOk.isVisible().catch(() => false)) {
       await swalOk.click();
     }
   });
@@ -144,10 +128,6 @@ test.describe('SPEC-039: Flujo E2E Multivendedor - Caja Única (Mostrador ➔ Co
   test('La Cola Central de Preventas debe permitir filtrar por número de ticket o cliente', async ({
     page,
   }) => {
-    // 1. Navegar a POS
-    await page.click('[data-testid="nav-pos"]');
-    await page.waitForLoadState('domcontentloaded');
-
     // 2. Abrir Drawer de Comandas
     const btnComandas = page.locator('[data-testid="btn-open-comandas-drawer"]');
     await expect(btnComandas).toBeVisible({ timeout: 10000 });

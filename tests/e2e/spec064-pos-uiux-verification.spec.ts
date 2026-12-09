@@ -1,10 +1,8 @@
 import { test, expect } from './fixtures/testFixtures';
 import path from 'path';
 
-test.use({ baseURL: 'http://127.0.0.1:3001' });
-
 test.describe('SPEC-064: POS UI/UX Desbordamientos y Stock por Bodega — Verificación Visual', () => {
-  const artifactDir = 'C:/Users/usuario/.gemini/antigravity/brain/e2aefe99-37a4-4e7c-ad1a-2417f699b44e';
+  const artifactDir = path.join(process.cwd(), 'test-results');
 
   test('1. Verificación Desktop (1366x768): Header sin recortes, stock por bodega en tarjetas y 0 desbordamiento', async ({
     authenticatedPage: page,
@@ -12,16 +10,35 @@ test.describe('SPEC-064: POS UI/UX Desbordamientos y Stock por Bodega — Verifi
   }) => {
     test.setTimeout(45000);
 
+    // Sembrar 2 bodegas activas para validar los mini-pills de stock por bodega
+    await page.evaluate(() => {
+      localStorage.setItem(
+        'pezcaderia_bodegas',
+        JSON.stringify([
+          { id: 'b1', nombre: 'Bodega Principal', activa: true },
+          { id: 'b2', nombre: 'Bodega Secundaria', activa: true },
+        ])
+      );
+      localStorage.setItem(
+        'pezcaderia_stock',
+        JSON.stringify({
+          b1: { 'PES-ENT-001': 25, 'FIL-LIM-002': 18, 'CAM-TIG-003': 12 },
+          b2: { 'PES-ENT-001': 10, 'FIL-LIM-002': 5, 'CAM-TIG-003': 4 },
+        })
+      );
+    });
+
     // 1. Navegar al POS
-    await page.goto('/#/pos');
-    await page.waitForTimeout(1500);
+    await page.goto('/#/pos', { waitUntil: 'commit' });
+    await page.reload({ waitUntil: 'commit' });
+    await page.waitForTimeout(1000);
 
     // 2. Comprobar que el header del POS esté visible y sin elementos recortados
     const header = page.locator('[data-testid="pos-multivendor-light-header"]');
-    await expect(header).toBeVisible({ timeout: 10000 });
+    await expect(header).toBeVisible({ timeout: 15000 });
 
     // Verificar identidad de marca y sección de asesores
-    await expect(page.locator('text=PEZCADERIA S.A.S').first()).toBeVisible();
+    await expect(page.locator('[data-testid="pos-header-tenant-name"]')).toBeVisible();
 
     // Verificar Sección 3: Selector de Cliente, Comandas y F9 Modo Cajero
     const btnCliente = page.locator('[data-testid="btn-header-seleccionar-cliente"]');
@@ -73,8 +90,8 @@ test.describe('SPEC-064: POS UI/UX Desbordamientos y Stock por Bodega — Verifi
 
     // Ajustar Viewport móvil estricto 375x812
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto('/#/pos');
-    await page.waitForTimeout(1500);
+    await page.goto('/#/pos', { waitUntil: 'commit' });
+    await page.waitForTimeout(1000);
 
     // Verificar que el header o catálogo esté visible
     const catalogOrHeader = page.locator('[data-testid="pos-multivendor-light-header"], [data-testid="pos-multivendor-catalog"], [data-testid^="product-card-"]').first();

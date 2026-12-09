@@ -24,6 +24,7 @@ export const MandatoryChangePasswordModal: React.FC<MandatoryChangePasswordModal
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (cargando) return;
     setError(null);
 
     if (newPassword.length < 8) {
@@ -125,7 +126,6 @@ export const MandatoryChangePasswordModal: React.FC<MandatoryChangePasswordModal
 
           <button
             type="submit"
-            onClick={handleSubmit}
             disabled={cargando}
             className="w-full mt-2 py-3 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-bold text-xs uppercase tracking-wider flex items-center justify-center space-x-2 shadow-lg shadow-amber-500/20 transition-all min-h-[46px] disabled:opacity-50"
           >

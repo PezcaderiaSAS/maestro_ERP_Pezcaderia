@@ -20,6 +20,12 @@ import {
 import { deliveryRouteService, DeliveryRouteRecord } from './deliveryRouteService';
 import { OutboxSyncService } from './outboxSyncService';
 import { load, save, remove, DbKey } from './localDb';
+import { useAuthStore } from '../store/useAuthStore';
+import { useAppStore } from '../store/useAppStore';
+import { userManagementService } from './userManagementService';
+import { isRouteAuthorized, resolveEffectiveRole } from './menuService';
+import { AppRouteId } from '../routes/AppRoute';
+import { getTenantConfig } from '../config/tenantConfig';
 
 const DRIVER_SESSION_KEY: DbKey = 'driver_pwa_session';
 const PWA_MANIFEST_OVERRIDE_KEY: DbKey = 'driver_pwa_active_manifest';
@@ -50,36 +56,128 @@ const DEFAULT_DRIVERS: DriverSession[] = [
 
 export const driverDeliveryPwaService = {
   /**
-   * Autentica al conductor corporativo mediante credenciales o selector de sesión
+   * Autentica al conductor corporativo mediante credenciales reales (Supabase / WebCrypto)
+   * preservando el modo determinista en suites de prueba (isMockMode / MODE === 'test').
    */
-  async loginConductor(email: string, password: string): Promise<DriverSession> {
+  async loginConductor(
+    email: string,
+    password: string,
+    options?: { isMockMode?: boolean }
+  ): Promise<DriverSession> {
     const creds = DriverLoginCredentialsSchema.parse({ email, password });
     const normalizedEmail = creds.email.toLowerCase().trim();
+    const isMockMode = options?.isMockMode ?? (import.meta.env.MODE === 'test');
 
-    // 1. Buscar en catálogo de conductores registrados
-    let matched = DEFAULT_DRIVERS.find(
+    if (isMockMode) {
+      // Si existe usuario local registrado en userManagementService, validar contraseña WebCrypto y cambio inicial
+      const localDriver = userManagementService.obtenerUsuarioPorEmail(normalizedEmail);
+      if (localDriver) {
+        const validPwd = await userManagementService.verifyLocalPassword(localDriver, password);
+        if (!validPwd) {
+          throw new Error('Credenciales de conductor inválidas');
+        }
+        if (localDriver.mustChangePassword) {
+          throw new Error(
+            'PASSWORD_CHANGE_REQUIRED: Debes actualizar tu contraseña provisional antes de iniciar ruta.'
+          );
+        }
+      }
+
+      // 1. Buscar en catálogo de conductores registrados para pruebas
+      let matched = DEFAULT_DRIVERS.find(
+        (d) => d.email.toLowerCase() === normalizedEmail
+      );
+
+      // 2. Si no coincide con predeterminados pero tiene formato corporativo válido, generar sesión operativa
+      if (!matched) {
+        const nombreDerived = normalizedEmail.split('@')[0].replace(/[._-]/g, ' ');
+        matched = {
+          conductorId: localDriver?.id || `drv-${Date.now().toString(36)}`,
+          conductorNombre: localDriver?.nombre || nombreDerived.charAt(0).toUpperCase() + nombreDerived.slice(1),
+          email: normalizedEmail,
+          telefono: localDriver?.telefono || '+57 300 000 0000',
+          vehiculoPlaca: 'WPZ-000',
+          vehiculoNombre: 'Furgón Reparto B2B',
+          activo: true,
+        };
+      }
+
+      const session: DriverSession = {
+        ...matched,
+        horaInicioTurno: new Date().toISOString(),
+      };
+
+      save(DRIVER_SESSION_KEY, session);
+      return session;
+    }
+
+    // Modo Producción / Vivo: autenticar contra useAuthStore (Supabase Auth / WebCrypto local)
+    const loginRes = await useAuthStore.getState().loginWithEmail(normalizedEmail, password);
+    if (!loginRes.ok || !loginRes.user) {
+      throw new Error(loginRes.error || 'Credenciales de conductor inválidas');
+    }
+
+    if (loginRes.requiresPasswordChange) {
+      await useAuthStore.getState().logout();
+      throw new Error(
+        'PASSWORD_CHANGE_REQUIRED: Debes actualizar tu contraseña provisional en el acceso principal antes de iniciar ruta.'
+      );
+    }
+
+    const authState = useAuthStore.getState();
+    const effectiveRole = resolveEffectiveRole(loginRes.user.rol, useAppStore.getState().userRole);
+    const tenantCfg = getTenantConfig(
+      authState.activeTenant?.id || loginRes.user.tenantId,
+      (authState.activeTenant as any)?.rubro
+    );
+
+    if (!isRouteAuthorized(AppRouteId.DRIVER_PORTAL, effectiveRole, tenantCfg)) {
+      await useAuthStore.getState().logout();
+      throw new Error(
+        `HTTP 403 Forbidden: El rol '${effectiveRole}' no tiene permiso para operar el Portal de Repartidores.`
+      );
+    }
+
+    const matchedFleet = DEFAULT_DRIVERS.find(
       (d) => d.email.toLowerCase() === normalizedEmail
     );
 
-    // 2. Si no coincide con predeterminados pero tiene formato corporativo válido, generar sesión operativa
-    if (!matched) {
-      const nombreDerived = normalizedEmail.split('@')[0].replace(/[._-]/g, ' ');
-      matched = {
-        conductorId: `drv-${Date.now().toString(36)}`,
-        conductorNombre: nombreDerived.charAt(0).toUpperCase() + nombreDerived.slice(1),
-        email: normalizedEmail,
-        telefono: '+57 300 000 0000',
-        vehiculoPlaca: 'WPZ-000',
-        vehiculoNombre: 'Furgón Reparto B2B',
-        activo: true
-      };
-    }
-
     const session: DriverSession = {
-      ...matched,
-      horaInicioTurno: new Date().toISOString()
+      conductorId: matchedFleet?.conductorId || loginRes.user.id,
+      conductorNombre: loginRes.user.nombre || matchedFleet?.conductorNombre || 'Conductor',
+      email: loginRes.user.email,
+      telefono: matchedFleet?.telefono || '+57 300 000 0000',
+      vehiculoPlaca: matchedFleet?.vehiculoPlaca || 'WPZ-000',
+      vehiculoNombre: matchedFleet?.vehiculoNombre || 'Furgón Reparto B2B',
+      activo: true,
+      horaInicioTurno: new Date().toISOString(),
     };
 
+    save(DRIVER_SESSION_KEY, session);
+    return session;
+  },
+
+  /**
+   * Hidrata o sincroniza la sesión del portal de conductor a partir de una sesión autenticada ERP
+   */
+  syncSessionFromAuthUser(authUser: { id: string; email: string; nombre: string }): DriverSession {
+    const existing = this.obtenerSesionActual();
+    if (existing && existing.email.toLowerCase() === authUser.email.toLowerCase()) {
+      return existing;
+    }
+    const matchedFleet = DEFAULT_DRIVERS.find(
+      (d) => d.email.toLowerCase() === authUser.email.toLowerCase()
+    );
+    const session: DriverSession = {
+      conductorId: matchedFleet?.conductorId || authUser.id,
+      conductorNombre: authUser.nombre || matchedFleet?.conductorNombre || 'Conductor',
+      email: authUser.email,
+      telefono: matchedFleet?.telefono || '+57 300 000 0000',
+      vehiculoPlaca: matchedFleet?.vehiculoPlaca || 'WPZ-482',
+      vehiculoNombre: matchedFleet?.vehiculoNombre || 'Furgón Reparto B2B',
+      activo: true,
+      horaInicioTurno: new Date().toISOString(),
+    };
     save(DRIVER_SESSION_KEY, session);
     return session;
   },
@@ -264,8 +362,12 @@ export const driverDeliveryPwaService = {
     }
 
     // 6. Encolar en la cola Outbox resiliente con Idempotencia
+    const activeTenantId =
+      useAuthStore.getState().activeTenant?.id ||
+      useAuthStore.getState().currentUser?.tenantId ||
+      'tenant-01';
     const outboxItem = await OutboxSyncService.encolarTransaccion({
-      empresaId: 'pezcaderia-default',
+      empresaId: activeTenantId,
       ventaId: data.pedidoId,
       consecutivoInterno: `PARADA-${data.paradaId}`,
       tipoOperacion: 'ENTREGA_RUTA_PWA',

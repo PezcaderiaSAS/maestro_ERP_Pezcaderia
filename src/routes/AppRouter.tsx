@@ -148,9 +148,6 @@ export function AppRouter({ handleCancelarPedidoDigital, handleAprobarPedidoManu
       case 'crm':
         return <CRMView />;
       case 'caja':
-        if (effectiveRole === 'vendedor') {
-          return <CashierKanbanView />;
-        }
         return <CashFlowView />;
       case 'contabilidad':
         return <AccountingView />;

@@ -10,6 +10,8 @@ import { B2BSalesService } from '../b2bSalesService';
 import { zustandOrderRepository } from './adapters/ZustandOrderRepositoryAdapter';
 import { zustandEventPublisher } from './adapters/ZustandEventPublisherAdapter';
 import { useClientStore } from '../../store/useClientStore';
+import { useWarehouseStore } from '../../store/useWarehouseStore';
+import { resolveWarehouseKey } from '../../utils/warehouseKeyResolver';
 
 /**
  * Servicio de Dominio Comercial B2B (Fase 1 Comercial).
@@ -118,7 +120,10 @@ export class B2BCommercialOrderService {
       fecha: fechaActual,
       origen: input.origen || 'VISITA',
       clienteId: input.cliente?.id || cotizacion.clienteId || 'cli-b2b-anonimo',
-      bodegaId: input.bodegaId || 'BOD-01',
+      bodegaId: resolveWarehouseKey(
+        input.bodegaId || useWarehouseStore.getState().getPrimaryBodega(),
+        useWarehouseStore.getState().bodegas
+      ).bodegaId,
       branch_id: input.branch_id || '00000000-0000-0000-0000-000000000001',
       vendedorId: input.vendedorId,
       vendedorNombre: input.vendedorNombre || 'Vendedor Comercial',
@@ -293,7 +298,10 @@ export class B2BCommercialOrderService {
       fecha: fechaActual,
       origen: 'VISITA',
       clienteId: clienteObj.id,
-      bodegaId: input.bodegaId || '1', // Bodega Principal por defecto
+      bodegaId: resolveWarehouseKey(
+        input.bodegaId || useWarehouseStore.getState().getPrimaryBodega(),
+        useWarehouseStore.getState().bodegas
+      ).bodegaId, // Bodega Principal por defecto
       branch_id: input.branch_id || '00000000-0000-0000-0000-000000000001',
       vendedorId: input.vendedorId,
       vendedorNombre: input.vendedorNombre || 'Vendedor Comercial',

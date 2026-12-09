@@ -132,7 +132,7 @@ describe('TASK-037-02: PrefacturaService - Gestión de Preventas, Hard-Hold y De
       expect(resCobro.prefactura?.estado).toBe('PAGADA');
       expect(resCobro.prefactura?.facturaId).toBeDefined();
       expect(resCobro.prefactura?.pagadoAt).toBeDefined();
-      expect(resCobro.prefactura?.hardHoldActivo).toBe(true); // Se mantiene reservado hasta entrega
+      expect(resCobro.prefactura?.hardHoldActivo).toBe(false); // Liberado tras descuento físico de stock al cobrar
     });
 
     it('bloquea la toma de preventa si ya está siendo atendida concurrentemente por otro cajero (OCC)', async () => {

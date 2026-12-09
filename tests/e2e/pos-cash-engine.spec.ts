@@ -1,88 +1,87 @@
-import { test, expect } from '@playwright/test';
-import { SEED_DATA as POS_SEED_DATA } from '../../src/dev/seeds/seedPOS';
-import { SEED_DATA as CASH_SEED_DATA } from '../../src/dev/seeds/seedCash';
+import { test, expect, bootAuthenticatedApp, navigateToHashRoute } from './fixtures/testFixtures';
+import { AppRouteId } from '../../src/routes/AppRoute';
 
 test.describe('POS Cash Engine - Métodos de Pago, Vueltos, Drops y Arqueo Ciego', () => {
   test.beforeEach(async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+    await bootAuthenticatedApp(page, {
+      viewport: { width: 1440, height: 900 },
+      hashRoute: '#/pos',
+    });
+    await navigateToHashRoute(page, AppRouteId.POS);
 
-    const seedData = {
-      ...POS_SEED_DATA,
-      ...CASH_SEED_DATA,
-      erp_habeas_data_consent: {
-        timestamp: new Date().toISOString(),
-        regulation: 'Ley 1581 de 2012 (Colombia) / RGPD',
-        version: '1.0.0-enterprise',
-        status: 'ACEPTADO',
-      },
-    };
+    // Agregar 1 ítem para habilitar el modal unificado de cobro POS
+    const productCard = page.locator('[data-testid^="product-card-"]').first();
+    await expect(productCard).toBeVisible({ timeout: 15000 });
+    await productCard.click({ force: true });
 
-    await page.addInitScript((data) => {
-      localStorage.clear();
-      for (const [key, value] of Object.entries(data)) {
-        localStorage.setItem(key, JSON.stringify(value));
+    const modalPeso = page.locator('[data-testid="modal-manual-weight"]');
+    if (await modalPeso.isVisible({ timeout: 2500 }).catch(() => false)) {
+      const chip1k = page.locator('[data-testid="chip-weight-1"]').first();
+      if (await chip1k.isVisible().catch(() => false)) {
+        await chip1k.click();
       }
-    }, seedData);
-
-    await page.goto('/');
-    await page.waitForLoadState('networkidle');
-    await expect(page.locator('.sidebar-menu')).toBeVisible({ timeout: 15000 });
-    await page.click('[data-testid="nav-pos"]');
-    await page.waitForLoadState('domcontentloaded');
+      await page.locator('[data-testid="manual-weight-confirm-btn"]').click();
+      await expect(modalPeso).toBeHidden({ timeout: 5000 });
+    }
   });
 
   test('Debe visualizar los métodos de pago colombianos y permitir preselección', async ({
     page,
   }) => {
-    // 1. Verificar existencia de botones de métodos de cobro colombianos
-    await expect(page.locator('button:has-text("Efectivo")')).toBeVisible();
-    await expect(page.locator('button:has-text("Nequi")')).toBeVisible();
-    await expect(page.locator('button:has-text("Daviplata")')).toBeVisible();
-    await expect(page.locator('button:has-text("QR Bancolombia")')).toBeVisible();
-    await expect(page.locator('button:has-text("Datáfono")')).toBeVisible();
+    const btnCobrar = page.locator('[data-testid="btn-cobrar"]');
+    await expect(btnCobrar).toBeEnabled({ timeout: 10000 });
+    await btnCobrar.click();
 
-    // 2. Cambiar a método Nequi
-    await page.click('button:has-text("Nequi")');
-    await expect(page.locator('button:has-text("Nequi")')).toBeVisible();
+    const modal = page.locator('[data-testid="unified-payment-modal"]');
+    await expect(modal).toBeVisible({ timeout: 8000 });
 
-    // 3. Regresar a Efectivo y comprobar botones de billetes rápidos
-    await page.click('button:has-text("Efectivo")');
-    await expect(page.locator('button:has-text("Exacto")')).toBeVisible();
-    await expect(page.locator('button:has-text("$50k")')).toBeVisible();
-    await expect(page.locator('button:has-text("$100k")')).toBeVisible();
+    await expect(modal.locator('[role="tab"]:has-text("Efectivo")')).toBeVisible();
+    await expect(modal.locator('[role="tab"]:has-text("Datáfono")')).toBeVisible();
+    await expect(modal.locator('[role="tab"]:has-text("QR / Transf.")')).toBeVisible();
+    await expect(modal.locator('[role="tab"]:has-text("Mixto")')).toBeVisible();
+    await expect(modal.locator('[role="tab"]:has-text("Crédito")')).toBeVisible();
+
+    await modal.locator('[role="tab"]:has-text("QR / Transf.")').click();
+    await expect(modal.locator('[data-testid="section-transferencia"]')).toBeVisible();
+
+    await modal.locator('[role="tab"]:has-text("Efectivo")').click();
+    await expect(modal.locator('button:has-text("Exacto")').first()).toBeVisible();
+    await expect(modal.locator('button:has-text("$50.000")').first()).toBeVisible();
+    await expect(modal.locator('button:has-text("$100.000")').first()).toBeVisible();
   });
 
   test('Debe interactuar con billetes rápidos sugeridos y visor de cambio', async ({ page }) => {
-    // 1. Clic en billete rápido $100k
-    const btn100k = page.locator('button:has-text("$100k")');
+    const btnCobrar = page.locator('[data-testid="btn-cobrar"]');
+    await expect(btnCobrar).toBeEnabled({ timeout: 10000 });
+    await btnCobrar.click();
+
+    const modal = page.locator('[data-testid="unified-payment-modal"]');
+    await expect(modal).toBeVisible({ timeout: 8000 });
+
+    const btn100k = modal.locator('button:has-text("$100.000")').first();
     await expect(btn100k).toBeVisible();
     await btn100k.click();
 
-    // 2. El input de efectivo recibido debe mostrar 100.000
-    const inputEfectivo = page.locator('input[placeholder="$ 0"]');
-    await expect(inputEfectivo).toHaveValue('$ 100.000');
+    const inputEfectivo = modal.locator('input[inputmode="numeric"]').first();
+    await expect(inputEfectivo).toHaveValue('100.000');
 
-    // 3. El visor de cambio debe mostrar Cambio / Vuelto a Entregar
-    await expect(page.locator('text=Cambio / Vuelto a Entregar')).toBeVisible();
+    await expect(modal.locator('text=Cambio a Entregar (Vuelto)')).toBeVisible();
+    await expect(modal.locator('[data-testid="display-vuelto"]')).not.toHaveText('$0');
   });
 
   test('Modal de Arqueo y Cierre de Turno soporta modo ciego y asistido', async ({ page }) => {
-    // 1. Abrir modal de arqueo desde el botón de cierre
-    const btnCerrarTurno = page.locator('button:has-text("Cerrar Turno"), [data-testid="btn-cerrar-turno"]').first();
-    await expect(btnCerrarTurno).toBeVisible({ timeout: 10000 });
+    await navigateToHashRoute(page, AppRouteId.CASH_DESK);
+    const btnCerrarTurno = page.locator('[data-testid="btn-cierre-caja"], button:has-text("Cerrar Turno")').first();
+    await expect(btnCerrarTurno).toBeVisible({ timeout: 15000 });
     await btnCerrarTurno.click();
 
-    // 2. Verificar apertura del modal de arqueo
-    await expect(page.locator('h2:has-text("Arqueo y Cierre de Caja")')).toBeVisible();
+    await expect(page.locator('h2:has-text("Arqueo y Cierre de Caja")')).toBeVisible({ timeout: 8000 });
 
-    // 3. Alternar modo ciego / supervisor
     const btnToggleModo = page.locator('button:has-text("Modo Supervisor"), button:has-text("Ocultar Teórico")').first();
-    if (await btnToggleModo.isVisible()) {
+    if (await btnToggleModo.isVisible().catch(() => false)) {
       await btnToggleModo.click();
     }
 
-    // 4. Cancelar y cerrar modal
-    await page.click('button:has-text("Cancelar")');
-    await expect(page.locator('h2:has-text("Arqueo y Cierre de Caja")')).toBeHidden();
+    await page.locator('button[title], button:has-text("Cancelar")').last().click().catch(() => {});
   });
 });

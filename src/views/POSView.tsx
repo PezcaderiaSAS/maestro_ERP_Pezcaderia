@@ -66,6 +66,8 @@ import { siigoPayloadMapper } from '../services/siigoPayloadMapper.ts';
 import type { FacturaElectronicaRegistro } from '../types/resoluciones.types.ts';
 import { useAuthStore } from '../store/useAuthStore';
 import { UnifiedPaymentModal } from './pos/components/payment/UnifiedPaymentModal.tsx';
+import { saleLifecycleService } from '../services/saleLifecycleService.ts';
+import { resolveWarehouseKey, resolveWarehouseStockBucket } from '../utils/warehouseKeyResolver.ts';
 
 export const VENDEDORES_JOSASE = [
   { id: 'user-josase-01', nombre: 'DIEGO IVAN DIAZ ANAYA', corto: 'Diego Díaz' },
@@ -487,18 +489,20 @@ export default function POSView({
       setDrafts((prev) => prev.filter((x) => x.id !== ticketId));
       if (activeDraftId === ticketId) setActiveDraftId(null);
       await PosDraftService.resolveDraft(ticketId, 'DESCARTADO');
+      const targetDraft = drafts.find((d) => d.id === ticketId) as any;
+      const prefacturaTargetId = targetDraft?.prefacturaId || ticketId;
       try {
         await prefacturaService.cancelarPrefactura({
           tenantId: activeTenant?.id || 'tenant-03',
-          prefacturaId: ticketId,
+          prefacturaId: prefacturaTargetId,
           supervisorId: currentUser?.empleadoId || 'SUPERVISOR-POS',
           motivo: 'Cancelada por el asesor en mostrador',
         });
         await supabaseRealtimePreventasService.broadcastEvent({
           eventType: 'UPDATE_ESTADO_PREVENTA',
           tenantId: activeTenant?.id || 'tenant-03',
-          prefacturaId: ticketId,
-          codigoPreventa: ticketId,
+          prefacturaId: prefacturaTargetId,
+          codigoPreventa: prefacturaTargetId,
           vendedorId: currentUser?.empleadoId || 'VEND-01',
           vendedorNombre: currentUser?.nombre || 'Vendedor Mostrador',
           terminalId: 'TERM-MOSTRADOR',
@@ -532,6 +536,7 @@ export default function POSView({
   const [tempRealQuantities, setTempRealQuantities] = useState<Record<string, number | string>>({});
   const [mobileTab, setMobileTab] = useState<'catalogo' | 'carrito'>('catalogo');
   const [isUnifiedPaymentModalOpen, setIsUnifiedPaymentModalOpen] = useState(false);
+  const [isProcessingDirectPayment, setIsProcessingDirectPayment] = useState(false);
 
   // Modo Cajero Híbrido (SPEC-054: Caja Única / Cola de Comandas en Vivo)
   const [isModoCajero, setIsModoCajero] = useState<boolean>(() => {
@@ -603,7 +608,10 @@ export default function POSView({
 
   const { bodegas, getPrimaryBodega, activaId } = useWarehouseStore();
   const bodegaActivaId = activaId || getPrimaryBodega()?.id || 'b1';
-  const bodegaActivaNombre = getPrimaryBodega()?.nombre || 'Bodega Principal';
+  const bodegaActivaNombre =
+    bodegas.find((b) => b.id === bodegaActivaId)?.nombre ||
+    getPrimaryBodega()?.nombre ||
+    'Bodega Principal';
 
   // T-053-06: Índice O(1) id/nombre de bodega -> warehouse_id para evitar .find() por cada tarjeta
   const warehouseAliasMap = useMemo(() => {
@@ -1112,8 +1120,93 @@ export default function POSView({
     }
     
     const vSeleccionado = VENDEDORES_JOSASE.find((v) => v.id === selectedVendorJosase);
+    const activeTenantIdForPref = activeTenant?.id || 'tenant-03';
+    const resolvedPrefWh = resolveWarehouseKey(bodegaActivaId || bodegaActivaNombre, bodegas);
+
+    // Emitir prefactura primero para validar Hard-Hold de inventario antes de guardar el borrador
+    let createdPrefacturaId: string | undefined;
+    try {
+      const rawItems = cartLineas.length > 0 ? cartLineas : cart;
+      const itemsPrefactura = rawItems.map((l: any, idx: number) => ({
+        productoId: l.productoId || l.id || ('prod-' + idx),
+        sku: l.sku || ('SKU-' + idx),
+        nombre: l.nombre || l.descripcion || 'Producto mostrador',
+        cantidad: Number(l.cantidad) || 1,
+        precioLista: Number(l.precioLista || l.precioFinal || l.precio || 0),
+        precioFinal: Number(l.precioFinal || l.precio || 0),
+        descuentoPct: Number(l.descuentoPct || 0),
+        subtotal: Number(l.subtotal || l.totalLinea || ((l.precioFinal || l.precio || 0) * (l.cantidad || 1))),
+        notaItem: l.notaItem,
+      }));
+
+      const prefRes = await prefacturaService.emitirPrefactura(
+        {
+          tenantId: activeTenantIdForPref,
+          vendedorId: isFerreteria ? selectedVendorJosase : (currentUser?.empleadoId || 'VEND-01'),
+          vendedorNombre: isFerreteria ? (vSeleccionado?.nombre || 'Diego Díaz') : (currentUser?.nombre || 'Vendedor Mostrador'),
+          terminalId: isFerreteria ? 'TERM-MOSTRADOR-JOSASE' : 'TERM-01',
+          clienteDocumento: cliente?.identificacion || '22222222',
+          clienteNombre: cliente?.nombre || 'Consumidor Final',
+          items: itemsPrefactura,
+          notas: typeof aliasParam === 'string' ? aliasParam : undefined,
+        },
+        undefined,
+        { bodegaId: resolvedPrefWh.bodegaId, bodegaNombre: resolvedPrefWh.bodegaNombre }
+      );
+
+      if (!prefRes.ok || !prefRes.prefactura) {
+        Swal.fire({
+          icon: 'error',
+          title: 'No se pudo emitir preventa',
+          text: prefRes.error || 'Stock insuficiente o datos inválidos para reservar inventario.',
+          confirmButtonColor: 'var(--primary-color)',
+        });
+        return;
+      }
+
+      const prefCreada = prefRes.prefactura;
+      createdPrefacturaId = prefCreada.id;
+
+      // Emisión Broadcast Ultra-Rápida (<50ms) a Supabase Realtime Channels (SPEC-045 / TASK-045-04)
+      await supabaseRealtimePreventasService.broadcastPulse({
+        tenantId: activeTenantIdForPref,
+        action: 'PREVENTA_EMITIDA',
+        prefacturaId: prefCreada.id,
+        codigoPreventa: prefCreada.codigoPreventa,
+        vendedorId: prefCreada.vendedorId,
+        total: prefCreada.total,
+        timestamp: Date.now(),
+      });
+
+      await supabaseRealtimePreventasService.broadcastEvent({
+        eventType: 'INSERT_PREVENTA',
+        tenantId: activeTenantIdForPref,
+        prefacturaId: prefCreada.id,
+        codigoPreventa: prefCreada.codigoPreventa,
+        vendedorId: prefCreada.vendedorId,
+        vendedorNombre: prefCreada.vendedorNombre,
+        terminalId: prefCreada.terminalId,
+        estado: prefCreada.estado,
+        total: prefCreada.total,
+        itemsCount: prefCreada.items.length,
+        timestamp: new Date().toISOString(),
+      });
+
+      useCashierKanbanStore.getState().cargarPreventas(activeTenantIdForPref);
+    } catch (prefErr: any) {
+      console.warn('Error emitiendo prefactura a Caja Única:', prefErr);
+      Swal.fire({
+        icon: 'error',
+        title: 'Error emitiendo preventa',
+        text: prefErr?.message || 'No se pudo reservar la preventa.',
+        confirmButtonColor: 'var(--primary-color)',
+      });
+      return;
+    }
+
     const newDraft: CartDraft = {
       id: activeDraftId || `BOR-${Date.now()}`,
+      prefacturaId: createdPrefacturaId,
       alias: finalAlias,
       fechaGuardado: new Date().toISOString(),
       cliente,
@@ -1132,65 +1225,6 @@ export default function POSView({
     await PosDraftService.saveDraft(newDraft);
     setDrafts(PosDraftService.getLocalDrafts());
     setActiveDraftId(null);
-
-    // Sincronizar simultáneamente con prefacturaService para Caja Única y Tablero Kanban
-    try {
-      const rawItems = cartLineas.length > 0 ? cartLineas : cart;
-      const itemsPrefactura = rawItems.map((l: any, idx: number) => ({
-        productoId: l.productoId || l.id || ('prod-' + idx),
-        sku: l.sku || ('SKU-' + idx),
-        nombre: l.nombre || l.descripcion || 'Producto mostrador',
-        cantidad: Number(l.cantidad) || 1,
-        precioLista: Number(l.precioLista || l.precioFinal || l.precio || 0),
-        precioFinal: Number(l.precioFinal || l.precio || 0),
-        descuentoPct: Number(l.descuentoPct || 0),
-        subtotal: Number(l.subtotal || l.totalLinea || ((l.precioFinal || l.precio || 0) * (l.cantidad || 1))),
-        notaItem: l.notaItem,
-      }));
-
-      const prefRes = await prefacturaService.emitirPrefactura({
-        tenantId: activeTenant?.id || 'tenant-03',
-        vendedorId: isFerreteria ? selectedVendorJosase : (currentUser?.empleadoId || 'VEND-01'),
-        vendedorNombre: isFerreteria ? (vSeleccionado?.nombre || 'Diego Díaz') : (currentUser?.nombre || 'Vendedor Mostrador'),
-        terminalId: isFerreteria ? 'TERM-MOSTRADOR-JOSASE' : 'TERM-01',
-        clienteDocumento: cliente?.identificacion || '22222222',
-        clienteNombre: cliente?.nombre || 'Consumidor Final',
-        items: itemsPrefactura,
-        notas: typeof aliasParam === 'string' ? aliasParam : undefined,
-      });
-
-      if (prefRes.ok && prefRes.prefactura) {
-        const prefCreada = prefRes.prefactura;
-        // Emisión Broadcast Ultra-Rápida (<50ms) a Supabase Realtime Channels (SPEC-045 / TASK-045-04)
-        await supabaseRealtimePreventasService.broadcastPulse({
-          tenantId: activeTenant?.id || 'tenant-03',
-          action: 'PREVENTA_EMITIDA',
-          prefacturaId: prefCreada.id,
-          codigoPreventa: prefCreada.codigoPreventa,
-          vendedorId: prefCreada.vendedorId,
-          total: prefCreada.total,
-          timestamp: Date.now(),
-        });
-
-        await supabaseRealtimePreventasService.broadcastEvent({
-          eventType: 'INSERT_PREVENTA',
-          tenantId: activeTenant?.id || 'tenant-03',
-          prefacturaId: prefCreada.id,
-          codigoPreventa: prefCreada.codigoPreventa,
-          vendedorId: prefCreada.vendedorId,
-          vendedorNombre: prefCreada.vendedorNombre,
-          terminalId: prefCreada.terminalId,
-          estado: prefCreada.estado,
-          total: prefCreada.total,
-          itemsCount: prefCreada.items.length,
-          timestamp: new Date().toISOString(),
-        });
-      }
-
-      useCashierKanbanStore.getState().cargarPreventas(activeTenant?.id || 'tenant-03');
-    } catch (prefErr) {
-      console.warn('Advertencia emitiendo prefactura a Caja Única:', prefErr);
-    }
     
     publishEvent(
       'SALE_COMPLETED',
@@ -1230,7 +1264,7 @@ export default function POSView({
 
   const handlePagar = async (
     pagos: { metodo: MetodoCobroPos; monto: number }[],
-    options?: { requiereFacturaElectronica?: boolean }
+    options?: { requiereFacturaElectronica?: boolean; efectivoRecibido?: number }
   ): Promise<Venta | void> => {
     // RN-57: Validacion estricta de Turno de Caja Abierto
     if (!isTurnoAbierto || !turnoActivo) {
@@ -1308,12 +1342,17 @@ export default function POSView({
 
     for (const cartItem of cartLineas) {
       const sku = cartItem.sku;
+      const catalogProduct = activeProducts.find((p) => p.sku === sku || p.id === cartItem.productoId);
+      if (catalogProduct?.control_inventario === false) continue;
+
       const cantPedida = Number(cartItem.cantidad);
-      const stockLocal = stock[bodegaActivaId]?.[sku] || stock[bodegaActivaNombre]?.[sku] || 0;
+      const { bucket: activeBucket } = resolveWarehouseStockBucket(stock, bodegaActivaId || bodegaActivaNombre, bodegasState);
+      const stockLocal = activeBucket[sku] || 0;
 
       if (cantPedida > stockLocal) {
         const faltante = Math.round((cantPedida - stockLocal) * 1000) / 1000;
-        const stockCentral = stock[bodegaPrincipalObj.id]?.[sku] || 0;
+        const { bucket: centralBucket } = resolveWarehouseStockBucket(stock, bodegaPrincipalObj, bodegasState);
+        const stockCentral = centralBucket[sku] || 0;
 
         if (stockCentral < faltante) {
           await Swal.fire({
@@ -1381,9 +1420,68 @@ export default function POSView({
       }
     }
 
-    const resInterno = resolucionService.consumirConsecutivoInterno();
-    const orderNo = resInterno ? `${resInterno.prefijo}-${resInterno.numero}` : 'VTA-' + Math.floor(100000 + Math.random() * 900000);
-    const vtaId = generateId('vta');
+    const activeTenantId = activeTenant?.id || 'tenant-01';
+    const resolvedWh = resolveWarehouseKey(bodegaActivaId || bodegaActivaNombre, bodegasState);
+    const idempKey = generateId('idemp-pos');
+
+    const activeDraftObj = activeDraftId ? (drafts.find((d) => d.id === activeDraftId) as any) : null;
+    const lifecycleRes = await saleLifecycleService.confirmarVentaUnificada({
+      idempotencyKey: idempKey,
+      tenantId: activeTenantId,
+      origen: 'POS_DIRECTO',
+      bodegaId: resolvedWh.bodegaId,
+      bodegaNombre: resolvedWh.bodegaNombre,
+      cajaId: turnoActivo.cajaId,
+      turnoId: turnoActivo.id,
+      vendedorId: currentUser.empleadoId,
+      vendedorNombre: currentUser.nombre,
+      cajeroId: turnoActivo.cajeroId || currentUser.empleadoId,
+      cajeroNombre: (turnoActivo as any).cajeroNombre || currentUser.nombre,
+      clienteId: cliente ? cliente.id : null,
+      clienteNombre: cliente ? cliente.nombre : 'Consumidor Final',
+      clienteIdentificacion: cliente ? cliente.identificacion : '',
+      prefacturaId: activeDraftObj?.prefacturaId || undefined,
+      draftId: activeDraftId || undefined,
+      items: cart.map((item) => {
+        const listPrice = Number(getProductPrice(item.product)) || 0;
+        const unitPrice = item.precioOverride !== undefined ? Number(item.precioOverride) : listPrice;
+        const qty = Number(item.cantidad);
+        return {
+          productoId: item.product.id,
+          sku: item.product.sku,
+          nombre: item.product.nombre,
+          cantidad: qty,
+          precioLista: listPrice,
+          precioFinal: unitPrice,
+          costoUnitario: item.product.precio_compra,
+          subtotal: Math.round(qty * unitPrice),
+        };
+      }),
+      subtotal,
+      descuentoTotal: totalDescuento,
+      totalFinal,
+      pagos: pagos.map((p) => ({
+        metodoPago: (p.metodo as any) === 'TRANSFERENCIA' ? 'TRANSFERENCIA' : p.metodo,
+        monto: p.monto,
+      })),
+      efectivoRecibido: options?.efectivoRecibido,
+      fechaVencimiento: creditDate || undefined,
+      requiereFacturaElectronica: requiereFE,
+      isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
+    });
+
+    if (!lifecycleRes.ok || !lifecycleRes.ventaId) {
+      await Swal.fire({
+        icon: 'error',
+        title: 'No se pudo procesar la venta',
+        text: lifecycleRes.error || 'Error al registrar la venta unificada.',
+        confirmButtonColor: 'var(--primary-color)',
+      });
+      return;
+    }
+
+    const vtaId = lifecycleRes.ventaId;
+    const orderNo = lifecycleRes.consecutivoFactura || `VTA-${vtaId.slice(0, 8)}`;
 
     let consecutivoFiscal: string | undefined = undefined;
     if (requiereFE) {
@@ -1413,7 +1511,6 @@ export default function POSView({
 
         store.addFacturaElectronica(nuevaFactura);
 
-        // Encolar en Outbox para Siigo Nube API v2
         const resolucionObj = store.getResolucionById(resFiscal.resolucionId);
         if (resolucionObj) {
           const payload = siigoPayloadMapper.buildInvoicePayload({
@@ -1427,10 +1524,10 @@ export default function POSView({
               descuentoGlobalPct: descuentoGlobal,
               descuentoGlobalValor,
               totalFinal,
-              formaPago: 'EFECTIVO',
+              formaPago: credit > 0 ? 'CREDITO' : 'EFECTIVO',
               requiereFacturaElectronica: true,
               estadoSiigo: 'PENDIENTE',
-              idempotencyKey: generateId('idemp'),
+              idempotencyKey: idempKey,
             },
             cliente: cliente
               ? {
@@ -1460,23 +1557,6 @@ export default function POSView({
       }
     }
 
-    // RN-01: Disminuir stock en la bodega activa
-    setStock((prev: Record<string, Record<string, number>>) => {
-      const newStock = { ...prev };
-      const targetWarehouseKey = newStock[bodegaActivaId] ? bodegaActivaId : bodegaActivaNombre;
-      const currentWarehouse = newStock[targetWarehouseKey];
-      
-      if (currentWarehouse) {
-        newStock[targetWarehouseKey] = { ...currentWarehouse };
-        cartLineas.forEach(cartItem => {
-          const sku = cartItem.sku;
-          const currentStock = newStock[targetWarehouseKey][sku] || 0;
-          newStock[targetWarehouseKey][sku] = Math.max(0, currentStock - Number(cartItem.cantidad));
-        });
-      }
-      return newStock;
-    });
-
     // Actualizar precios del cliente
     if (cliente) {
       cart.forEach(item => {
@@ -1494,8 +1574,8 @@ export default function POSView({
       clienteNombre: cliente ? cliente.nombre : 'Consumidor Final',
       clienteIdentificacion: cliente ? cliente.identificacion : '',
       fecha: new Date().toISOString(),
-      sucursalId: bodegaActivaId,
-      bodegaId: bodegaActivaId,
+      sucursalId: resolvedWh.bodegaId,
+      bodegaId: resolvedWh.bodegaId,
       items: cart.map(item => {
         const unitPrice = item.precioOverride !== undefined ? item.precioOverride : getProductPrice(item.product);
         return {
@@ -1515,7 +1595,7 @@ export default function POSView({
       montoPagadoTransferencia: transfer,
       montoPagadoTarjeta: card,
       montoPagadoCredito: credit,
-      cambioEntregado: 0,
+      cambioEntregado: lifecycleRes.cambioEntregado,
       actor: currentUser.nombre,
       consecutivoInterno: orderNo,
       consecutivoFiscal,
@@ -1530,70 +1610,10 @@ export default function POSView({
       },
     };
 
-    setVentas((prev: Venta[]) => [newVenta, ...prev]);
-
-    // Persistir venta en colecciones pos_orders para reportes multi-sucursal
-    try {
-      const posGuardados = localDb.load<any[]>('pos_orders', []);
-      localDb.save('pos_orders', [{ ...newVenta, lineas: cartLineas, totalFinal }, ...posGuardados]);
-    } catch {}
-
     setUltimoTicket({
       venta: { ...newVenta, items: cartLineas, consecutivoInterno: orderNo, consecutivoFiscal },
       cliente: cliente ? { nombre: cliente.nombre, identificacion: cliente.identificacion } : null
     });
-
-    const newMovements: MovimientoInventario[] = cart.map(item => {
-      return {
-        id: generateId('mov'),
-        timestamp: new Date().toISOString(),
-        tipo: 'VENTA',
-        sku: item.product.sku,
-        nombreProducto: item.product.nombre,
-        bodegaOrigen: bodegaActivaNombre,
-        cantidad: Number(item.cantidad),
-        lote: 'VENTA',
-        referenciaId: vtaId,
-        referenciaTipo: 'VENTA',
-        actor: userRole,
-        notas: `Venta POS a ${cliente ? cliente.nombre : 'Consumidor Final'}`
-      };
-    });
-    newMovements.forEach(mov => addMovimiento(mov));
-
-    if (credit > 0 && cliente) {
-      const newAR: InvoiceAR = {
-        id: orderNo,
-        clienteId: cliente.id,
-        clienteNombre: cliente.nombre,
-        clienteIdentificacion: cliente.identificacion,
-        fecha: new Date().toISOString(),
-        fechaVencimiento: creditDate,
-        total: credit,
-        saldo: credit,
-        pagado: 0,
-        pagos: []
-      };
-      setCartera((prev: InvoiceAR[]) => [newAR, ...prev]);
-    }
-
-    if (turnoActivo) {
-      if (cash > 0) {
-        cashService.registrarMovimiento(
-          turnoActivo.id, turnoActivo.cajaId, 'INGRESO_VENTA', 'EFECTIVO', cash, `Cobro POS (Venta: ${orderNo} - Vendedor: ${currentUser.nombre})`, vtaId, currentUser.empleadoId
-        );
-      }
-      if (transfer > 0) {
-        cashService.registrarMovimiento(
-          turnoActivo.id, turnoActivo.cajaId, 'INGRESO_VENTA', 'TRANSFERENCIA', transfer, `Cobro POS (Venta: ${orderNo} - Vendedor: ${currentUser.nombre})`, vtaId, currentUser.empleadoId
-        );
-      }
-      if (card > 0) {
-        cashService.registrarMovimiento(
-          turnoActivo.id, turnoActivo.cajaId, 'INGRESO_VENTA', 'DATAFONO', card, `Cobro POS (Venta: ${orderNo} - Vendedor: ${currentUser.nombre})`, vtaId, currentUser.empleadoId
-        );
-      }
-    }
 
     publishEvent(
       'SALE_COMPLETED',
@@ -1616,15 +1636,9 @@ export default function POSView({
 
     if (activeDraftId) {
       setDrafts(prev => prev.filter(x => x.id !== activeDraftId));
-      useOutboxSyncStore.getState().cobrarComandaCajaUnica(activeDraftId, {
-        cajeroId: currentUser?.empleadoId || 'cajero-pos',
-        turnoCentralId: (turnoActivo as any)?.id || undefined,
-        metodoPago: paymentString || 'EFECTIVO',
-      }).catch(() => {});
       setActiveDraftId(null);
     }
 
-    // PaymentPanel handled ticket printing and cart clearing
     return newVenta;
   };
 
@@ -1633,12 +1647,22 @@ export default function POSView({
     montoRecibido: number;
     vueltas: number;
   }) => {
-    let metodoPos: MetodoCobroPos = 'EFECTIVO';
-    if (datos.metodo === 'DATAFONO') metodoPos = 'DATAFONO';
-    else if (datos.metodo === 'TRANSFERENCIA') metodoPos = 'NEQUI';
+    if (isProcessingDirectPayment) return;
+    setIsProcessingDirectPayment(true);
+    try {
+      let metodoPos: MetodoCobroPos = 'EFECTIVO';
+      if (datos.metodo === 'DATAFONO') metodoPos = 'DATAFONO';
+      else if (datos.metodo === 'TRANSFERENCIA') metodoPos = 'NEQUI';
 
-    await handlePagar([{ metodo: metodoPos, monto: totalFinal }]);
-    limpiarCarrito();
+      const ventaRes = await handlePagar([{ metodo: metodoPos, monto: totalFinal }], {
+        efectivoRecibido: datos.metodo === 'EFECTIVO' ? datos.montoRecibido : undefined,
+      });
+      if (ventaRes) {
+        limpiarCarrito();
+      }
+    } finally {
+      setIsProcessingDirectPayment(false);
+    }
   };
 
   const getReturnAmount = (dev: DevolucionPedido) => {
@@ -1694,7 +1718,7 @@ export default function POSView({
     };
 
     setQuotations(updatedQuotations);
-    localDb.save('quotations', updatedQuotations);
+    localDb.saveForTenant('quotations', activeTenant?.id || 'tenant-01', updatedQuotations);
 
     publishEvent(
       'QUOTE_STATUS_CHANGED',
@@ -1737,7 +1761,7 @@ export default function POSView({
     };
 
     setQuotations(updatedQuotations);
-    localDb.save('quotations', updatedQuotations);
+    localDb.saveForTenant('quotations', activeTenant?.id || 'tenant-01', updatedQuotations);
 
     publishEvent(
       'QUOTE_STATUS_CHANGED',
@@ -1985,7 +2009,7 @@ export default function POSView({
     };
 
     setQuotations(updatedQuotations);
-    localDb.save('quotations', updatedQuotations);
+    localDb.saveForTenant('quotations', activeTenant?.id || 'tenant-01', updatedQuotations);
 
     publishEvent(
       'QUOTE_UPDATED',
@@ -2043,7 +2067,7 @@ export default function POSView({
     };
 
     setQuotations(updatedQuotations);
-    localDb.save('quotations', updatedQuotations);
+    localDb.saveForTenant('quotations', activeTenant?.id || 'tenant-01', updatedQuotations);
 
     publishEvent(
       'QUOTE_UPDATED',
@@ -2162,44 +2186,73 @@ export default function POSView({
       }
     });
 
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    const bodegasB2B = useWarehouseStore.getState().bodegas;
+    const bodegaPrincipalB2B =
+      bodegasB2B.find((b) => b.tipo === 'PRINCIPAL' || b.esencial || b.id === 'b-1') ||
+      bodegasB2B[0];
+    const resolvedB2BWh = resolveWarehouseKey(
+      (quote as any).bodegaId || bodegaPrincipalB2B?.id || bodegaActivaId,
+      bodegasB2B
+    );
+    const activeTenantId = activeTenant?.id || 'tenant-01';
 
-    // Descontar stock real
-    setStock((prev: Record<string, Record<string, number>>) => {
-      const newStock = { ...prev };
-      const principal = newStock['Bodega Principal'];
-      
-      if (principal) {
-        newStock['Bodega Principal'] = { ...principal };
-        b2bItems.forEach((orderItem: any) => {
-          const sku = orderItem.sku;
-          const qtyToDeduct = orderItem.cantidad_real !== undefined ? orderItem.cantidad_real : orderItem.cantidad;
-          const currentStock = newStock['Bodega Principal'][sku] || 0;
-          newStock['Bodega Principal'][sku] = Math.max(0, currentStock - qtyToDeduct);
-        });
-      }
-      return newStock;
+    const b2bLifecycleRes = await saleLifecycleService.confirmarVentaUnificada({
+      idempotencyKey: `b2b-inline-${quoteId}`,
+      tenantId: activeTenantId,
+      origen: 'POS_B2B_INLINE',
+      bodegaId: resolvedB2BWh.bodegaId,
+      bodegaNombre: resolvedB2BWh.bodegaNombre,
+      cajaId: turnoActivo?.cajaId,
+      turnoId: turnoActivo?.id,
+      vendedorId: currentUser?.empleadoId || (quote as any).vendedorId || 'vendedor-b2b',
+      vendedorNombre: currentUser?.nombre || (quote as any).vendedorNombre || userRole,
+      cajeroId: currentUser?.empleadoId || userRole,
+      cajeroNombre: currentUser?.nombre || userRole,
+      clienteId: client.id,
+      clienteNombre: client.nombre,
+      clienteIdentificacion: client.identificacion,
+      cotizacionId: quoteId,
+      items: b2bItems.map((item: any) => {
+        const qty = Number(item.cantidad_real !== undefined ? item.cantidad_real : item.cantidad);
+        const price = Number(item.precioFinal || item.precio || item.precioUnitario || 0);
+        const listPrice = Number(item.precioLista || price);
+        return {
+          productoId: item.productoId || item.id || item.sku,
+          sku: item.sku,
+          nombre: item.nombre,
+          cantidad: qty,
+          precioLista: listPrice,
+          precioFinal: price,
+          subtotal: Math.round(qty * price),
+          loteId: 'B2B-WMS',
+        };
+      }),
+      subtotal: b2bSubtotal,
+      descuentoTotal: totalReturnsCredit,
+      totalFinal: b2bTotalFinal,
+      pagos: [
+        {
+          metodoPago: b2bPaymentMethod === 'CREDITO' ? 'CREDITO' : ((b2bPaymentMethod as any) || 'TRANSFERENCIA'),
+          monto: b2bTotalFinal,
+        },
+      ],
+      fechaVencimiento: b2bPaymentMethod === 'CREDITO' ? fechaVencimientoB2B : undefined,
+      observaciones: observacionesB2B || `Despacho B2B Facturado. Cliente: ${client.nombre}`,
+      requiereFacturaElectronica: true,
+      isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
     });
 
-    // Registrar Movimiento de Inventario
-    const newMovements: MovimientoInventario[] = b2bItems.map((item: any) => {
-      const qty = item.cantidad_real !== undefined ? item.cantidad_real : item.cantidad;
-      return {
-        id: generateId('mov'),
-        timestamp: new Date().toISOString(),
-        tipo: 'VENTA',
-        sku: item.sku,
-        nombreProducto: item.nombre,
-        bodegaOrigen: 'Bodega Principal',
-        cantidad: qty,
-        lote: 'B2B-WMS',
-        referenciaId: quoteId,
-        referenciaTipo: 'VENTA',
-        actor: userRole,
-        notas: `Despacho B2B Facturado. Cliente: ${client.nombre}`
-      };
-    });
-    newMovements.forEach(mov => addMovimiento(mov));
+    if (!b2bLifecycleRes.ok) {
+      Swal.fire({
+        icon: 'error',
+        title: 'Error al Facturar B2B',
+        text: b2bLifecycleRes.error || 'No se pudo completar la facturación B2B unificada.',
+        confirmButtonColor: 'var(--primary-color)',
+      });
+      return;
+    }
+
+    const facturaConsecutivo = b2bLifecycleRes.consecutivoFactura || `FAC-${quoteId.slice(0, 8)}`;
 
     // Actualizar estado cotización
     if (setQuotations) {
@@ -2209,8 +2262,9 @@ export default function POSView({
             ...q,
             estado: 'Facturado',
             fechaFacturado: new Date().toISOString(),
-            facturaNo: 'FAC-' + Math.floor(100000 + Math.random() * 900000),
-            totalFinalFacturado: b2bTotalFinal
+            facturaNo: facturaConsecutivo,
+            totalFinalFacturado: b2bTotalFinal,
+            inventarioDescontado: b2bLifecycleRes.stockDescontado,
           };
         }
         return q;
@@ -2232,10 +2286,10 @@ export default function POSView({
         }));
       }
 
-      // Emitir Notas de Crédito individuales en Siigo (Simulado con logs de auditoría)
-      appliedDevs.forEach(dev => {
+      // Emitir Notas de Crédito individuales en Siigo (con referencia real)
+      appliedDevs.forEach((dev, idx) => {
         const devAmount = getReturnAmount(dev);
-        const ncId = 'NC-' + Math.floor(100000 + Math.random() * 900000);
+        const ncId = `NC-${facturaConsecutivo}-${idx + 1}`;
         
         publishEvent(
           'METADATA_CONFIGURED',
@@ -2251,49 +2305,6 @@ export default function POSView({
         );
       });
     }
-
-
-    // Registrar en Cartera (AR)
-    if (b2bPaymentMethod === 'CREDITO') {
-      const newAR: InvoiceAR = {
-        id: 'FAC-' + Math.floor(100000 + Math.random() * 900000),
-        clienteId: client.id,
-        clienteNombre: client.nombre,
-        clienteIdentificacion: client.identificacion,
-        fecha: new Date().toISOString(),
-        fechaVencimiento: fechaVencimientoB2B,
-        observaciones: observacionesB2B,
-        total: b2bTotalFinal,
-        saldo: b2bTotalFinal,
-        pagado: 0,
-        pagos: []
-      };
-      setCartera((prev: InvoiceAR[]) => [newAR, ...prev]);
-    }
-
-    // Registrar Venta para histórico
-    const newVenta: Venta = {
-      id: generateId('vta'),
-      clienteId: client.id,
-      clienteNombre: client.nombre,
-      fecha: new Date().toISOString(),
-      items: b2bItems.map((item: any) => {
-        const qty = item.cantidad_real !== undefined ? item.cantidad_real : item.cantidad;
-        const price = item.precioFinal || item.precio || item.precioUnitario || 0;
-        return {
-          sku: item.sku,
-          nombre: item.nombre,
-          cantidad: qty,
-          precioUnitario: price,
-          descuento: 0
-        };
-      }),
-      subtotal: b2bSubtotal,
-      total: b2bTotalFinal,
-      metodoPago: b2bPaymentMethod === 'CREDITO' ? 'CREDITO' : 'CONTADO',
-      actor: userRole
-    };
-    setVentas((prev: Venta[]) => [newVenta, ...prev]);
 
     publishEvent(
       'SALE_COMPLETED',
@@ -2379,6 +2390,11 @@ export default function POSView({
   if (activeSubView === 'venta_pos') {
     return (
       <div data-testid="pos-glass-container" className="pos-layout w-full h-full max-h-full min-h-0 flex flex-col overflow-hidden">
+        {!isTurnoAbierto && userRole !== 'vendedor' && !currentUser?.cargo?.toLowerCase().includes('mostrador') && (
+          <div className="w-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-center py-1 px-3 text-xs font-bold flex items-center justify-center gap-2 rounded-lg backdrop-blur-md shadow-sm shrink-0">
+            <AlertCircle size={13} /> ⚠ CAJA CERRADA — Debes abrir un turno antes de cobrar
+          </div>
+        )}
         <POSMultivendorView
           products={activeProducts}
           stockMap={flatStockMap}
@@ -2555,7 +2571,7 @@ export default function POSView({
                       limpiarCarrito();
                       setIsModoCajero(false);
                     }}
-                    isProcessing={false}
+                    isProcessing={isProcessingDirectPayment}
                   />
                 )}
               </div>
@@ -2578,11 +2594,26 @@ export default function POSView({
             const pagosMapped: { metodo: MetodoCobroPos; monto: number }[] = payload.pagos.map((p) => {
               let m: MetodoCobroPos = 'EFECTIVO';
               if (p.metodo === 'DATAFONO') m = 'DATAFONO';
-              else if (p.metodo === 'TRANSFERENCIA') m = 'NEQUI';
-              else if (p.metodo === 'CREDITO') m = 'CREDITO';
+              else if (p.metodo === 'NEQUI' || p.metodo === 'DAVIPLATA' || p.metodo === 'QR_BANCOLOMBIA' || p.metodo === 'TRANSFERENCIA') {
+                m = p.metodo as MetodoCobroPos;
+              } else if (p.metodo === 'CREDITO') {
+                m = 'CREDITO';
+              }
               return { metodo: m, monto: p.monto };
             });
-            await handlePagar(pagosMapped);
+            const cashPagos = payload.pagos.filter((p) => p.metodo === 'EFECTIVO');
+            const efectivoSoloEfectivo =
+              cashPagos.length > 0
+                ? cashPagos.reduce((sum, p) => sum + Number(p.recibido ?? p.monto ?? 0), 0)
+                : undefined;
+
+            const ventaRes = await handlePagar(pagosMapped, {
+              efectivoRecibido: efectivoSoloEfectivo,
+              requiereFacturaElectronica: (payload as any).requiereFacturaElectronica,
+            });
+            if (!ventaRes) {
+              throw new Error('PAYMENT_ABORTED');
+            }
             limpiarCarrito();
             setIsUnifiedPaymentModalOpen(false);
           }}
@@ -3165,7 +3196,7 @@ export default function POSView({
                       limpiarCarrito();
                       setIsModoCajero(false);
                     }}
-                    isProcessing={false}
+                    isProcessing={isProcessingDirectPayment}
                   />
                 )}
               </div>
@@ -3235,7 +3266,12 @@ export default function POSView({
                       onSelectCliente={handleAgregarCliente}
                       onClearCliente={() => setCliente(defaultClient)}
                       onDescuentoClick={handleDescuentoGlobal}
-                      onPagar={handlePagar}
+                      onPagar={async (pagos, opts) => {
+                        const res = await handlePagar(pagos, opts);
+                        if (!res) return false;
+                        limpiarCarrito();
+                        return res;
+                      }}
                       onGuardarBorrador={(notas) => {
                         const hasCutNotesAlready = selectedCutNotes.length > 0 && notas && notas.includes(`[${selectedCutNotes.join(', ')}]`);
                         const finalNotas = (selectedCutNotes.length > 0 && !hasCutNotesAlready)

@@ -175,8 +175,11 @@ export const EmployeeInviteModal: React.FC<EmployeeInviteModalProps> = ({ isOpen
                   <option value="vendedor">Vendedor (POS y Preventas)</option>
                   <option value="cajero">Cajero (Caja Única y Arqueos)</option>
                   <option value="bodeguero">Bodeguero (WMS y Despachos)</option>
+                  <option value="repartidor">Repartidor (Portal de Rutas)</option>
                   <option value="supervisor">Supervisor (Garantías y Auditoría)</option>
                   <option value="contador">Contador (Facturación y Balances)</option>
+                  <option value="administrativo">Administrativo (Gestión Operativa)</option>
+                  <option value="gerencia">Gerencia General (Control Gerencial)</option>
                   <option value="admin">Administrador (Control Total)</option>
                 </select>
               </div>

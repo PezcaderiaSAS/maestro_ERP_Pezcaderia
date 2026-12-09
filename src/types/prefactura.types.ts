@@ -56,6 +56,7 @@ export interface EmitirPrefacturaInput {
   tenantId: string;
   vendedorId: string;
   vendedorNombre: string;
+  vendedorCodigo?: string;
   terminalId: string; // ej: 'TERM-01'
   clienteDocumento?: string;
   clienteNombre?: string;
@@ -71,6 +72,7 @@ export interface Prefactura {
   codigoPreventa: string; // ej: 'PRE-2026-0042'
   vendedorId: string;
   vendedorNombre: string;
+  vendedorCodigo?: string;
   terminalId: string;
   clienteDocumento?: string;
   clienteNombre?: string;

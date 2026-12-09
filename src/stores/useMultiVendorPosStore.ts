@@ -5,8 +5,10 @@ import { create } from 'zustand';
 import { zustandConsoleMiddleware } from '../lib/consoleMiddleware';
 import type { ItemPrefacturaInput } from '../types/prefactura.types';
 import { prefacturaService, type ResultadoEmisionPrefactura } from '../services/prefacturaService';
+import { supabaseRealtimePreventasService } from '../services/supabaseRealtimePreventasService';
 import { validarItemPrefactura, LIMITE_DESCUENTO_DEFAULT_PCT } from '../schemas/prefactura.schema';
 import { useAuthStore } from '../store/useAuthStore';
+import { useCashierKanbanStore } from './useCashierKanbanStore';
 
 export interface VendedorSesion {
   id: string;
@@ -86,19 +88,50 @@ interface MultiVendorPosState {
   obtenerTotalesCart: () => TotalesCartResultado;
   obtenerTotalCart: () => number;
   limpiarCart: () => void;
+  reset: () => void;
 
   // Emisión de Preventa de Mostrador
   emitirPreventaActual: (cliente?: {
     clienteDocumento?: string;
     clienteNombre?: string;
+    bodegaId?: string;
+    bodegaNombre?: string;
   }) => Promise<ResultadoEmisionPrefactura>;
 }
 
-const STORAGE_KEY_TERMINAL = 'erp_pos_terminal_id';
+const STORAGE_KEY_TERMINAL_PREFIX = 'erp_pos_terminal_id';
+
+const readActiveTenantIdSafe = (): string | undefined => {
+  try {
+    if (typeof useAuthStore?.getState === 'function') {
+      return useAuthStore.getState().activeTenant?.id;
+    }
+  } catch {
+    // ESM circular import TDZ during initial module evaluation: fallback to persisted session
+  }
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      const raw = window.localStorage.getItem('pezcaderia_auth_session');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return parsed?.activeTenant?.id || undefined;
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  return undefined;
+};
+
+const getTerminalStorageKey = (): string => {
+  const tenantId = readActiveTenantIdSafe();
+  return tenantId ? `${STORAGE_KEY_TERMINAL_PREFIX}::${tenantId}` : STORAGE_KEY_TERMINAL_PREFIX;
+};
 
 const getInitialTerminal = (): string => {
   if (typeof window !== 'undefined' && window.localStorage) {
-    return localStorage.getItem(STORAGE_KEY_TERMINAL) || 'TERM-01';
+    const scopedKey = getTerminalStorageKey();
+    return localStorage.getItem(scopedKey) || localStorage.getItem(STORAGE_KEY_TERMINAL_PREFIX) || 'TERM-01';
   }
   return 'TERM-01';
 };
@@ -120,7 +153,7 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
 
     setTerminalId: (id: string) => {
       if (typeof window !== 'undefined' && window.localStorage) {
-        localStorage.setItem(STORAGE_KEY_TERMINAL, id);
+        localStorage.setItem(getTerminalStorageKey(), id);
       }
       set({ terminalId: id });
     },
@@ -148,7 +181,13 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
       const { vendedorActivo } = get();
       if (!vendedorActivo) return false;
       const rol = vendedorActivo.rol.toUpperCase();
-      return rol === 'CAJERO' || rol === 'ADMIN' || rol === 'SUPERVISOR';
+      return (
+        rol === 'CAJERO' ||
+        rol === 'ADMIN' ||
+        rol === 'SUPERVISOR' ||
+        rol === 'GERENCIA' ||
+        rol === 'ADMINISTRATIVO'
+      );
     },
 
     agregarItem: (item: ItemPrefacturaInput) => {
@@ -360,11 +399,23 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
       set({ cartItems: [], descuentoGlobal: null });
     },
 
+    reset: () => {
+      set({
+        terminalId: getInitialTerminal(),
+        cartItems: [],
+        descuentoGlobal: null,
+        vendedorActivo: null,
+        turnoCentralId: null,
+      });
+    },
+
     emitirPreventaActual: async (cliente?: {
       clienteDocumento?: string;
       clienteNombre?: string;
+      bodegaId?: string;
+      bodegaNombre?: string;
     }) => {
-      const { cartItems, terminalId, vendedorActivo } = get();
+      const { cartItems, terminalId, vendedorActivo, descuentoGlobal } = get();
 
       if (cartItems.length === 0) {
         return { ok: false, error: 'El carrito de preventa está vacío' };
@@ -372,20 +423,68 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
 
       const activeTenant = useAuthStore.getState().activeTenant;
       const tenantId = activeTenant?.id || 'ten-default';
+      const vendedorId = vendedorActivo?.id || 'usr-vendedor-default';
+      const vendedorNombre = vendedorActivo?.nombre || 'Vendedor Comercial';
 
-      const emisionRes = await prefacturaService.emitirPrefactura({
-        tenantId,
-        vendedorId: vendedorActivo?.id || 'usr-vendedor-default',
-        vendedorNombre: vendedorActivo?.nombre || 'Vendedor Comercial',
-        terminalId,
-        clienteDocumento: cliente?.clienteDocumento,
-        clienteNombre: cliente?.clienteNombre,
-        items: cartItems,
-      });
+      const totales = get().obtenerTotalesCart();
+      let itemsParaEmitir = cartItems;
+      if (descuentoGlobal && descuentoGlobal.valor > 0 && totales.descuentoGlobalMonto > 0 && totales.subtotalNeto > 0) {
+        const globalFactor = Math.min(1, totales.descuentoGlobalMonto / totales.subtotalNeto);
+        itemsParaEmitir = cartItems.map((it) => {
+          const lineDiscount = it.descuentoPct || 0;
+          const combinedPct = Math.min(100, Number((100 - (100 - lineDiscount) * (1 - globalFactor)).toFixed(4)));
+          return {
+            ...it,
+            descuentoPct: combinedPct,
+            supervisorPinAutorizado: it.supervisorPinAutorizado || Boolean(descuentoGlobal.supervisorPinAutorizado),
+            supervisorId: it.supervisorId || descuentoGlobal.supervisorId,
+          };
+        });
+      }
 
-      if (emisionRes.ok) {
+      const emisionRes = await prefacturaService.emitirPrefactura(
+        {
+          tenantId,
+          vendedorId,
+          vendedorNombre,
+          vendedorCodigo: vendedorId,
+          terminalId,
+          clienteDocumento: cliente?.clienteDocumento,
+          clienteNombre: cliente?.clienteNombre,
+          items: itemsParaEmitir,
+          observaciones:
+            descuentoGlobal && descuentoGlobal.valor > 0
+              ? `Descuento global aplicado (${descuentoGlobal.tipo}: ${descuentoGlobal.valor})`
+              : undefined,
+        },
+        undefined,
+        {
+          bodegaId: cliente?.bodegaId,
+          bodegaNombre: cliente?.bodegaNombre,
+        }
+      );
+
+      if (emisionRes.ok && emisionRes.prefactura) {
         // Vaciar carrito tras emisión exitosa
         set({ cartItems: [], descuentoGlobal: null });
+
+        const pref = emisionRes.prefactura;
+        void supabaseRealtimePreventasService.broadcastEvent({
+          eventType: 'INSERT_PREVENTA',
+          tenantId,
+          prefacturaId: pref.id,
+          codigoPreventa: pref.codigoPreventa,
+          vendedorId: pref.vendedorId,
+          vendedorNombre: pref.vendedorNombre,
+          terminalId: pref.terminalId,
+          clienteDocumento: pref.clienteDocumento,
+          clienteNombre: pref.clienteNombre,
+          estado: pref.estado,
+          total: pref.total,
+          itemsCount: pref.items.length,
+          timestamp: pref.createdAt,
+        });
+        void useCashierKanbanStore.getState().cargarPreventas(tenantId);
       }
 
       return emisionRes;

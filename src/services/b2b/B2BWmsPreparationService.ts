@@ -13,6 +13,8 @@ import { WmsDispatchRemision } from '../../../packages/validation-schemas/src/b2
 import { zustandOrderRepository } from './adapters/ZustandOrderRepositoryAdapter';
 import { zustandEventPublisher } from './adapters/ZustandEventPublisherAdapter';
 import { useClientStore } from '../../store/useClientStore';
+import { useAuthStore } from '../../store/useAuthStore';
+import { saleLifecycleService } from '../saleLifecycleService';
 
 /**
  * Servicio de Dominio WMS y Alistamiento en Bodega (Fase 2 WMS).
@@ -259,14 +261,28 @@ export class B2BWmsPreparationService {
       temperaturaSalidaC: input.temperaturaSalidaC ?? l.temperaturaC ?? 2,
     }));
 
+    const clienteReal = useClientStore.getState().getClienteById?.(pedido.clienteId);
+    const clienteNombreReal =
+      clienteReal?.nombre ||
+      (pedido as any).clienteNombre ||
+      (pedido as any).razonSocial ||
+      'Cliente B2B';
+    const direccionEntregaReal =
+      (pedido as any).direccionEntrega ||
+      clienteReal?.direccion ||
+      clienteReal?.ciudad ||
+      'Dirección de Entrega Registrada';
+    const transportistaReal = (pedido as any).conductor || 'Flota Propia B2B';
+    const placaVehiculoReal = (pedido as any).placaVehiculo || `B2B-${pedido.numeroPedido?.slice(-3) || '001'}`;
+
     const remisionPayload: WmsDispatchRemision = {
       numeroRemision: `REM-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       pedidoId: pedido.id,
       clienteId: pedido.clienteId,
-      clienteNombre: 'Cliente B2B',
-      direccionEntrega: 'Dirección de Entrega',
-      transportistaNombre: 'Transportador Asignado',
-      placaVehiculo: 'WMS-000',
+      clienteNombre: clienteNombreReal,
+      direccionEntrega: direccionEntregaReal,
+      transportistaNombre: transportistaReal,
+      placaVehiculo: placaVehiculoReal,
       temperaturaSalidaC: input.temperaturaSalidaC ?? 2,
       tokenQr: crypto.randomUUID().replace(/-/g, ''),
       pesoTotalNetoKg: Number(pesoTotalNetoKg.toFixed(3)),
@@ -278,6 +294,26 @@ export class B2BWmsPreparationService {
 
     const remisionResult = await this.dispatchService.crearRemisionDespachoWMS(remisionPayload);
 
+    const activeTenantId = useAuthStore.getState().activeTenant?.id || 'tenant-01';
+    const b2bStockRes = await saleLifecycleService.descontarStockB2B({
+      idempotencyKey: `b2b-wms-${pedido.id}`,
+      tenantId: activeTenantId,
+      pedidoId: pedido.id,
+      numeroPedido: pedido.numeroPedido,
+      bodegaId: pedido.bodegaId || '1',
+      actorId: pedido.operarioAlistadorId || 'operario-wms',
+      actorNombre: pedido.operarioAlistadorNombre || 'Operario de Bodega',
+      items: pedido.lineas.map((l) => ({
+        productoId: l.productoId,
+        sku: l.sku || l.productoId,
+        nombre: l.nombre || 'Producto pesquero',
+        cantidad: Number(l.pesoReal || l.cantidadAlistada || l.cantidadSolicitada || 0),
+        loteId: l.loteSeleccionado,
+      })),
+      observaciones: input.observaciones || `Alistamiento WMS Remisión ${remisionResult.numero_remision}`,
+      isMockMode: import.meta.env.MODE === 'test' ? undefined : false,
+    });
+
     const fechaFin = new Date().toISOString();
     const pedidoListo: Pedido = {
       ...pedido,
@@ -286,7 +322,7 @@ export class B2BWmsPreparationService {
       tokenQrRemision: remisionResult.token_qr,
       precintoCanastilla: input.precintoCanastilla,
       horaFinAlistamiento: fechaFin,
-      inventarioDescontado: true,
+      inventarioDescontado: b2bStockRes.ok,
     };
 
     await this.orderRepo.actualizarPedido(pedido.id, pedidoListo);

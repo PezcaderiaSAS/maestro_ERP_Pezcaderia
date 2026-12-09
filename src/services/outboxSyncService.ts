@@ -9,6 +9,9 @@ import {
   EstadoOutboxItem,
   TipoTransaccionOutbox,
 } from '../types/offlineSync.types';
+import { getSupabaseClient } from '../lib/supabase';
+import { isValidUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
+import { isFatalOutboxError } from '../workers/syncWorkerService';
 
 const DB_NAME = 'MaestroPescaderiaOfflineDB';
 const STORE_NAME = 'caja_outbox_v2';
@@ -364,5 +367,96 @@ export class OutboxSyncService {
         }
       });
     }
+  }
+
+  /**
+   * Sincroniza ítems pendientes contra Supabase (`pedidos` / `registrar_venta_pos_concurrente` / `movimientos_pos_caja`)
+   * con aislamiento de errores 4xx y backoff exponencial en fallos transitorios.
+   */
+  static async sincronizarPendientesConSupabase(): Promise<{
+    processed: number;
+    succeeded: number;
+    failed: number;
+  }> {
+    const pendientes = await this.obtenerPendientesParaProcesar();
+    if (pendientes.length === 0) {
+      return { processed: 0, succeeded: 0, failed: 0 };
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      return { processed: 0, succeeded: 0, failed: 0 };
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession();
+    const authUid = sessionData?.session?.user?.id;
+    if (!authUid) {
+      return { processed: 0, succeeded: 0, failed: 0 };
+    }
+
+    let processed = 0;
+    let succeeded = 0;
+    let failed = 0;
+
+    for (const item of pendientes) {
+      processed += 1;
+      await this.marcarEnProceso(item.id);
+
+      try {
+        const tenantUuid = resolveTenantUuid(item.empresaId);
+        const vendedorUuid = isValidUuid(item.payload?.vendedorId)
+          ? item.payload.vendedorId
+          : authUid;
+
+        if (item.tipoOperacion === 'VENTA_POS_LOCAL') {
+          const { data, error } = await supabase.rpc('registrar_venta_pos_concurrente', {
+            p_payload: {
+              ...item.payload,
+              tenantId: tenantUuid,
+              vendedorId: vendedorUuid,
+              idempotencyKey: item.idempotencyKey,
+            },
+          });
+          if (error) throw error;
+          if (data && (data as any).ok === false) {
+            throw Object.assign(new Error((data as any).error || 'Error registrando venta POS'), {
+              status: (data as any).codigoError === 'STOCK_INSUFICIENTE' ? 422 : 500,
+            });
+          }
+        } else {
+          const movUuid = isValidUuid(item.ventaId)
+            ? item.ventaId
+            : toCanonicalUuid(item.ventaId, 'movimientos_pos_caja');
+          const { error } = await supabase.from('movimientos_pos_caja').upsert(
+            {
+              id: movUuid,
+              empresa_id: tenantUuid,
+              tipo_movimiento: item.tipoOperacion,
+              metodo_pago: item.payload?.metodoPago || 'EFECTIVO',
+              monto: Number(item.payload?.total ?? item.payload?.monto ?? 0),
+              consecutivo_comprobante: item.consecutivoInterno,
+              referencia_venta_id: item.ventaId,
+              concepto: item.payload?.concepto || `Sync offline ${item.consecutivoInterno}`,
+              vendedor_id: vendedorUuid,
+            } as any,
+            { onConflict: 'id' }
+          );
+          if (error) throw error;
+        }
+
+        await this.marcarSincronizado(item.id, { numeroFiscal: item.consecutivoInterno });
+        succeeded += 1;
+      } catch (err: any) {
+        failed += 1;
+        const msg = err?.message || 'Error sincronizando ítem offline';
+        if (isFatalOutboxError(err)) {
+          await this.marcarErrorFatal(item.id, msg);
+        } else {
+          await this.marcarErrorReintento(item.id, msg);
+        }
+      }
+    }
+
+    return { processed, succeeded, failed };
   }
 }

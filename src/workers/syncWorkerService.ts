@@ -1,7 +1,263 @@
 // src/workers/syncWorkerService.ts
-// Servicio de Coordinación de Sincronización en Lotes Off-Thread y Backoff (SPEC-041 / TASK-041-03)
+// Servicio de Coordinación de Sincronización en Lotes Off-Thread, Backoff y Dispatch Real Supabase (SPEC-041)
 
 import type { OutboxTransaction } from '../types/deltaSync.schema';
+import { getSupabaseClient } from '../lib/supabase';
+import { isValidUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
+import { resolveWarehouseKey } from '../utils/warehouseKeyResolver';
+
+/**
+ * Clasifica si un error de transmisión es fatal de datos (4xx / esquema / constraint)
+ * y debe aislarse en Dead-Letter Queue (`ERROR_FATAL_DATOS`) sin bloquear la cola.
+ */
+export function isFatalOutboxError(err: any): boolean {
+  if (!err) return false;
+  const status = Number(err?.status ?? err?.statusCode ?? 0);
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '').toLowerCase();
+
+  if (status === 400 || status === 422) return true;
+  if (code === 'PGRST116' || code === '22P02' || code === '23514' || code === '23502') return true;
+  if (
+    msg.includes('schema mismatch') ||
+    msg.includes('unprocessable') ||
+    msg.includes('invalid input syntax') ||
+    msg.includes('violates check constraint')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Despacha una transacción del Outbox hacia los endpoints / RPCs reales de Supabase.
+ */
+export async function dispatchOutboxTransactionToSupabase(item: OutboxTransaction): Promise<any> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    throw Object.assign(new Error('Cliente Supabase no inicializado'), { status: 503 });
+  }
+
+  const { data: sessionData } = await supabase.auth.getSession();
+  const authUid = sessionData?.session?.user?.id;
+  if (!authUid) {
+    throw Object.assign(new Error('Sesión Supabase no autenticada para sincronización'), { status: 503 });
+  }
+
+  const tenantUuid = resolveTenantUuid(item.tenantId);
+  if (!tenantUuid) {
+    throw Object.assign(new Error('tenantId inválido para sincronización'), { status: 422 });
+  }
+
+  const payload = item.payload || {};
+  const tipo = item.tipoOperacion || (item as any).tipo;
+
+  if (tipo === 'EMITIR_PREVENTA_MULTIVENDEDOR') {
+    const rawId = payload.id || item.entidadId;
+    const prefUuid = isValidUuid(rawId) ? rawId : toCanonicalUuid(String(rawId), 'pos_prefacturas');
+    const vendedorUuid = isValidUuid(payload.vendedorId) ? payload.vendedorId : authUid;
+
+    const { error: headErr } = await supabase.from('pos_prefacturas').upsert(
+      {
+        id: prefUuid,
+        tenant_id: tenantUuid,
+        codigo_preventa: payload.codigoPreventa || `PRE-${new Date().getFullYear()}-00001`,
+        vendedor_id: vendedorUuid,
+        vendedor_nombre: payload.vendedorNombre || 'Vendedor',
+        vendedor_codigo: payload.vendedorCodigo || payload.vendedorId || authUid,
+        terminal_id: payload.terminalId || 'TERM-01',
+        cliente_documento: payload.clienteDocumento || null,
+        cliente_nombre: payload.clienteNombre || null,
+        subtotal: Number(payload.subtotal ?? 0),
+        descuento_total: Number(payload.descuentoTotal ?? 0),
+        total: Number(payload.total ?? 0),
+        estado: payload.estado || 'PENDIENTE_COBRO',
+        hard_hold_activo:
+          payload.hardHoldActivo ??
+          (payload.estado ? payload.estado !== 'ANULADA' && payload.estado !== 'PAGADA' && payload.estado !== 'DESPACHADA' : true),
+        observaciones: payload.notas || null,
+      } as any,
+      { onConflict: 'id' }
+    );
+    if (headErr) throw headErr;
+
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    if (items.length > 0) {
+      const itemRows = items.map((it: any) => ({
+        prefactura_id: prefUuid,
+        tenant_id: tenantUuid,
+        producto_id: it.sku || it.productoId,
+        nombre: it.nombre || 'Producto',
+        cantidad: Number(it.cantidad || 1),
+        precio_lista: Number(it.precioLista ?? it.precioUnitario ?? 0),
+        descuento_pct: Number(it.descuentoPct ?? 0),
+        precio_final: Number(it.precioFinal ?? it.precioUnitario ?? 0),
+        subtotal: Number(it.subtotal ?? 0),
+        lote_id: it.loteId || null,
+      }));
+      const { error: itemsErr } = await supabase.from('pos_items_prefactura').insert(itemRows as any);
+      if (itemsErr && itemsErr.code !== '23505') throw itemsErr;
+    }
+
+    return { ok: true, prefacturaId: prefUuid };
+  }
+
+  if (tipo === 'COBRAR_PREVENTA_CAJA_UNICA') {
+    const rawId = payload.prefacturaId || item.entidadId;
+    const prefUuid = isValidUuid(rawId) ? rawId : toCanonicalUuid(String(rawId), 'pos_prefacturas');
+    const cajeroUuid = isValidUuid(payload.cajeroId) ? payload.cajeroId : authUid;
+    const facturaId = payload.facturaId || `FAC-${Date.now()}`;
+
+    const { data, error } = await supabase.rpc('rpc_cobrar_prefactura', {
+      p_tenant_id: tenantUuid,
+      p_prefactura_id: prefUuid,
+      p_cajero_id: cajeroUuid,
+      p_factura_id: facturaId,
+    });
+    if (error) throw error;
+    if (data && (data as any).ok === false) {
+      const msg = String((data as any).error || '');
+      if (!msg.toLowerCase().includes('ya fue pagada')) {
+        throw Object.assign(new Error(msg || 'Error cobrando prefactura'), { status: 422 });
+      }
+    }
+    return data;
+  }
+
+  if (tipo === 'VENTA_POS_DIRECTA') {
+    const rawTurno = payload.turnoId || payload.turnoCentralId;
+    if (!rawTurno || rawTurno === 'turno-default' || rawTurno === 'TURNO-ACTUAL') {
+      throw Object.assign(new Error('turnoId obligatorio para sincronizar VENTA_POS_DIRECTA'), {
+        status: 422,
+      });
+    }
+    const turnoUuid = isValidUuid(rawTurno) ? rawTurno : toCanonicalUuid(String(rawTurno), 'turnos_pos');
+    const vendedorUuid = isValidUuid(payload.vendedorId) ? payload.vendedorId : authUid;
+
+    const { data, error } = await supabase.rpc('registrar_venta_pos_concurrente', {
+      p_payload: {
+        ...payload,
+        tenantId: tenantUuid,
+        turnoId: turnoUuid,
+        vendedorId: vendedorUuid,
+        idempotencyKey: item.idempotencyKey,
+      },
+    });
+    if (error) throw error;
+    if (data && (data as any).ok === false) {
+      throw Object.assign(new Error((data as any).error || 'Error registrando venta POS'), {
+        status: (data as any).codigoError === 'STOCK_INSUFICIENTE' ? 422 : 500,
+      });
+    }
+
+    // Deducir inventario FEFO por línea si hay ítems y bodega
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const wh = resolveWarehouseKey(payload.bodegaNombre || payload.bodegaId || 'Bodega Principal');
+    const refUuid = isValidUuid(item.entidadId)
+      ? item.entidadId
+      : toCanonicalUuid(String(item.entidadId), 'pedidos');
+
+    for (const it of items) {
+      if (!it?.sku && !it?.productoId) continue;
+      await supabase.rpc('rpc_pos_sync_fefo', {
+        p_tenant_id: tenantUuid,
+        p_branch_id: tenantUuid,
+        p_warehouse_id: wh.bodegaUuid,
+        p_sku: String(it.sku || it.productoId),
+        p_sold_quantity: Number(it.cantidad || 1),
+        p_actor_id: vendedorUuid,
+        p_reference_id: refUuid,
+        p_notes: `Outbox POS ${item.entidadId}`,
+      });
+    }
+
+    return data;
+  }
+
+  if (tipo === 'ACTUALIZACION_STOCK_DELTA') {
+    const wh = resolveWarehouseKey(payload.warehouseId || payload.bodegaId || 'Bodega Principal');
+    const normalizedTx = {
+      ...item,
+      payload: {
+        ...payload,
+        warehouseId: wh.bodegaUuid,
+      },
+    };
+    const { data, error } = await supabase.rpc('rpc_bulk_sync_outbox', {
+      p_tenant_id: tenantUuid,
+      p_transactions: [normalizedTx],
+    });
+    if (error) throw error;
+    return data;
+  }
+
+  if (tipo === 'COTIZACION_B2B') {
+    const rawId = payload.id || item.entidadId;
+    const cotUuid = isValidUuid(rawId) ? rawId : toCanonicalUuid(String(rawId), 'cotizaciones');
+    const { error } = await supabase.from('cotizaciones').upsert(
+      {
+        id: cotUuid,
+        tenant_id: tenantUuid,
+        legacy_id: String(rawId),
+        no: payload.codigoCotizacion || payload.no || String(rawId),
+        client_name: payload.clienteNombre || payload.clientName || payload.clienteId || 'Cliente B2B',
+        client_ident: payload.clienteId || payload.clientIdent || '',
+        subtotal: Number(payload.subtotal ?? 0),
+        descuentos: Number(payload.totalDescuentos ?? payload.descuentos ?? 0),
+        total: Number(payload.totalGeneral ?? payload.total ?? 0),
+        estado: payload.estado || 'EMITIDA',
+        observaciones: payload.observaciones || null,
+        fecha: payload.fechaEmision || payload.fecha || new Date().toISOString(),
+        vencimiento: payload.fechaVencimiento || payload.vencimiento || null,
+      } as any,
+      { onConflict: 'id' }
+    );
+    if (error) throw error;
+    return { ok: true, id: cotUuid };
+  }
+
+  if (tipo === 'PEDIDO_B2B') {
+    const rawId = payload.id || item.entidadId;
+    const pedidoUuid = isValidUuid(rawId) ? rawId : toCanonicalUuid(String(rawId), 'pedidos');
+    const clienteUuid = payload.clienteId ? toCanonicalUuid(String(payload.clienteId), 'clientes') : null;
+    const { error } = await supabase.from('pedidos').upsert(
+      {
+        id: pedidoUuid,
+        tenant_id: tenantUuid,
+        legacy_id: String(rawId),
+        numero_orden: payload.numeroPedido || String(rawId),
+        origen: 'PORTAL_B2B',
+        cliente_id: clienteUuid,
+        vendedor_id: authUid,
+        forma_pago: payload.formaPago === 'CREDITO_B2B' ? 'CREDITO' : 'CONTADO',
+        tipo_entrega: 'EN_RUTA',
+        fecha_entrega: payload.fechaRequeridaEntrega || null,
+        jornada: payload.jornadaRequerida || 'MANANA',
+        estado: payload.estado || 'CREADO',
+        subtotal: Number(payload.subtotalEstimadoCop ?? 0),
+        total: Number(payload.totalEstimadoCop ?? 0),
+        observaciones: payload.instruccionesCocina || null,
+        metadata: {
+          clienteNombre: payload.clienteNombre,
+          nit: payload.nit,
+          sucursalEntrega: payload.sucursalEntrega,
+          direccionEntrega: payload.direccionEntrega,
+          lineas: payload.lineas,
+        },
+      } as any,
+      { onConflict: 'id' }
+    );
+    if (error) throw error;
+    return { ok: true, id: pedidoUuid };
+  }
+
+  const { data, error } = await supabase.rpc('rpc_bulk_sync_outbox', {
+    p_tenant_id: tenantUuid,
+    p_transactions: [item],
+  });
+  if (error) throw error;
+  return data;
+}
 
 /**
  * Calcula el intervalo de backoff exponencial en milisegundos
@@ -93,7 +349,7 @@ export class SyncWorkerService {
    */
   public async transmitBatch(
     batch: OutboxTransaction[],
-    transmitterFn: (item: OutboxTransaction) => Promise<any>
+    transmitterFn: (item: OutboxTransaction) => Promise<any> = dispatchOutboxTransactionToSupabase
   ): Promise<BatchTransmissionResult> {
     const succeeded: OutboxTransaction[] = [];
     const dlqFatal: OutboxTransaction[] = [];
@@ -108,12 +364,8 @@ export class SyncWorkerService {
           sincronizadoEn: new Date().toISOString(),
         });
       } catch (err: any) {
-        // Errores HTTP 422 o violaciones irrecuperables de esquema se aíslan en DLQ
-        const isFatal =
-          err?.status === 422 ||
-          err?.code === 'PGRST116' ||
-          err?.message?.toLowerCase().includes('schema mismatch') ||
-          err?.message?.toLowerCase().includes('unprocessable');
+        // Errores HTTP 400/422 o violaciones irrecuperables de esquema se aíslan en DLQ
+        const isFatal = isFatalOutboxError(err);
 
         if (isFatal) {
           dlqFatal.push({
@@ -219,11 +471,7 @@ export class SyncWorkerService {
                   });
                 }
               } catch (err: any) {
-                const isFatal =
-                  err?.status === 422 ||
-                  err?.code === 'PGRST116' ||
-                  err?.message?.toLowerCase().includes('schema mismatch') ||
-                  err?.message?.toLowerCase().includes('unprocessable');
+                const isFatal = isFatalOutboxError(err);
 
                 for (const item of batch) {
                   if (isFatal) {

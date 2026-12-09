@@ -9,6 +9,16 @@
 import { load, loadForTenant, saveForTenant } from './localDb';
 import { useAuthStore } from '../store/useAuthStore';
 import { useInventoryStore } from '../store/useInventoryStore';
+import { useClientStore } from '../store/useClientStore';
+import { useOrderStore } from '../store/useOrderStore';
+import { useWarehouseStore } from '../store/useWarehouseStore';
+import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
+import { useCashierKanbanStore } from '../stores/useCashierKanbanStore';
+import { prefacturaService } from './prefacturaService';
+import { supabaseRealtimePreventasService } from './supabaseRealtimePreventasService';
+import { getSupabaseClient } from '../lib/supabase';
+import { isValidUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
+import { getWarehouseStockQuantity, resolveWarehouseKey, resolveWarehouseStockBucket } from '../utils/warehouseKeyResolver';
 import { getTenantConfig } from '../config/tenantConfig';
 import {
   filterClientsForTenant,
@@ -220,6 +230,111 @@ function resolvePortalTenantId(explicitTenantId?: string): string {
   return useAuthStore.getState().activeTenant?.id || 'tenant-01';
 }
 
+function isRealAuthenticatedSession(): boolean {
+  const auth = useAuthStore.getState();
+  const isTestEnv = typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test';
+  return !isTestEnv && auth.status === 'authenticated' && Boolean(auth.activeTenant);
+}
+
+let b2bOrderSeqCounter = 1000;
+
+function getNextB2BOrderSeq(tenantId: string, existingOrders: B2BOrderRecord[]): number {
+  const seqKey = `pezcaderia_b2b_order_seq::${(tenantId || 'tenant-01').trim()}`;
+  let persisted = b2bOrderSeqCounter;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(seqKey);
+      if (raw) {
+        const parsed = parseInt(raw, 10);
+        if (Number.isFinite(parsed)) persisted = parsed;
+      }
+    }
+  } catch {
+    // Ignorar
+  }
+  let maxSeq = Math.max(b2bOrderSeqCounter, persisted);
+  for (const ord of existingOrders) {
+    const m = ord?.numeroPedido?.match(/^PED-B2B-(\d+)$/);
+    if (m) {
+      const seq = parseInt(m[1], 10);
+      if (Number.isFinite(seq) && seq > maxSeq) maxSeq = seq;
+    }
+  }
+  b2bOrderSeqCounter = maxSeq + 1;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(seqKey, String(b2bOrderSeqCounter));
+    }
+  } catch {
+    // Ignorar
+  }
+  return b2bOrderSeqCounter;
+}
+
+async function syncB2BOrderToSupabase(order: B2BOrderRecord, tenantId: string): Promise<void> {
+  if (typeof import.meta !== 'undefined' && import.meta.env?.MODE === 'test') return;
+  try {
+    const supabase = getSupabaseClient();
+    const tenantUuid = resolveTenantUuid(tenantId);
+    if (!supabase || !tenantUuid) return;
+    const { data: sessionData } = await supabase.auth.getSession();
+    const authUid = sessionData?.session?.user?.id;
+    if (!authUid) {
+      if (useAuthStore.getState().status === 'authenticated') {
+        const outbox = useOutboxSyncStore.getState();
+        if (outbox.tenantId !== tenantId) outbox.setTenantId(tenantId);
+        await outbox.encolarTransaccion('PEDIDO_B2B', order.id, order);
+      }
+      return;
+    }
+
+    const pedidoUuid = isValidUuid(order.id) ? order.id : toCanonicalUuid(order.id, 'pedidos');
+    const clienteUuid = order.clienteId ? toCanonicalUuid(order.clienteId, 'clientes') : null;
+
+    const { error } = await supabase.from('pedidos').upsert(
+      {
+        id: pedidoUuid,
+        tenant_id: tenantUuid,
+        legacy_id: order.id,
+        numero_orden: order.numeroPedido,
+        origen: 'PORTAL_B2B',
+        cliente_id: clienteUuid,
+        vendedor_id: authUid,
+        forma_pago: order.formaPago === 'CREDITO_B2B' ? 'CREDITO' : 'CONTADO',
+        tipo_entrega: 'EN_RUTA',
+        fecha_entrega: order.fechaRequeridaEntrega,
+        jornada: order.jornadaRequerida,
+        estado: order.estado,
+        subtotal: order.subtotalEstimadoCop,
+        total: order.totalEstimadoCop,
+        observaciones: order.instruccionesCocina || null,
+        metadata: {
+          clienteNombre: order.clienteNombre,
+          nit: order.nit,
+          sucursalEntrega: order.sucursalEntrega,
+          direccionEntrega: order.direccionEntrega,
+          lineas: order.lineas,
+        },
+      } as any,
+      { onConflict: 'id' }
+    );
+
+    if (error) {
+      const outbox = useOutboxSyncStore.getState();
+      if (outbox.tenantId !== tenantId) outbox.setTenantId(tenantId);
+      await outbox.encolarTransaccion('PEDIDO_B2B', order.id, order);
+    }
+  } catch {
+    try {
+      const outbox = useOutboxSyncStore.getState();
+      if (outbox.tenantId !== tenantId) outbox.setTenantId(tenantId);
+      await outbox.encolarTransaccion('PEDIDO_B2B', order.id, order);
+    } catch {
+      // Ignorar si store no inicializado
+    }
+  }
+}
+
 export const b2bCustomerPortalService = {
   /**
    * Obtiene la lista de todos los clientes HORECA habilitados en el ERP para el tenant activo.
@@ -231,9 +346,18 @@ export const b2bCustomerPortalService = {
       resolvedTenantId === activeTenant?.id ? (activeTenant as any)?.rubro : undefined;
     const tenantConfig = getTenantConfig(resolvedTenantId, tenantRubro);
 
+    const storeClientes = useClientStore.getState().clientes || [];
     const tenantGuardados = loadForTenant<any[]>('clientes', resolvedTenantId, []);
-    const globalGuardados = tenantGuardados.length > 0 ? [] : load<any[]>('clientes', []);
-    const rawClientes = tenantGuardados.length > 0 ? tenantGuardados : globalGuardados;
+    const globalGuardados =
+      tenantGuardados.length > 0 || storeClientes.length > 0 || isRealAuthenticatedSession()
+        ? []
+        : load<any[]>('clientes', []);
+    const rawClientes =
+      storeClientes.length > 0
+        ? storeClientes
+        : tenantGuardados.length > 0
+        ? tenantGuardados
+        : globalGuardados;
 
     const filtrados = filterClientsForTenant(
       rawClientes || [],
@@ -267,7 +391,7 @@ export const b2bCustomerPortalService = {
       }));
     }
 
-    if (tenantConfig.vertical === 'hardware') {
+    if (tenantConfig.vertical === 'hardware' || isRealAuthenticatedSession()) {
       return [];
     }
 
@@ -336,11 +460,14 @@ export const b2bCustomerPortalService = {
               : Math.round(precioBase * 0.80);
         }
 
-        const hasStockEntry =
-          invState.stock?.['Bodega Principal']?.[p.sku] !== undefined ||
-          invState.stock?.['1']?.[p.sku] !== undefined;
+        const { bucket: stockBucket } = resolveWarehouseStockBucket(invState.stock, 'Bodega Principal');
+        const hasStockEntry = Object.prototype.hasOwnProperty.call(stockBucket, p.sku);
+        const physical = getWarehouseStockQuantity(invState.stock, p.sku, 'Bodega Principal');
+        const reserved = getWarehouseStockQuantity(invState.stockReserved, p.sku, 'Bodega Principal');
         const stockNeto = hasStockEntry
-          ? getAvailableStockNeto(p.sku, invState.stock, invState.stockReserved)
+          ? Math.max(0, physical - reserved)
+          : isRealAuthenticatedSession()
+          ? 0
           : Number(p.stock_available ?? p.stock_total ?? defaultMatch?.stockDisponibleKg ?? 50);
 
         const pesoNominalPiezaKg = resolveNominalPieceWeightKg(p, 0.45);
@@ -373,7 +500,7 @@ export const b2bCustomerPortalService = {
       });
     }
 
-    if (tenantConfig.vertical === 'hardware') {
+    if (tenantConfig.vertical === 'hardware' || isRealAuthenticatedSession()) {
       return [];
     }
 
@@ -467,9 +594,14 @@ export const b2bCustomerPortalService = {
     }
 
     // 4. Creación del registro oficial de orden
-    const consecutivo = Date.now().toString().slice(-4);
+    const ordenesExistentes = loadForTenant<B2BOrderRecord[]>('b2b_orders', resolvedTenantId, []);
+    const nextSeq = getNextB2BOrderSeq(resolvedTenantId, ordenesExistentes);
+    const consecutivo = String(nextSeq).padStart(4, '0');
     const nuevoPedido: B2BOrderRecord = {
-      id: `b2b-order-${Date.now()}`,
+      id:
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `b2b-order-${Date.now()}-${nextSeq}`,
       numeroPedido: `PED-B2B-${consecutivo}`,
       clienteId: data.clienteId,
       clienteNombre: data.clienteNombre,
@@ -489,9 +621,9 @@ export const b2bCustomerPortalService = {
       instruccionesCocina: data.instruccionesCocina,
     };
 
-    // 5. Persistencia en historial de órdenes B2B namespaced por tenant
-    const ordenesExistentes = loadForTenant<B2BOrderRecord[]>('b2b_orders', resolvedTenantId, []);
+    // 5. Persistencia en historial de órdenes B2B namespaced por tenant + Supabase
     saveForTenant('b2b_orders', resolvedTenantId, [nuevoPedido, ...ordenesExistentes]);
+    void syncB2BOrderToSupabase(nuevoPedido, resolvedTenantId);
 
     // 6. Inyección en el Tablero Kanban de Bodega namespaced por tenant si está aprobado
     if (estadoInicial === 'CREADO') {
@@ -511,6 +643,7 @@ export const b2bCustomerPortalService = {
         lineas: lineasCalculadas.map((l, idx) => ({
           id: `line-${nuevoPedido.id}-${idx}`,
           productoId: l.productoId,
+          sku: l.sku,
           nombre: l.nombre,
           modalidadVenta: l.modalidadVenta === 'PIEZAS_FIJAS' ? 'CATCH_WEIGHT_PIEZAS' : 'CATCH_WEIGHT_KILOS',
           piezasSolicitadas: l.piezasEstimadas || 1,
@@ -522,10 +655,111 @@ export const b2bCustomerPortalService = {
           empaque: l.empaque,
         })),
       };
-      saveForTenant('quotations', resolvedTenantId, [quotationFormat, ...quotations]);
+      const mergedQuotations = [quotationFormat, ...quotations];
+      saveForTenant('quotations', resolvedTenantId, mergedQuotations);
+      useOrderStore.getState().setQuotations((prev: any[]) => [quotationFormat, ...prev]);
     }
 
     return { success: true, data: nuevoPedido };
+  },
+
+  /**
+   * Convierte un pedido del Portal B2B en una Preventa real persistida (`PENDIENTE_COBRO`)
+   * con reserva de inventario Hard-Hold para recaudo en Caja Única.
+   */
+  async convertirPedidoAPrefactura(
+    pedidoId: string,
+    options?: {
+      tenantId?: string;
+      vendedorId?: string;
+      vendedorNombre?: string;
+      terminalId?: string;
+      bodegaNombre?: string;
+    }
+  ): Promise<{ ok: boolean; codigoPreventa?: string; prefacturaId?: string; error?: string }> {
+    const resolvedTenantId = resolvePortalTenantId(options?.tenantId);
+    const ordenes = loadForTenant<B2BOrderRecord[]>('b2b_orders', resolvedTenantId, []);
+    const pedido = ordenes.find((o) => o.id === pedidoId);
+    if (!pedido) {
+      return { ok: false, error: 'Pedido B2B no encontrado' };
+    }
+    if ((pedido as any).prefacturaId || pedido.estado !== 'CREADO') {
+      return {
+        ok: false,
+        codigoPreventa: (pedido as any).codigoPreventa,
+        prefacturaId: (pedido as any).prefacturaId,
+        error: `El pedido #${pedido.numeroPedido} ya fue enviado a Caja POS (${(pedido as any).codigoPreventa || pedido.estado}).`,
+      };
+    }
+
+    const currentUser = useAuthStore.getState().currentUser;
+    const vendedorId = options?.vendedorId || currentUser?.id || 'usr-portal-b2b';
+    const vendedorNombre = options?.vendedorNombre || currentUser?.nombre || 'Portal B2B HORECA';
+    const whState = useWarehouseStore.getState();
+    const resolvedWh = resolveWarehouseKey(
+      options?.bodegaNombre || whState.getPrimaryBodega(),
+      whState.bodegas
+    );
+
+    const res = await prefacturaService.emitirPrefactura(
+      {
+        tenantId: resolvedTenantId,
+        vendedorId,
+        vendedorNombre,
+        vendedorCodigo: vendedorId,
+        terminalId: options?.terminalId || 'PORTAL-B2B',
+        clienteDocumento: pedido.nit,
+        clienteNombre: pedido.clienteNombre,
+        items: pedido.lineas.map((l) => ({
+          productoId: l.sku || l.productoId,
+          sku: l.sku,
+          nombre: l.nombre,
+          cantidad: l.cantidadSolicitada,
+          precioLista: l.precioPactadoCop,
+          descuentoPct: 0,
+          modalidadVenta: l.modalidadVenta === 'KILOGRAMOS_ESTIMADOS' ? 'PESO_DIRECTO' : 'CATCH_WEIGHT_PIEZAS',
+          pesoEstimado: l.pesoEstimadoTotalKg,
+          corte: l.corte,
+        })),
+        observaciones: `Portal B2B #${pedido.numeroPedido} (${pedido.sucursalEntrega})`,
+      },
+      undefined,
+      { bodegaId: resolvedWh.bodegaId, bodegaNombre: resolvedWh.bodegaNombre }
+    );
+
+    if (!res.ok || !res.prefactura) {
+      return { ok: false, error: res.error || 'No se pudo emitir preventa para este pedido' };
+    }
+
+    const pref = res.prefactura;
+    const updatedOrder: B2BOrderRecord & { prefacturaId?: string; codigoPreventa?: string } = {
+      ...pedido,
+      estado: 'EN_ALISTAMIENTO',
+      prefacturaId: pref.id,
+      codigoPreventa: pref.codigoPreventa,
+    };
+    const updatedOrders = ordenes.map((o) => (o.id === pedido.id ? updatedOrder : o));
+    saveForTenant('b2b_orders', resolvedTenantId, updatedOrders);
+    void syncB2BOrderToSupabase(updatedOrder, resolvedTenantId);
+
+    void supabaseRealtimePreventasService.broadcastEvent({
+      eventType: 'INSERT_PREVENTA',
+      tenantId: resolvedTenantId,
+      prefacturaId: pref.id,
+      codigoPreventa: pref.codigoPreventa,
+      vendedorId: pref.vendedorId,
+      vendedorNombre: pref.vendedorNombre,
+      terminalId: pref.terminalId,
+      clienteDocumento: pref.clienteDocumento,
+      clienteNombre: pref.clienteNombre,
+      estado: pref.estado,
+      total: pref.total,
+      itemsCount: pref.items.length,
+      timestamp: pref.createdAt,
+    });
+    void useCashierKanbanStore.getState().cargarPreventas(resolvedTenantId);
+
+    return { ok: true, codigoPreventa: pref.codigoPreventa, prefacturaId: pref.id };
   },
 
   /**
@@ -551,7 +785,15 @@ export const b2bCustomerPortalService = {
 
     if (delCliente.length > 0) return delCliente;
 
-    // Plantilla semilla predeterminada para demostración inmediata
+    const activeTenant = useAuthStore.getState().activeTenant;
+    const tenantRubro =
+      resolvedTenantId === activeTenant?.id ? (activeTenant as any)?.rubro : undefined;
+    const tenantConfig = getTenantConfig(resolvedTenantId, tenantRubro);
+    if (tenantConfig.vertical === 'hardware' || isRealAuthenticatedSession()) {
+      return [];
+    }
+
+    // Plantilla semilla predeterminada únicamente en modo demo/test pesquero sin sesión real
     const plantillaSemilla: B2BRecurringTemplate = {
       id: `tmpl-${clienteId}-1`,
       clienteId,

@@ -1,6 +1,8 @@
 import { ReactNode, useState } from 'react';
 import { DollarSign, ShoppingBag, Wallet, RefreshCw } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
+import { useOrderStore } from '../store/useOrderStore';
+import { useReturnStore } from '../store/useReturnStore';
 import { calculateDashboardMetrics } from '../services/metricsService';
 import { cashService } from '../services/cashService';
 import { useCalendarEvents } from '../services/calendarService';
@@ -79,8 +81,16 @@ function MetricCard({ title, value, change, positive, icon, iconTheme = 'emerald
   );
 }
 
-export default function DashboardView({ ventas = [], parametros: _parametros = {}, devoluciones = [] }: any) {
+export default function DashboardView({
+  ventas: propVentas,
+  parametros: _parametros = {},
+  devoluciones: propDevoluciones,
+}: any) {
   const setView = useAppStore((s) => s.setCurrentView);
+  const storeVentas = useOrderStore((s) => s.ventas);
+  const storeDevoluciones = useReturnStore((s) => s.devoluciones);
+  const ventas = propVentas !== undefined ? propVentas : storeVentas;
+  const devoluciones = propDevoluciones !== undefined ? propDevoluciones : storeDevoluciones;
 
   // Métricas financieras
   const {

@@ -1,6 +1,7 @@
 import type { IDataService } from '../types/services.types';
 import type { VentaPOS, LineaVenta } from '../types/pos.types';
 import type { ResultadoOperacion } from '../types/common.types';
+import * as localDb from './localDb';
 
 export function calcularTotalLinea(
   precioLista: number,
@@ -124,8 +125,19 @@ export class PosService {
         }
       }
 
-      await this.dataService.create('ventas', venta);
-      return { data: venta, error: null };
+      let ventaPersistida = venta;
+      try {
+        const authSession = localDb.load<any>('auth_session', null);
+        const activeTenantId = authSession?.activeTenant?.id;
+        if (activeTenantId && !(venta as any).tenantId) {
+          ventaPersistida = { ...venta, tenantId: activeTenantId } as VentaPOS;
+        }
+      } catch {
+        // Fallback seguro sin sesión local
+      }
+
+      await this.dataService.create('ventas', ventaPersistida);
+      return { data: ventaPersistida, error: null };
     } catch {
       return { data: null, error: 'Error general al registrar la venta en el sistema' };
     }
