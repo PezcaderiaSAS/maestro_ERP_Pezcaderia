@@ -89,8 +89,12 @@ describe('SPEC-056: Terminal POS Multivendedor (SaaS Light Mode)', () => {
       expect(screen.getByTestId('pos-header-tenant-name')).toBeInTheDocument();
       expect(screen.getByTestId('pos-header-tenant-name').textContent).toContain('La Pezcadería');
 
-      // Chips de asesores
-      expect(screen.getByText('Diego Díaz')).toBeInTheDocument();
+      // Selector de asesores en acordeón
+      const accordionTrigger = screen.getByTestId('seller-accordion-trigger');
+      expect(accordionTrigger).toBeInTheDocument();
+      expect(accordionTrigger).toHaveTextContent('Diego Díaz');
+
+      fireEvent.click(accordionTrigger);
       expect(screen.getByText('Luis Banquez')).toBeInTheDocument();
       expect(screen.getByText('Santiago Pallares')).toBeInTheDocument();
 

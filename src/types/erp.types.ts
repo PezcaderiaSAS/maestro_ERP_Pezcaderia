@@ -174,11 +174,14 @@ export interface Product extends ProductCatalog {
   stock_total?: number;
   stock_available?: number;
   stock_reserved?: number;
+  stock_reservado?: number;
   min_stock_alert?: number;
+  stock_minimo?: number;
 }
 
 /** Tipos de Movimiento de Inventario Kardex */
 export type TipoMovimientoKardex =
+  | 'CARGA_INICIAL_PRUEBAS'
   | 'ENTRADA_COMPRA'
   | 'SALIDA_VENTA_POS'
   | 'SALIDA_DESPACHO_B2B'

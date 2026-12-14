@@ -177,6 +177,45 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
     return p.unidadMedida || (p as any).unidad || 'kg';
   };
 
+  const getProductStockInfo = (product: Product) => {
+    const bodegasStock = warehouseStockMap?.[product.id] || warehouseStockMap?.[product.sku] || [];
+    const skuStock = product.sku ? stockMap?.[product.sku] : undefined;
+    const idStock = product.id ? stockMap?.[product.id] : undefined;
+
+    let rawStock = 0;
+    if (typeof skuStock === 'number' && Number.isFinite(skuStock)) {
+      rawStock = skuStock;
+    } else if (typeof idStock === 'number' && Number.isFinite(idStock)) {
+      rawStock = idStock;
+    } else if (bodegasStock.length > 0) {
+      rawStock = bodegasStock.reduce((acc, b) => acc + (b.cantidad || 0), 0);
+    }
+
+    const stockDisponible = Number.isFinite(rawStock) ? rawStock : 0;
+    const minStock =
+      product.buffer_seguridad ??
+      (product as any).min_stock_alert ??
+      (product as any).stock_minimo ??
+      5;
+    const isNoControl =
+      product.control_inventario === false || (product as any).controlInventario === false;
+    const sinStock = !isNoControl && stockDisponible <= 0;
+    const isLowStock = !isNoControl && stockDisponible > 0 && stockDisponible <= minStock;
+    const isOkStock = !isNoControl && stockDisponible > minStock;
+    const badgeKey = product.sku || product.id;
+
+    return {
+      bodegasStock,
+      stockDisponible,
+      minStock,
+      isNoControl,
+      sinStock,
+      isLowStock,
+      isOkStock,
+      badgeKey,
+    };
+  };
+
   const isProductPesable = (p: Product) => {
     if (!tenantConfig.hasWeighingScale) return false;
     const u = getProductUnit(p).toUpperCase();
@@ -337,24 +376,21 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                   const price = getProductPrice(product);
                   const unit = getProductUnit(product);
                   const pesable = isProductPesable(product);
-                  const bodegasStock = warehouseStockMap?.[product.id] || warehouseStockMap?.[product.sku] || [];
-                  let stock = 0;
-                  if (typeof stockMap?.[product.id] === 'number') {
-                    stock = stockMap[product.id];
-                  } else if (typeof stockMap?.[product.sku] === 'number') {
-                    stock = stockMap[product.sku];
-                  } else if (bodegasStock.length > 0) {
-                    stock = bodegasStock.reduce((acc, b) => acc + (b.cantidad || 0), 0);
-                  }
-                  const isNoControl = product.control_inventario === false || (product as any).controlInventario === false;
-                  const sinStock = !isNoControl && stock <= 0;
+                  const {
+                    stockDisponible,
+                    isNoControl,
+                    sinStock,
+                    isLowStock,
+                    badgeKey,
+                  } = getProductStockInfo(product);
                   const isZeroPrice = !price || price <= 0;
                   const isDisabled = sinStock || isZeroPrice;
 
                   return (
                     <tr
                       key={product.id || product.sku}
-                      data-testid={`dense-product-row-${product.sku || product.id}`}
+                      data-testid={`dense-product-row-${badgeKey}`}
+                      aria-disabled={isDisabled}
                       className={`hover:bg-slate-50 transition-colors ${isDisabled ? 'opacity-50 grayscale pointer-events-none' : 'cursor-pointer'
                         }`}
                       onClick={() => {
@@ -378,10 +414,33 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                           {unit}
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold">
-                        <span className={sinStock ? 'text-rose-600' : 'text-emerald-700'}>
-                          {sinStock ? '0' : stock} {unit}
-                        </span>
+                      <td className="py-2.5 px-3 text-right">
+                        {isNoControl ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                            Venta libre
+                          </span>
+                        ) : sinStock ? (
+                          <span
+                            data-testid={`badge-agotado-${badgeKey}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-black uppercase bg-rose-100 text-rose-700 border border-rose-200"
+                          >
+                            Agotado
+                          </span>
+                        ) : isLowStock ? (
+                          <span
+                            data-testid={`badge-stock-low-${badgeKey}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-amber-100 text-amber-800 border border-amber-300"
+                          >
+                            Stock: {stockDisponible} {unit}
+                          </span>
+                        ) : (
+                          <span
+                            data-testid={`badge-stock-ok-${badgeKey}`}
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-100 text-emerald-800 border border-emerald-200"
+                          >
+                            Stock: {stockDisponible} {unit}
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono font-black text-sm">
                         {isZeroPrice ? (
@@ -398,6 +457,7 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                         <button
                           type="button"
                           disabled={isDisabled}
+                          data-testid={`btn-add-dense-${badgeKey}`}
                           onClick={(e) => {
                             e.stopPropagation();
                             if (isDisabled) return;
@@ -413,7 +473,7 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                               : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer active:scale-95'
                             }`}
                         >
-                          {isZeroPrice ? 'Sin precio' : '+ Agregar'}
+                          {isZeroPrice ? 'Sin precio' : sinStock ? 'Agotado' : '+ Agregar'}
                         </button>
                       </td>
                     </tr>
@@ -429,27 +489,22 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
               const price = getProductPrice(product);
               const unit = getProductUnit(product);
               const pesable = isProductPesable(product);
-
-              const bodegasStock = warehouseStockMap?.[product.id] || warehouseStockMap?.[product.sku] || [];
-
-              let stock = 0;
-              if (typeof stockMap?.[product.id] === 'number') {
-                stock = stockMap[product.id];
-              } else if (typeof stockMap?.[product.sku] === 'number') {
-                stock = stockMap[product.sku];
-              } else if (bodegasStock.length > 0) {
-                stock = bodegasStock.reduce((acc, b) => acc + (b.cantidad || 0), 0);
-              }
-
-              const isNoControl = product.control_inventario === false || (product as any).controlInventario === false;
-              const sinStock = !isNoControl && stock <= 0;
+              const {
+                bodegasStock,
+                stockDisponible,
+                isNoControl,
+                sinStock,
+                isLowStock,
+                badgeKey,
+              } = getProductStockInfo(product);
               const isZeroPrice = !price || price <= 0;
               const isDisabled = sinStock || isZeroPrice;
 
               return (
                 <div
                   key={product.id || product.sku}
-                  data-testid={`product-card-${product.sku || product.id}`}
+                  data-testid={`product-card-${badgeKey}`}
+                  aria-disabled={isDisabled}
                   onClick={() => {
                     if (isDisabled) return;
                     if (pesable && onOpenScaleModal) {
@@ -465,7 +520,7 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                     }`}
                   title={`${name} - $${price.toLocaleString('es-CO')} / ${unit}`}
                 >
-                  {/* Badge de Unidad, Modo Pesaje y Estado Agotado */}
+                  {/* Badge de Unidad, Modo Pesaje y Estado de Stock */}
                   <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="text-[9px] font-black uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
                       {unit}
@@ -473,7 +528,7 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                     <div className="flex flex-wrap items-center justify-end gap-1 min-w-0">
                       {isZeroPrice && (
                         <span
-                          data-testid={`badge-zero-price-${product.sku || product.id}`}
+                          data-testid={`badge-zero-price-${badgeKey}`}
                           className="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 tracking-wider shadow-2xs flex items-center gap-0.5"
                         >
                           ⚠️ Sin precio
@@ -484,12 +539,33 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                           <Scale size={9} /> Balanza
                         </span>
                       )}
-                      {sinStock && !isZeroPrice && (
+                      {!isZeroPrice && isNoControl && (
+                        <span className="text-[8px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">
+                          Venta libre
+                        </span>
+                      )}
+                      {!isZeroPrice && sinStock && (
                         <span
-                          data-testid={`badge-agotado-${product.sku || product.id}`}
-                          className="text-[8px] font-black uppercase px-1 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200 tracking-wider shadow-2xs"
+                          data-testid={`badge-agotado-${badgeKey}`}
+                          className="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 border border-rose-200 tracking-wider shadow-2xs"
                         >
-                          AGOTADO
+                          Agotado
+                        </span>
+                      )}
+                      {!isZeroPrice && isLowStock && (
+                        <span
+                          data-testid={`badge-stock-low-${badgeKey}`}
+                          className="text-[8px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 shadow-2xs"
+                        >
+                          {bodegasStock.length >= 1 ? `${stockDisponible} ${unit}` : `Stock: ${stockDisponible} ${unit}`}
+                        </span>
+                      )}
+                      {!isZeroPrice && !isNoControl && !sinStock && !isLowStock && (
+                        <span
+                          data-testid={`badge-stock-ok-${badgeKey}`}
+                          className="text-[8px] font-mono font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 shadow-2xs"
+                        >
+                          {bodegasStock.length >= 1 ? `${stockDisponible} ${unit}` : `Stock: ${stockDisponible} ${unit}`}
                         </span>
                       )}
                     </div>
@@ -516,20 +592,14 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                     />
                   )}
 
-                  {/* Precio Grande Destacado en Esmeralda & Stock Consolidado (1 sola línea sin redundancia) */}
+                  {/* Precio Grande Destacado en Esmeralda & Stock Consolidado */}
                   <div className="mt-0.5 pt-0.5 border-t border-slate-100 flex items-end justify-between">
                     <div className="flex flex-col">
-                      {(sinStock || isZeroPrice || isNoControl || bodegasStock.length <= 1) && (
+                      {(isZeroPrice || bodegasStock.length === 1) && (
                         <span className="text-[8px] sm:text-[9px] font-medium text-slate-600">
-                          {sinStock
-                            ? 'Agotado'
-                            : isZeroPrice
+                          {isZeroPrice
                             ? 'No facturable'
-                            : isNoControl
-                            ? 'Venta libre'
-                            : bodegasStock.length === 1
-                            ? `Stock ${bodegasStock[0].bodegaAbrev}.: ${stock} ${unit}`
-                            : `Stock: ${stock} ${unit}`}
+                            : `Stock ${bodegasStock[0].bodegaAbrev}.: ${stockDisponible} ${unit}`}
                         </span>
                       )}
                       {isZeroPrice ? (
@@ -543,12 +613,28 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
                       )}
                     </div>
 
-                    <div className={`w-5 h-5 sm:w-6 sm:h-6 rounded-lg flex items-center justify-center transition-all ${isDisabled
-                        ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
-                        : 'bg-emerald-50 group-hover:bg-emerald-600 text-emerald-600 group-hover:text-white'
-                      }`}>
+                    <button
+                      type="button"
+                      disabled={isDisabled}
+                      data-testid={`btn-add-product-${badgeKey}`}
+                      aria-label={`Agregar ${name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isDisabled) return;
+                        if (pesable && onOpenScaleModal) {
+                          onOpenScaleModal(product);
+                        } else {
+                          onAddToCart(product, 1);
+                          focusPosSearchInput();
+                        }
+                      }}
+                      className={`w-6 h-6 rounded-lg flex items-center justify-center transition-all ${isDisabled
+                          ? 'bg-slate-100 text-slate-300 cursor-not-allowed'
+                          : 'bg-emerald-50 group-hover:bg-emerald-600 text-emerald-600 group-hover:text-white cursor-pointer'
+                        }`}
+                    >
                       <Plus size={13} className="stroke-[3]" />
-                    </div>
+                    </button>
                   </div>
                 </div>
               );

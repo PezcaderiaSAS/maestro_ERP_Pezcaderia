@@ -29,13 +29,34 @@ import {
   resolveWarehouseKey,
   resolveWarehouseStockBucket,
 } from '../utils/warehouseKeyResolver';
-import { useInventoryStore } from '../store/useInventoryStore';
+import {
+  useInventoryStore,
+  broadcastL1StockMutation,
+  type SurgicalStockDelta,
+} from '../store/useInventoryStore';
+import { useWarehouseStore } from '../store/useWarehouseStore';
+import { useMovementStore } from '../store/useMovementStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
+import { registrarMovimientoKardex } from './inventoryService';
+import {
+  getNetAvailableStock,
+  formatInsufficientStockError,
+} from './stockAvailabilityService';
 
 const PREVENTAS_STORAGE_PREFIX = 'pezcaderia_preventas::';
 const PREVENTAS_WH_PREFIX = 'pezcaderia_pref_wh::';
 const PREVENTAS_SEQ_PREFIX = 'pezcaderia_pref_seq::';
+
+function getWarehouseStateSafe() {
+  try {
+    return typeof (useWarehouseStore as any)?.getState === 'function'
+      ? useWarehouseStore.getState()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function getPreventasStorageKey(tenantId: string): string {
   return `${PREVENTAS_STORAGE_PREFIX}${(tenantId || 'tenant-01').trim()}`;
@@ -178,11 +199,12 @@ export class PrefacturaService {
     if (activePrefs.length === 0) return;
 
     const products = invState.products || [];
+    const bodegas = getWarehouseStateSafe()?.bodegas || [];
     useInventoryStore.setState((state) => {
       let nextReserved = { ...(state.stockReserved || {}) };
       for (const { pref, bodegaKey } of activePrefs) {
-        const resolvedWh = resolveWarehouseKey(bodegaKey);
-        const { bucket: stockBucket } = resolveWarehouseStockBucket(state.stock || {}, resolvedWh.canonicalKey);
+        const resolvedWh = resolveWarehouseKey(pref.bodegaId || bodegaKey, bodegas);
+        const { bucket: stockBucket } = resolveWarehouseStockBucket(state.stock || {}, resolvedWh.canonicalKey, bodegas);
         for (const item of pref.items) {
           const skuCandidate = item.sku || item.productoId;
           const matchedProduct = products.find(
@@ -202,7 +224,8 @@ export class PrefacturaService {
               nextReserved,
               effectiveKey,
               qty,
-              resolvedWh.canonicalKey
+              resolvedWh.canonicalKey,
+              bodegas
             );
           }
         }
@@ -292,16 +315,34 @@ export class PrefacturaService {
     items: ItemPrefactura[],
     bodegaInput?: string,
     skipStockCheck?: boolean
-  ): { ok: boolean; bodegaKey: string; error?: string } {
-    const resolvedWh = resolveWarehouseKey(bodegaInput || 'Bodega Principal');
+  ): { ok: boolean; bodegaKey: string; bodegaId: string; error?: string } {
+    const whState = getWarehouseStateSafe();
+    const bodegas = whState?.bodegas || [];
+    const primaryBodega = whState?.getPrimaryBodega?.();
+    const resolvedWh = resolveWarehouseKey(
+      bodegaInput || primaryBodega || 'Bodega Principal',
+      bodegas
+    );
     const invState = useInventoryStore.getState();
     const products = invState.products || [];
     const stock = invState.stock || {};
     const stockReserved = invState.stockReserved || {};
 
-    const { bucket: stockBucket } = resolveWarehouseStockBucket(stock, resolvedWh.canonicalKey);
+    const { bucket: stockBucket } = resolveWarehouseStockBucket(
+      stock,
+      resolvedWh.canonicalKey,
+      bodegas
+    );
 
-    const itemsToReserve: Array<{ skuKey: string; qty: number }> = [];
+    const groupedToReserve = new Map<
+      string,
+      {
+        skuKey: string;
+        productoId: string;
+        productLookup: { id: string; sku: string; control_inventario?: boolean };
+        totalQty: number;
+      }
+    >();
 
     for (const item of items) {
       const skuCandidate = item.sku || item.productoId;
@@ -331,38 +372,61 @@ export class PrefacturaService {
       const qty = computeRequestedItemQty(item);
       const effectiveKey = Object.prototype.hasOwnProperty.call(stockBucket, skuKey)
         ? skuKey
-        : item.productoId;
-      const physical = getWarehouseStockQuantity(stock, effectiveKey, resolvedWh.canonicalKey);
-      const reserved = getWarehouseStockQuantity(stockReserved, effectiveKey, resolvedWh.canonicalKey);
-      const netAvailable = Math.max(0, physical - reserved);
+        : Object.prototype.hasOwnProperty.call(stockBucket, item.productoId)
+        ? item.productoId
+        : skuKey;
 
-      if (!skipStockCheck && netAvailable < qty) {
+      const existingGroup = groupedToReserve.get(effectiveKey);
+      if (existingGroup) {
+        existingGroup.totalQty += qty;
+      } else {
+        groupedToReserve.set(effectiveKey, {
+          skuKey: effectiveKey,
+          productoId: item.productoId,
+          productLookup: matchedProduct
+            ? {
+                id: matchedProduct.id,
+                sku: matchedProduct.sku || skuKey,
+                control_inventario: matchedProduct.control_inventario,
+              }
+            : { id: item.productoId, sku: skuKey },
+          totalQty: qty,
+        });
+      }
+    }
+
+    // Paso 1 (Atómico all-or-nothing): validar disponibilidad neta de todos los ítems antes de mutar
+    for (const entry of groupedToReserve.values()) {
+      const netAvailable = getNetAvailableStock(
+        stock,
+        stockReserved,
+        entry.productLookup,
+        resolvedWh.canonicalKey,
+        bodegas
+      );
+
+      if (!skipStockCheck && netAvailable !== Infinity && netAvailable + 1e-6 < entry.totalQty) {
         return {
           ok: false,
           bodegaKey: resolvedWh.canonicalKey,
-          error: `Stock insuficiente para ${item.nombre}. Disponible neto: ${netAvailable}, solicitado: ${qty}`,
+          bodegaId: resolvedWh.bodegaId,
+          error: formatInsufficientStockError(netAvailable),
         };
       }
-
-      itemsToReserve.push({ skuKey: effectiveKey, qty });
     }
 
-    if (itemsToReserve.length > 0) {
-      useInventoryStore.setState((state) => {
-        let nextReserved = { ...(state.stockReserved || {}) };
-        for (const entry of itemsToReserve) {
-          nextReserved = applyWarehouseStockDeltaImmutable(
-            nextReserved,
-            entry.skuKey,
-            entry.qty,
-            resolvedWh.canonicalKey
-          );
-        }
-        return { stockReserved: nextReserved };
-      });
+    // Paso 2: reservar solo si el 100% de las líneas pasan validación
+    if (groupedToReserve.size > 0) {
+      const deltas: SurgicalStockDelta[] = Array.from(groupedToReserve.values()).map((entry) => ({
+        sku: entry.skuKey,
+        productoId: entry.productoId,
+        bodegaKey: resolvedWh.canonicalKey,
+        deltaReserved: entry.totalQty,
+      }));
+      invState.applySurgicalStockUpdate(deltas);
     }
 
-    return { ok: true, bodegaKey: resolvedWh.canonicalKey };
+    return { ok: true, bodegaKey: resolvedWh.canonicalKey, bodegaId: resolvedWh.bodegaId };
   }
 
   private releaseHardHold(pref: Prefactura): void {
@@ -377,10 +441,16 @@ export class PrefacturaService {
       return;
     }
 
-    const bodegaKey = this.reservedWarehouseByPrefId.get(pref.id) || 'Bodega Principal';
-    const { bucket: reservedBucket } = resolveWarehouseStockBucket(currentReserved, bodegaKey);
+    const whState = getWarehouseStateSafe();
+    const bodegas = whState?.bodegas || [];
+    const bodegaKey =
+      this.reservedWarehouseByPrefId.get(pref.id) ||
+      pref.bodegaId ||
+      whState?.getPrimaryBodega?.()?.nombre ||
+      'Bodega Principal';
+    const { bucket: reservedBucket } = resolveWarehouseStockBucket(currentReserved, bodegaKey, bodegas);
 
-    const deltas: Array<{ skuKey: string; qty: number }> = [];
+    const deltas: SurgicalStockDelta[] = [];
     for (const item of pref.items) {
       const skuCandidate = item.sku || item.productoId;
       const matchedProduct = products.find(
@@ -392,28 +462,27 @@ export class PrefacturaService {
       const effectiveKey = Object.prototype.hasOwnProperty.call(reservedBucket, skuKey)
         ? skuKey
         : item.productoId;
-      const currentlyReserved = getWarehouseStockQuantity(currentReserved, effectiveKey, bodegaKey);
+      const currentlyReserved = getWarehouseStockQuantity(
+        currentReserved,
+        effectiveKey,
+        bodegaKey,
+        bodegas
+      );
       if (currentlyReserved > 0) {
         const qty = Math.min(currentlyReserved, computeRequestedItemQty(item));
         if (qty > 0) {
-          deltas.push({ skuKey: effectiveKey, qty });
+          deltas.push({
+            sku: effectiveKey,
+            productoId: item.productoId,
+            bodegaKey,
+            deltaReserved: -qty,
+          });
         }
       }
     }
 
     if (deltas.length > 0) {
-      useInventoryStore.setState((state) => {
-        let nextReserved = { ...(state.stockReserved || {}) };
-        for (const d of deltas) {
-          nextReserved = applyWarehouseStockDeltaImmutable(
-            nextReserved,
-            d.skuKey,
-            -d.qty,
-            bodegaKey
-          );
-        }
-        return { stockReserved: nextReserved };
-      });
+      invState.applySurgicalStockUpdate(deltas);
     }
 
     this.releasedHoldIds.add(pref.id);
@@ -438,14 +507,16 @@ export class PrefacturaService {
     }
   }
 
-  private async syncInsertToSupabase(pref: Prefactura): Promise<void> {
-    if (this.isMockMode) return;
+  private async syncInsertToSupabase(
+    pref: Prefactura
+  ): Promise<{ ok: boolean; rejectedByRpc?: boolean; error?: string; codigoError?: string }> {
+    if (this.isMockMode) return { ok: true };
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     try {
       const supabase = getSupabaseClient();
       if (!supabase || !isOnline) {
         await this.enqueueOutboxFallback('EMITIR_PREVENTA_MULTIVENDEDOR', pref, pref);
-        return;
+        return { ok: true };
       }
       const { data: sessionData } = await supabase.auth.getSession();
       const authUid = sessionData?.session?.user?.id;
@@ -453,78 +524,92 @@ export class PrefacturaService {
         if (useAuthStore.getState().status === 'authenticated') {
           await this.enqueueOutboxFallback('EMITIR_PREVENTA_MULTIVENDEDOR', pref, pref);
         }
-        return;
+        return { ok: true };
       }
 
       const tenantUuid = resolveTenantUuid(pref.tenantId);
-      if (!tenantUuid) return;
+      if (!tenantUuid) return { ok: true };
 
-      const prefUuid = isValidUuid(pref.id) ? pref.id : toCanonicalUuid(pref.id, 'pos_prefacturas');
-      const vendedorUuid = isValidUuid(pref.vendedorId) ? pref.vendedorId : authUid;
-
-      const { error: headErr } = await supabase.from('pos_prefacturas').upsert(
-        {
-          id: prefUuid,
-          tenant_id: tenantUuid,
-          codigo_preventa: pref.codigoPreventa,
-          vendedor_id: vendedorUuid,
-          vendedor_nombre: pref.vendedorNombre,
-          vendedor_codigo: pref.vendedorCodigo || pref.vendedorId,
-          terminal_id: pref.terminalId,
-          cliente_documento: pref.clienteDocumento || null,
-          cliente_nombre: pref.clienteNombre || null,
-          subtotal: pref.subtotal,
-          descuento_total: pref.descuentoTotal,
-          total: pref.total,
-          estado: pref.estado,
-          hard_hold_activo: pref.hardHoldActivo,
-          observaciones: pref.notas || pref.detallesDespacho || null,
-          created_at: pref.createdAt,
-          updated_at: pref.updatedAt,
-        } as any,
-        { onConflict: 'id' }
+      const whState = getWarehouseStateSafe();
+      const bodegas = whState?.bodegas || [];
+      const resolvedWh = resolveWarehouseKey(
+        pref.bodegaId ||
+          this.reservedWarehouseByPrefId.get(pref.id) ||
+          whState?.getPrimaryBodega?.(),
+        bodegas
       );
 
-      if (headErr) {
-        console.warn('[PrefacturaService] Error persistiendo pos_prefacturas en Supabase:', headErr.message);
+      const prefUuid = isValidUuid(pref.id) ? pref.id : toCanonicalUuid(pref.id, 'pos_prefacturas');
+      const vendedorUuid = isValidUuid(pref.vendedorId)
+        ? pref.vendedorId
+        : toCanonicalUuid(pref.vendedorId, 'empleados');
+      const vendedorCodigo = pref.vendedorCodigo || pref.vendedorId;
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('rpc_emitir_comanda_pos', {
+        p_payload: {
+          id: prefUuid,
+          prefacturaId: prefUuid,
+          tenantId: tenantUuid,
+          bodegaId: resolvedWh.bodegaUuid,
+          codigoPreventa: pref.codigoPreventa,
+          vendedorId: vendedorUuid,
+          vendedorCodigo,
+          vendedorNombre: pref.vendedorNombre,
+          terminalId: pref.terminalId,
+          clienteDocumento: pref.clienteDocumento || null,
+          clienteNombre: pref.clienteNombre || null,
+          observaciones: pref.notas || pref.detallesDespacho || null,
+          subtotal: pref.subtotal,
+          descuentoTotal: pref.descuentoTotal,
+          total: pref.total,
+          items: pref.items.map((it) => ({
+            productoId: it.productoId,
+            sku: it.sku || it.productoId,
+            nombre: it.nombre,
+            cantidad: it.cantidad,
+            precioLista: it.precioLista,
+            descuentoPct: it.descuentoPct,
+            precioFinal: it.precioFinal,
+            subtotal: it.subtotal,
+            loteId: it.loteId || null,
+          })),
+        },
+      });
+
+      if (rpcErr) {
+        console.warn('[PrefacturaService] Error en rpc_emitir_comanda_pos:', rpcErr.message);
         await this.enqueueOutboxFallback('EMITIR_PREVENTA_MULTIVENDEDOR', pref, pref);
-        return;
+        return { ok: true };
       }
 
-      if (pref.items.length > 0) {
-        const rows = pref.items.map((it) => ({
-          prefactura_id: prefUuid,
-          tenant_id: tenantUuid,
-          producto_id: it.sku || it.productoId,
-          nombre: it.nombre,
-          cantidad: it.cantidad,
-          precio_lista: it.precioLista,
-          descuento_pct: it.descuentoPct,
-          precio_final: it.precioFinal,
-          subtotal: it.subtotal,
-          lote_id: it.loteId || null,
-        }));
-        const { error: itemsErr } = await supabase.from('pos_items_prefactura').insert(rows as any);
-        if (itemsErr && itemsErr.code !== '23505') {
-          await this.enqueueOutboxFallback('EMITIR_PREVENTA_MULTIVENDEDOR', pref, pref);
-        }
+      if (rpcData && (rpcData as any).ok === false) {
+        const errMsg = (rpcData as any).error || 'Error al emitir comanda en servidor';
+        const codigoError = (rpcData as any).codigoError;
+        console.warn('[PrefacturaService] rpc_emitir_comanda_pos rechazado:', errMsg);
+        return { ok: false, rejectedByRpc: true, error: errMsg, codigoError };
       }
+
+      return { ok: true };
     } catch (err: any) {
       console.warn('[PrefacturaService] Fallback offline en syncInsertToSupabase:', err?.message);
       await this.enqueueOutboxFallback('EMITIR_PREVENTA_MULTIVENDEDOR', pref, pref);
+      return { ok: true };
     }
   }
 
-  private async syncStateToSupabase(pref: Prefactura): Promise<void> {
-    if (this.isMockMode) return;
+  private async syncStateToSupabase(
+    pref: Prefactura
+  ): Promise<{ ok: boolean; rejectedByRpc?: boolean; error?: string; codigoError?: string }> {
+    if (this.isMockMode) return { ok: true };
     const isOnline = typeof navigator === 'undefined' || navigator.onLine !== false;
     const enqueueStateFallback = async () => {
-      if (pref.estado === 'PAGADA') {
+      if (pref.estado === 'PAGADA' || pref.estado === 'FACTURADA') {
         await this.enqueueOutboxFallback('COBRAR_PREVENTA_CAJA_UNICA', pref, {
           prefacturaId: pref.id,
           codigoPreventa: pref.codigoPreventa,
           cajeroId: pref.cajeroId,
           facturaId: pref.facturaId,
+          bodegaId: pref.bodegaId,
           metodoPago: pref.metodoPago || 'EFECTIVO',
           totalCobrado: pref.total,
           cobradoEn: pref.pagadoAt || pref.updatedAt,
@@ -538,7 +623,7 @@ export class PrefacturaService {
       const supabase = getSupabaseClient();
       if (!supabase || !isOnline) {
         await enqueueStateFallback();
-        return;
+        return { ok: true };
       }
       const { data: sessionData } = await supabase.auth.getSession();
       const authUid = sessionData?.session?.user?.id;
@@ -546,46 +631,95 @@ export class PrefacturaService {
         if (useAuthStore.getState().status === 'authenticated') {
           await enqueueStateFallback();
         }
-        return;
+        return { ok: true };
       }
 
       const tenantUuid = resolveTenantUuid(pref.tenantId);
-      if (!tenantUuid) return;
+      if (!tenantUuid) return { ok: true };
       const prefUuid = isValidUuid(pref.id) ? pref.id : toCanonicalUuid(pref.id, 'pos_prefacturas');
       const cajeroUuid = pref.cajeroId
         ? isValidUuid(pref.cajeroId)
           ? pref.cajeroId
-          : authUid
+          : resolveActorUuid(pref.cajeroId) || authUid
         : null;
       const despachadoUuid = pref.despachadoPorId
         ? isValidUuid(pref.despachadoPorId)
           ? pref.despachadoPorId
-          : authUid
+          : resolveActorUuid(pref.despachadoPorId) || authUid
         : null;
+      const whState = getWarehouseStateSafe();
+      const bodegas = whState?.bodegas || [];
+      const bodegaUuid = resolveWarehouseKey(
+        pref.bodegaId ||
+          this.reservedWarehouseByPrefId.get(pref.id) ||
+          whState?.getPrimaryBodega?.(),
+        bodegas
+      ).bodegaUuid;
 
-      if (pref.estado === 'PAGADA' && pref.facturaId) {
-        const { error: cobroErr } = await supabase.rpc('rpc_cobrar_prefactura', {
+      if ((pref.estado === 'PAGADA' || pref.estado === 'FACTURADA') && pref.facturaId) {
+        const { data: cobroData, error: cobroErr } = await supabase.rpc('rpc_cobrar_comanda_pos', {
           p_tenant_id: tenantUuid,
           p_prefactura_id: prefUuid,
           p_cajero_id: cajeroUuid || authUid,
           p_factura_id: pref.facturaId,
+          p_bodega_id: bodegaUuid,
         });
         if (cobroErr) {
           await enqueueStateFallback();
+          return { ok: true };
         }
-        return;
+        if (cobroData && (cobroData as any).ok === false) {
+          return {
+            ok: false,
+            rejectedByRpc: true,
+            error: (cobroData as any).error || 'Error cobrando comanda en servidor',
+            codigoError: (cobroData as any).codigoError,
+          };
+        }
+        return { ok: true };
+      }
+
+      if (pref.estado === 'ANULADA') {
+        const { data: anulaData, error: anulaErr } = await supabase.rpc('rpc_anular_comanda_pos', {
+          p_tenant_id: tenantUuid,
+          p_prefactura_id: prefUuid,
+          p_actor_id: authUid,
+          p_motivo: pref.notas || 'Anulada en caja/mostrador',
+        });
+        if (anulaErr) {
+          await enqueueStateFallback();
+          return { ok: true };
+        }
+        if (anulaData && (anulaData as any).ok === false) {
+          return {
+            ok: false,
+            rejectedByRpc: true,
+            error: (anulaData as any).error || 'Error anulando comanda en servidor',
+            codigoError: (anulaData as any).codigoError,
+          };
+        }
+        return { ok: true };
       }
 
       if (pref.estado === 'DESPACHADA') {
-        const { error: despErr } = await supabase.rpc('rpc_despachar_prefactura', {
+        const { data: despData, error: despErr } = await supabase.rpc('rpc_despachar_prefactura', {
           p_tenant_id: tenantUuid,
           p_prefactura_id: prefUuid,
           p_asesor_id: despachadoUuid || authUid,
         });
         if (despErr) {
           await enqueueStateFallback();
+          return { ok: true };
         }
-        return;
+        if (despData && (despData as any).ok === false) {
+          return {
+            ok: false,
+            rejectedByRpc: true,
+            error: (despData as any).error || 'Error despachando comanda en servidor',
+            codigoError: (despData as any).codigoError,
+          };
+        }
+        return { ok: true };
       }
 
       const { error: updErr } = await supabase
@@ -602,9 +736,11 @@ export class PrefacturaService {
       if (updErr) {
         await enqueueStateFallback();
       }
+      return { ok: true };
     } catch (err: any) {
       console.warn('[PrefacturaService] Fallback offline en syncStateToSupabase:', err?.message);
       await enqueueStateFallback();
+      return { ok: true };
     }
   }
 
@@ -646,7 +782,7 @@ export class PrefacturaService {
           id: it.id,
           prefacturaId: it.prefactura_id,
           productoId: it.producto_id,
-          sku: it.producto_id,
+          sku: it.sku || it.producto_id,
           nombre: it.nombre,
           cantidad: Number(it.cantidad || 0),
           precioLista: Number(it.precio_lista || 0),
@@ -663,6 +799,7 @@ export class PrefacturaService {
           vendedorId: row.vendedor_codigo || row.vendedor_id,
           vendedorNombre: row.vendedor_nombre,
           vendedorCodigo: row.vendedor_codigo || undefined,
+          bodegaId: row.bodega_id || undefined,
           terminalId: row.terminal_id,
           clienteDocumento: row.cliente_documento || undefined,
           clienteNombre: row.cliente_nombre || undefined,
@@ -969,13 +1106,20 @@ export class PrefacturaService {
     this.ensureHydrated(data.tenantId);
 
     // 2. Validar stock neto disponible (physical - reserved >= qty) y aplicar Hard-Hold
+    const whState = getWarehouseStateSafe();
+    const bodegaTarget =
+      options?.bodegaNombre ||
+      options?.bodegaId ||
+      input.bodegaId ||
+      whState?.getPrimaryBodega?.()?.nombre ||
+      whState?.getPrimaryBodega?.()?.id;
     const holdRes = this.validateAndApplyHardHold(
       data.itemsValidados,
-      options?.bodegaNombre || options?.bodegaId,
+      bodegaTarget,
       options?.skipStockCheck
     );
     if (!holdRes.ok) {
-      return { ok: false, error: holdRes.error || 'Stock insuficiente para emitir preventa' };
+      return { ok: false, error: holdRes.error || formatInsufficientStockError(0) };
     }
 
     const prefacturaId = generatePrefacturaId(this.isMockMode);
@@ -991,6 +1135,7 @@ export class PrefacturaService {
       vendedorId: data.vendedorId,
       vendedorNombre: data.vendedorNombre,
       vendedorCodigo: input.vendedorCodigo || data.vendedorId,
+      bodegaId: options?.bodegaId || input.bodegaId || holdRes.bodegaId,
       terminalId: data.terminalId,
       clienteDocumento: data.clienteDocumento,
       clienteNombre: data.clienteNombre,
@@ -1013,7 +1158,23 @@ export class PrefacturaService {
     this.putPrefactura(nuevaPrefactura);
 
     // 3. Persistir en Supabase si no está en modo mock
-    await this.syncInsertToSupabase(nuevaPrefactura);
+    const syncRes = await this.syncInsertToSupabase(nuevaPrefactura);
+    if (!syncRes.ok && syncRes.rejectedByRpc) {
+      this.releaseHardHold(nuevaPrefactura);
+      this.releasedHoldIds.delete(prefacturaId);
+      this.appliedHoldPrefIds.delete(prefacturaId);
+      this.reservedWarehouseByPrefId.delete(prefacturaId);
+      this.prefacturas.delete(`${data.tenantId}:${prefacturaId}`);
+      this.codigoToKey.delete(`${data.tenantId}:${codigoPreventa}`);
+      this.consecutivoCount = Math.max(1000, this.consecutivoCount - 1);
+      this.persistSeq(data.tenantId);
+      this.persistWarehouseMap(data.tenantId);
+      this.persistTenant(data.tenantId);
+      return {
+        ok: false,
+        error: syncRes.error || 'No se pudo emitir la comanda en el servidor',
+      };
+    }
 
     // Payload de ticket para impresión térmica y lector QR
     const ticketQrPayload = JSON.stringify({
@@ -1175,11 +1336,16 @@ export class PrefacturaService {
   }
 
   /**
-   * Registra el cobro completo en caja central, pasando la orden a 'PAGADA'
-   * y liberando el delta de stockReserved correspondiente.
+   * Registra el cobro completo en caja central, pasando la orden a 'FACTURADA',
+   * descontando stock_actual, liberando stock_reservado y registrando SALIDA_VENTA_POS.
    */
   public async registrarCobroEnCaja(
-    input: CobrarPrefacturaInput
+    input: CobrarPrefacturaInput,
+    options?: {
+      skipStockActualDeduction?: boolean;
+      skipKardexAndMovement?: boolean;
+      facturaIdOverride?: string;
+    }
   ): Promise<ResultadoTransicionPrefactura> {
     const validacion = validarCobroCaja(input);
     if (!validacion.success || !validacion.data) {
@@ -1194,7 +1360,7 @@ export class PrefacturaService {
       return { ok: false, error: 'Preventa no encontrada en este tenant' };
     }
 
-    if (pref.estado === 'PAGADA' || pref.estado === 'DESPACHADA') {
+    if (pref.estado === 'PAGADA' || pref.estado === 'FACTURADA' || pref.estado === 'DESPACHADA') {
       return { ok: false, error: 'Esta preventa ya fue pagada con anterioridad' };
     }
 
@@ -1204,12 +1370,135 @@ export class PrefacturaService {
 
     this.consecutivoCount += 1;
     this.persistSeq(input.tenantId);
-    const facturaId = `FAC-${new Date().getFullYear()}-${String(this.consecutivoCount).padStart(6, '0')}`;
+    const facturaId =
+      options?.facturaIdOverride ||
+      `FAC-${new Date().getFullYear()}-${String(this.consecutivoCount).padStart(6, '0')}`;
     const nowIso = new Date().toISOString();
+
+    const whState = getWarehouseStateSafe();
+    const bodegas = whState?.bodegas || [];
+    const bodegaTarget =
+      input.bodegaId ||
+      this.reservedWarehouseByPrefId.get(pref.id) ||
+      pref.bodegaId ||
+      whState?.getPrimaryBodega?.() ||
+      'Bodega Principal';
+    const resolvedWh = resolveWarehouseKey(bodegaTarget, bodegas);
+
+    // Transición atómica de stock_actual y stock_reservado vía applySurgicalStockUpdate
+    const invState = useInventoryStore.getState();
+    const products = invState.products || [];
+    const currentStock = invState.stock || {};
+    const currentReserved = invState.stockReserved || {};
+    const { matchedKey: stockMatchedKey, bucket: stockBucket } = resolveWarehouseStockBucket(
+      currentStock,
+      resolvedWh.canonicalKey,
+      bodegas
+    );
+    const { bucket: reservedBucket } = resolveWarehouseStockBucket(
+      currentReserved,
+      resolvedWh.canonicalKey,
+      bodegas
+    );
+    const hasStockMap = Object.keys(currentStock).length > 0;
+    const shouldReleaseHold = !this.releasedHoldIds.has(pref.id) && pref.hardHoldActivo;
+
+    const surgicalDeltas: SurgicalStockDelta[] = [];
+    const broadcastSkus: Array<{ sku: string; matchedKey: string }> = [];
+    const pendingMovements: Array<{
+      productoId: string;
+      skuKey: string;
+      nombre: string;
+      qty: number;
+      costoUnit: number;
+      loteId?: string;
+    }> = [];
+
+    for (const item of pref.items || []) {
+      const skuCandidate = item.sku || item.productoId;
+      const matchedProduct = products.find(
+        (p) => p.sku === skuCandidate || p.id === item.productoId || p.id === skuCandidate
+      );
+      if (matchedProduct && matchedProduct.control_inventario === false) continue;
+
+      const skuKey = matchedProduct?.sku || skuCandidate;
+      const qty = computeRequestedItemQty(item);
+      if (qty <= 0) continue;
+
+      const effectiveStockKey = Object.prototype.hasOwnProperty.call(stockBucket, skuKey)
+        ? skuKey
+        : Object.prototype.hasOwnProperty.call(stockBucket, item.productoId)
+        ? item.productoId
+        : skuKey;
+      const effectiveResKey = Object.prototype.hasOwnProperty.call(reservedBucket, skuKey)
+        ? skuKey
+        : Object.prototype.hasOwnProperty.call(reservedBucket, item.productoId)
+        ? item.productoId
+        : skuKey;
+
+      let deltaReserved: number | undefined;
+      if (shouldReleaseHold && Object.keys(currentReserved).length > 0) {
+        const currentlyReserved = getWarehouseStockQuantity(
+          currentReserved,
+          effectiveResKey,
+          resolvedWh.canonicalKey,
+          bodegas
+        );
+        if (currentlyReserved > 0) {
+          deltaReserved = -Math.min(currentlyReserved, qty);
+        }
+      }
+
+      let deltaActual: number | undefined;
+      if (!options?.skipStockActualDeduction && hasStockMap) {
+        const hasStockRecord =
+          Object.prototype.hasOwnProperty.call(stockBucket, skuKey) ||
+          Object.prototype.hasOwnProperty.call(stockBucket, item.productoId);
+        if (matchedProduct || hasStockRecord) {
+          deltaActual = -qty;
+          broadcastSkus.push({ sku: effectiveStockKey, matchedKey: stockMatchedKey });
+        }
+      }
+
+      if (deltaActual !== undefined || deltaReserved !== undefined) {
+        surgicalDeltas.push({
+          sku: effectiveStockKey,
+          productoId: item.productoId,
+          bodegaKey: resolvedWh.canonicalKey,
+          ...(deltaActual !== undefined ? { deltaActual } : {}),
+          ...(deltaReserved !== undefined ? { deltaReserved } : {}),
+        });
+      }
+
+      if (!options?.skipKardexAndMovement) {
+        pendingMovements.push({
+          productoId: item.productoId,
+          skuKey,
+          nombre: item.nombre,
+          qty,
+          costoUnit: Number(matchedProduct?.precio_compra ?? 0) || 0,
+          loteId: item.loteId,
+        });
+      }
+    }
+
+    if (surgicalDeltas.length > 0) {
+      invState.applySurgicalStockUpdate(surgicalDeltas);
+    }
+
+    const prevReservedWh = this.reservedWarehouseByPrefId.get(pref.id);
+    const prevWasReleased = this.releasedHoldIds.has(pref.id);
+    const prevWasApplied = this.appliedHoldPrefIds.has(pref.id);
+
+    this.releasedHoldIds.add(pref.id);
+    this.appliedHoldPrefIds.delete(pref.id);
+    this.reservedWarehouseByPrefId.delete(pref.id);
+    this.persistWarehouseMap(pref.tenantId);
 
     const updated: Prefactura = {
       ...pref,
-      estado: 'PAGADA',
+      estado: 'FACTURADA',
+      bodegaId: pref.bodegaId || resolvedWh.bodegaId,
       facturaId,
       cajeroId: input.cajeroId,
       pagadoAt: nowIso,
@@ -1222,9 +1511,75 @@ export class PrefacturaService {
       ...(input.cambioEntregado !== undefined ? { cambioEntregado: input.cambioEntregado } : {}),
     };
 
-    this.releaseHardHold(updated);
     this.putPrefactura(updated);
-    await this.syncStateToSupabase(updated);
+    const syncRes = await this.syncStateToSupabase(updated);
+    if (!syncRes.ok && syncRes.rejectedByRpc) {
+      if (surgicalDeltas.length > 0) {
+        const rollbackDeltas: SurgicalStockDelta[] = surgicalDeltas.map((d) => ({
+          sku: d.sku,
+          productoId: d.productoId,
+          bodegaKey: d.bodegaKey,
+          ...(d.deltaActual !== undefined ? { deltaActual: -d.deltaActual } : {}),
+          ...(d.deltaReserved !== undefined ? { deltaReserved: -d.deltaReserved } : {}),
+        }));
+        invState.applySurgicalStockUpdate(rollbackDeltas);
+      }
+      if (!prevWasReleased) this.releasedHoldIds.delete(pref.id);
+      if (prevWasApplied) this.appliedHoldPrefIds.add(pref.id);
+      if (prevReservedWh) this.reservedWarehouseByPrefId.set(pref.id, prevReservedWh);
+      this.persistWarehouseMap(pref.tenantId);
+      this.putPrefactura(pref);
+      return {
+        ok: false,
+        error: syncRes.error || 'No se pudo cobrar la comanda en el servidor',
+      };
+    }
+
+    if (broadcastSkus.length > 0) {
+      const latestStock = useInventoryStore.getState().stock;
+      for (const b of broadcastSkus) {
+        broadcastL1StockMutation(b.sku, b.matchedKey, latestStock[b.matchedKey]?.[b.sku] ?? 0);
+      }
+    }
+
+    for (const pm of pendingMovements) {
+      useMovementStore.getState().addMovimiento({
+        id:
+          typeof crypto !== 'undefined' && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `mov-pos-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        tenantId: input.tenantId,
+        timestamp: nowIso,
+        tipo: 'SALIDA_VENTA_POS',
+        sku: pm.skuKey,
+        nombreProducto: pm.nombre,
+        bodegaOrigen: resolvedWh.bodegaUuid,
+        cantidad: pm.qty,
+        lote: pm.loteId || 'VENTA',
+        referenciaId: facturaId,
+        referenciaTipo: 'POS_VENTA',
+        actor: input.cajeroId,
+        notas: `Salida venta POS comanda ${pref.codigoPreventa}`,
+      });
+
+      registrarMovimientoKardex({
+        tenantId: input.tenantId,
+        fecha: nowIso,
+        producto_id: pm.productoId,
+        sku: pm.skuKey,
+        nombre_producto: pm.nombre,
+        tipo_movimiento: 'SALIDA_VENTA_POS',
+        cantidad_kg: pm.qty,
+        costo_unitario: pm.costoUnit,
+        costo_total: Math.round(pm.qty * pm.costoUnit),
+        documento_referencia: facturaId,
+        usuario_responsable: input.cajeroId,
+        bodega_id: resolvedWh.bodegaId,
+        bodega_nombre: resolvedWh.bodegaNombre,
+        lote_id: pm.loteId,
+        notas: `Salida venta POS comanda ${pref.codigoPreventa}`,
+      });
+    }
 
     return { ok: true, prefactura: updated };
   }
@@ -1248,10 +1603,10 @@ export class PrefacturaService {
       return { ok: false, error: 'Preventa no encontrada en este tenant' };
     }
 
-    if (pref.estado !== 'PAGADA') {
+    if (pref.estado !== 'PAGADA' && pref.estado !== 'FACTURADA') {
       return {
         ok: false,
-        error: `La preventa debe estar PAGADA antes de despachar. Estado actual: ${pref.estado}`,
+        error: `La preventa debe estar PAGADA o FACTURADA antes de despachar. Estado actual: ${pref.estado}`,
       };
     }
 
@@ -1267,7 +1622,14 @@ export class PrefacturaService {
 
     this.releaseHardHold(updated);
     this.putPrefactura(updated);
-    await this.syncStateToSupabase(updated);
+    const syncRes = await this.syncStateToSupabase(updated);
+    if (!syncRes.ok && syncRes.rejectedByRpc) {
+      this.putPrefactura(pref);
+      return {
+        ok: false,
+        error: syncRes.error || 'No se pudo despachar la comanda en el servidor',
+      };
+    }
 
     return { ok: true, prefactura: updated };
   }
@@ -1289,10 +1651,19 @@ export class PrefacturaService {
       return { ok: false, error: 'Preventa no encontrada' };
     }
 
-    if (pref.estado === 'DESPACHADA') {
-      return { ok: false, error: 'No se puede cancelar una preventa ya despachada' };
+    if (pref.estado === 'ANULADA') {
+      return { ok: false, error: 'La preventa ya fue anulada con anterioridad' };
     }
 
+    if (
+      pref.estado === 'DESPACHADA' ||
+      pref.estado === 'FACTURADA' ||
+      pref.estado === 'PAGADA'
+    ) {
+      return { ok: false, error: 'No se puede cancelar una preventa ya facturada o despachada' };
+    }
+
+    const prevReservedWh = this.reservedWarehouseByPrefId.get(pref.id);
     const updated: Prefactura = {
       ...pref,
       estado: 'ANULADA',
@@ -1303,7 +1674,21 @@ export class PrefacturaService {
 
     this.releaseHardHold(updated);
     this.putPrefactura(updated);
-    await this.syncStateToSupabase(updated);
+    const syncRes = await this.syncStateToSupabase(updated);
+    if (!syncRes.ok && syncRes.rejectedByRpc) {
+      if (prevReservedWh) {
+        this.reservedWarehouseByPrefId.set(pref.id, prevReservedWh);
+      }
+      this.releasedHoldIds.delete(pref.id);
+      this.putPrefactura(pref);
+      if (pref.hardHoldActivo) {
+        this.rehydrateStockReservedForTenant(pref.tenantId);
+      }
+      return {
+        ok: false,
+        error: syncRes.error || 'No se pudo anular la comanda en el servidor',
+      };
+    }
 
     return { ok: true, prefactura: updated };
   }

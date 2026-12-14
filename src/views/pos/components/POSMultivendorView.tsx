@@ -19,7 +19,9 @@ import {
   focusPosSearchInput,
 } from '../../../services/productSearchService';
 import { useInventoryStore } from '../../../store/useInventoryStore';
-import { getWarehouseStockQuantity } from '../../../utils/warehouseKeyResolver';
+import { useWarehouseStore } from '../../../store/useWarehouseStore';
+import { getNetAvailableStock } from '../../../services/stockAvailabilityService';
+import { resolveWarehouseKey, resolveWarehouseStockBucket } from '../../../utils/warehouseKeyResolver';
 
 /**
  * Función canónica para determinar si un producto es pesable (Balanza / KG)
@@ -65,6 +67,7 @@ export interface POSMultivendorViewProps {
   selectedVendorId: string;
   onSelectVendor: (id: string) => void;
   vendedores: VendorOption[];
+  pendingCountBySellerId?: Record<string, number>;
   cliente?: any;
   onOpenClientModal: () => void;
   comandasPendientesCount?: number;
@@ -109,6 +112,7 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
   selectedVendorId,
   onSelectVendor,
   vendedores,
+  pendingCountBySellerId,
   cliente,
   onOpenClientModal,
   comandasPendientesCount = 0,
@@ -134,19 +138,204 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
   const [isSupervisorModalOpen, setIsSupervisorModalOpen] = useState(false);
   const internalSearchRef = useRef<HTMLInputElement>(null);
   const activeSearchRef = searchInputRef || internalSearchRef;
+  const storeStock = useInventoryStore((s) => s.stock);
   const stockReserved = useInventoryStore((s) => s.stockReserved);
+  const stockMutationBatch = useInventoryStore((s) => s.stockMutationBatch);
+  const lastUpdatedSkus = useInventoryStore((s) => s.lastUpdatedSkus);
+  const rawBodegas = useWarehouseStore((s) => s?.bodegas);
+  const bodegas = Array.isArray(rawBodegas) ? rawBodegas : [];
+  const activaId = useWarehouseStore((s) => s?.activaId);
+  const getPrimaryBodega = useWarehouseStore((s) => s?.getPrimaryBodega);
+
+  const activeWarehouseDescriptor = useMemo(
+    () =>
+      activaId ||
+      (typeof getPrimaryBodega === 'function' ? getPrimaryBodega() : undefined) ||
+      'Bodega Principal',
+    [activaId, getPrimaryBodega]
+  );
+  const resolvedActiveWarehouse = useMemo(
+    () => resolveWarehouseKey(activeWarehouseDescriptor, bodegas),
+    [activeWarehouseDescriptor, bodegas]
+  );
+
+  const productLookupByKey = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      if (!p) continue;
+      if (p.id) map.set(p.id, p);
+      if (p.sku) map.set(p.sku, p);
+    }
+    return map;
+  }, [products]);
+
+  const netStockCacheRef = useRef<{
+    map: Record<string, number>;
+    productsRef: Product[];
+    stockMapRef: Record<string, number>;
+    whKey: string;
+    batch: number;
+    storeStockRef: Record<string, Record<string, number>>;
+    reservedRef: Record<string, Record<string, number>>;
+  } | null>(null);
 
   const netStockMap = useMemo(() => {
-    if (!stockReserved || Object.keys(stockReserved).length === 0) {
-      return stockMap;
+    const hasAnyStoreStock = Boolean(storeStock && Object.keys(storeStock).length > 0);
+
+    const computeNetForProduct = (prod: Product): number => {
+      if (prod.control_inventario === false || (prod as any).controlInventario === false) {
+        return Infinity;
+      }
+      // Si el store de inventario tiene stock cargado, respetar estrictamente la bodega activa
+      // (los SKUs ausentes en esta bodega deben resolver a 0 / Agotado sin filtrar de otras bodegas).
+      const stockSource = hasAnyStoreStock
+        ? storeStock
+        : { [resolvedActiveWarehouse.canonicalKey]: stockMap || {} };
+
+      return getNetAvailableStock(
+        stockSource,
+        stockReserved,
+        prod,
+        activeWarehouseDescriptor,
+        bodegas
+      );
+    };
+
+    const computeNetForRawKey = (key: string): number => {
+      const matched = productLookupByKey.get(key);
+      if (matched) return computeNetForProduct(matched);
+      const stockSource = hasAnyStoreStock
+        ? storeStock
+        : { [resolvedActiveWarehouse.canonicalKey]: stockMap || {} };
+      return getNetAvailableStock(
+        stockSource,
+        stockReserved,
+        key,
+        activeWarehouseDescriptor,
+        bodegas
+      );
+    };
+
+    const prev = netStockCacheRef.current;
+    const canSurgicalPatch =
+      prev !== null &&
+      prev.productsRef === products &&
+      prev.whKey === resolvedActiveWarehouse.canonicalKey &&
+      stockMutationBatch === prev.batch + 1 &&
+      Array.isArray(lastUpdatedSkus) &&
+      lastUpdatedSkus.length > 0;
+
+    if (canSurgicalPatch && prev) {
+      const next = { ...prev.map };
+      for (let i = 0; i < lastUpdatedSkus.length; i++) {
+        const key = lastUpdatedSkus[i];
+        if (!key) continue;
+        const prod = productLookupByKey.get(key);
+        if (prod) {
+          const val = computeNetForProduct(prod);
+          if (prod.id) next[prod.id] = val;
+          if (prod.sku) next[prod.sku] = val;
+        } else {
+          next[key] = computeNetForRawKey(key);
+        }
+      }
+      netStockCacheRef.current = {
+        map: next,
+        productsRef: products,
+        stockMapRef: stockMap,
+        whKey: resolvedActiveWarehouse.canonicalKey,
+        batch: stockMutationBatch,
+        storeStockRef: storeStock,
+        reservedRef: stockReserved,
+      };
+      return next;
     }
+
+    const canReservedOnlyPatch =
+      prev !== null &&
+      prev.productsRef === products &&
+      prev.stockMapRef === stockMap &&
+      prev.storeStockRef === storeStock &&
+      prev.whKey === resolvedActiveWarehouse.canonicalKey &&
+      prev.reservedRef !== stockReserved;
+
+    if (canReservedOnlyPatch && prev) {
+      const next = { ...prev.map };
+      const { bucket: prevResBucket } = resolveWarehouseStockBucket(
+        prev.reservedRef,
+        activeWarehouseDescriptor,
+        bodegas
+      );
+      const { bucket: currResBucket } = resolveWarehouseStockBucket(
+        stockReserved,
+        activeWarehouseDescriptor,
+        bodegas
+      );
+      const affectedKeys = new Set<string>([
+        ...Object.keys(prevResBucket || {}),
+        ...Object.keys(currResBucket || {}),
+      ]);
+      for (const key of affectedKeys) {
+        const prod = productLookupByKey.get(key);
+        if (prod) {
+          const val = computeNetForProduct(prod);
+          if (prod.id) next[prod.id] = val;
+          if (prod.sku) next[prod.sku] = val;
+        } else {
+          next[key] = computeNetForRawKey(key);
+        }
+      }
+      netStockCacheRef.current = {
+        map: next,
+        productsRef: products,
+        stockMapRef: stockMap,
+        whKey: resolvedActiveWarehouse.canonicalKey,
+        batch: stockMutationBatch,
+        storeStockRef: storeStock,
+        reservedRef: stockReserved,
+      };
+      return next;
+    }
+
     const next: Record<string, number> = {};
-    for (const [key, physical] of Object.entries(stockMap || {})) {
-      const reserved = getWarehouseStockQuantity(stockReserved, key, 'Bodega Principal');
-      next[key] = Math.max(0, Number(physical || 0) - reserved);
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      if (!p) continue;
+      const val = computeNetForProduct(p);
+      if (p.id) next[p.id] = val;
+      if (p.sku) next[p.sku] = val;
     }
+    if (stockMap) {
+      for (const key of Object.keys(stockMap)) {
+        if (!Object.prototype.hasOwnProperty.call(next, key)) {
+          next[key] = computeNetForRawKey(key);
+        }
+      }
+    }
+
+    netStockCacheRef.current = {
+      map: next,
+      productsRef: products,
+      stockMapRef: stockMap,
+      whKey: resolvedActiveWarehouse.canonicalKey,
+      batch: stockMutationBatch,
+      storeStockRef: storeStock,
+      reservedRef: stockReserved,
+    };
     return next;
-  }, [stockMap, stockReserved]);
+  }, [
+    products,
+    stockMap,
+    storeStock,
+    stockReserved,
+    stockMutationBatch,
+    lastUpdatedSkus,
+    activeWarehouseDescriptor,
+    resolvedActiveWarehouse.canonicalKey,
+    bodegas,
+    productLookupByKey,
+  ]);
 
   const productSearchIndex = useMemo(() => buildProductSearchIndex(products), [products]);
   const autocompleteSuggestions = useMemo(
@@ -207,6 +396,8 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
     if (cartItems.length > 0 && !isSubmitting) {
       if (onCobrarCaja) {
         onCobrarCaja();
+      } else if (propsOnSaveDraft) {
+        propsOnSaveDraft();
       } else {
         onEmitirComanda();
       }
@@ -230,14 +421,15 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
         }
       },
       onToggleView: handleToggleViewAction,
+      onF9: handleToggleViewAction,
       onCtrlK: handleToggleViewAction,
       onOpenCustomerSelector: () => {
         onOpenClientModal();
       },
       onSaveDraft: handleSaveDraftAction,
-      onF2: handleSaveDraftAction,
+      onF6: handleSaveDraftAction,
       onCheckout: handleCheckoutAction,
-      onF9: handleCheckoutAction,
+      onF2: handleCheckoutAction,
       onEscape: () => {
         // Prioridad 1: Cerrar modal de balanza si está abierto
         if (scaleModalProduct) {
@@ -264,7 +456,7 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
     {
       isEnabled: isKeyboardShortcutsEnabled,
       isModalOpen: Boolean(scaleModalProduct || isSupervisorModalOpen),
-      customerSelectorKey: 'F6',
+      customerSelectorKey: 'F3',
     }
   );
 
@@ -327,6 +519,7 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
         vendedores={vendedores}
         selectedVendorId={selectedVendorId}
         onSelectVendor={onSelectVendor}
+        pendingCountBySellerId={pendingCountBySellerId}
         barcodeInput={barcodeInput}
         onBarcodeChange={setBarcodeInput}
         onBarcodeSubmit={handleBarcodeSubmit}

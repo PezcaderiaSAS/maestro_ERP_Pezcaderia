@@ -273,7 +273,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
           prefacturaId,
           cajeroId
         );
-      } else if (nuevoEstado === 'PAGADA' || nuevoEstado === 'DESPACHADA') {
+      } else if (nuevoEstado === 'PAGADA' || nuevoEstado === 'FACTURADA' || nuevoEstado === 'DESPACHADA') {
         const pref = prefacturaService.obtenerPrefacturaPorCodigoOId(tenantId, prefacturaId);
         if (!pref) {
           set({ error: 'Preventa no encontrada en este tenant' });
@@ -283,8 +283,8 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
           set({ error: 'No se puede cobrar una preventa anulada' });
           return false;
         }
-        if (pref.estado === 'PAGADA' || pref.estado === 'DESPACHADA') {
-          if (nuevoEstado === 'DESPACHADA' && pref.estado === 'PAGADA') {
+        if (pref.estado === 'PAGADA' || pref.estado === 'FACTURADA' || pref.estado === 'DESPACHADA') {
+          if (nuevoEstado === 'DESPACHADA' && (pref.estado === 'PAGADA' || pref.estado === 'FACTURADA')) {
             res = await prefacturaService.registrarDespacho({
               prefacturaId: pref.id,
               tenantId,
@@ -340,7 +340,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
         // Difundir evento de actualización en tiempo real a todos los puestos
         const updated = res.prefactura;
         if (updated) {
-          if (updated.estado === 'PAGADA' || updated.estado === 'DESPACHADA') {
+          if (updated.estado === 'PAGADA' || updated.estado === 'FACTURADA' || updated.estado === 'DESPACHADA') {
             await useOutboxSyncStore.getState().reconciliarPreventaPagada(updated.id, {
               cajeroId: updated.cajeroId,
             });
@@ -424,7 +424,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
         set({ error: 'No se puede cobrar una preventa anulada', isLoading: false });
         return false;
       }
-      if (pref.estado === 'PAGADA' || pref.estado === 'DESPACHADA') {
+      if (pref.estado === 'PAGADA' || pref.estado === 'FACTURADA' || pref.estado === 'DESPACHADA') {
         set({ error: 'Esta preventa ya fue pagada con anterioridad', isLoading: false });
         return false;
       }
@@ -509,7 +509,7 @@ export const useCashierKanbanStore = create<CashierKanbanState>()(
             terminalId: updated.terminalId,
             cajeroId: updated.cajeroId,
             cajeroNombre: updated.cajeroNombre,
-            estado: 'PAGADA',
+            estado: updated.estado || 'FACTURADA',
             total: updated.total,
             itemsCount: updated.items.length,
             timestamp: updated.updatedAt,

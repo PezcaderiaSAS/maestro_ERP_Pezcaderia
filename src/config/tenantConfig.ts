@@ -15,6 +15,7 @@ export interface TenantFeatureConfig {
   hasFishingModules: boolean;
   hasPescadoCashFilter: boolean;
   cashRegisterMode?: CashRegisterMode;
+  blockCashOverdraft?: boolean;
   hiddenNavKeys: string[];
   labels: {
     stockBufferNotice: string;

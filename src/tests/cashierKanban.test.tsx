@@ -165,7 +165,7 @@ describe('TASK-037-05: CashierKanbanView - Tablero Premium de Caja Única y Reca
     // La preventa debe transicionar a 'Pagado / Para Despacho'
     await waitFor(() => {
       const prefActualizada = prefacturaService.buscarPorCodigo(tenantId, prefId);
-      expect(prefActualizada?.estado).toBe('PAGADA');
+      expect(prefActualizada?.estado).toBe('FACTURADA');
       expect(prefActualizada?.facturaId).toBeDefined();
     });
   });
@@ -214,7 +214,7 @@ describe('TASK-037-05: CashierKanbanView - Tablero Premium de Caja Única y Reca
 
     await waitFor(() => {
       const prefActualizada = prefacturaService.buscarPorCodigo(tenantId, prefId);
-      expect(prefActualizada?.estado).toBe('PAGADA');
+      expect(prefActualizada?.estado).toBe('FACTURADA');
       expect(prefActualizada?.metodoPago).toBe('EFECTIVO');
       expect(prefActualizada?.efectivoRecibido).toBe(200000);
       expect(prefActualizada?.cambioEntregado).toBe(20000);
@@ -264,7 +264,7 @@ describe('TASK-037-05: CashierKanbanView - Tablero Premium de Caja Única y Reca
 
     await waitFor(() => {
       const prefActualizada = prefacturaService.buscarPorCodigo(tenantId, prefId);
-      expect(prefActualizada?.estado).toBe('PAGADA');
+      expect(prefActualizada?.estado).toBe('FACTURADA');
       expect(prefActualizada?.metodoPago).toBe('CREDITO');
       expect(prefActualizada?.plazoDias).toBe(45);
       expect(prefActualizada?.fechaLimite).toBeDefined();

@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { POSMultivendorLightHeader } from '../views/pos/components/POSMultivendorLightHeader';
 
 describe('POSMultivendorLightHeader Responsive Layout (TDD)', () => {
@@ -30,7 +30,11 @@ describe('POSMultivendorLightHeader Responsive Layout (TDD)', () => {
       />
     );
 
-    // Los 4 asesores deben existir en el DOM
+    // Expandir acordeón de vendedores para verificar los 4 asesores en el DOM
+    const accordionTrigger = screen.getByTestId('seller-accordion-trigger');
+    expect(accordionTrigger).toBeInTheDocument();
+    fireEvent.click(accordionTrigger);
+
     expect(screen.getByTestId('btn-vendedor-v1')).toBeInTheDocument();
     expect(screen.getByTestId('btn-vendedor-v2')).toBeInTheDocument();
     expect(screen.getByTestId('btn-vendedor-v3')).toBeInTheDocument();

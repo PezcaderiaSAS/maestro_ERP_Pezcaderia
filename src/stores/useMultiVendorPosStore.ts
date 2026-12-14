@@ -43,16 +43,22 @@ export interface TotalesCartResultado {
   totalFinal: number;
 }
 
+export interface SellerCartSnapshot {
+  cartItems: ItemPrefacturaInput[];
+  descuentoGlobal: DescuentoGlobalConfig | null;
+}
+
 interface MultiVendorPosState {
   terminalId: string;
   vendedorActivo: VendedorSesion | null;
   turnoCentralEstado: 'ABIERTO' | 'CERRADO' | 'SIN_TURNO';
   turnoCentralId: string | null;
 
-  // Estado del Carrito de Preventa
+  // Estado del Carrito de Preventa (activo + mapa independiente por vendedor)
   cartItems: ItemPrefacturaInput[];
   maxDescuentoVendedorPct: number;
   descuentoGlobal: DescuentoGlobalConfig | null;
+  cartsBySellerId: Record<string, SellerCartSnapshot>;
 
   // Acciones de Terminal y Vendedor
   setTerminalId: (id: string) => void;
@@ -150,6 +156,7 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
     cartItems: [],
     maxDescuentoVendedorPct: LIMITE_DESCUENTO_DEFAULT_PCT,
     descuentoGlobal: null,
+    cartsBySellerId: {},
 
     setTerminalId: (id: string) => {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -159,7 +166,45 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
     },
 
     setVendedorActivo: (vendedor: VendedorSesion | null) => {
-      set({ vendedorActivo: vendedor });
+      const { vendedorActivo, cartItems, descuentoGlobal, cartsBySellerId } = get();
+      const nextCartsBySellerId: Record<string, SellerCartSnapshot> = { ...cartsBySellerId };
+
+      if (vendedorActivo?.id) {
+        nextCartsBySellerId[vendedorActivo.id] = {
+          cartItems,
+          descuentoGlobal,
+        };
+      }
+
+      if (!vendedor) {
+        set({
+          vendedorActivo: null,
+          cartItems: [],
+          descuentoGlobal: null,
+          cartsBySellerId: nextCartsBySellerId,
+        });
+        return;
+      }
+
+      if (vendedor.id === vendedorActivo?.id) {
+        set({
+          vendedorActivo: vendedor,
+          cartsBySellerId: nextCartsBySellerId,
+        });
+        return;
+      }
+
+      const restored = nextCartsBySellerId[vendedor.id] || {
+        cartItems: [],
+        descuentoGlobal: null,
+      };
+
+      set({
+        vendedorActivo: vendedor,
+        cartItems: restored.cartItems,
+        descuentoGlobal: restored.descuentoGlobal,
+        cartsBySellerId: nextCartsBySellerId,
+      });
     },
 
     setTurnoCentralEstado: (
@@ -170,7 +215,19 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
     },
 
     clearVendedor: () => {
-      set({ vendedorActivo: null });
+      const { vendedorActivo, cartItems, descuentoGlobal, cartsBySellerId } = get();
+      const nextCartsBySellerId = vendedorActivo?.id
+        ? {
+            ...cartsBySellerId,
+            [vendedorActivo.id]: { cartItems, descuentoGlobal },
+          }
+        : cartsBySellerId;
+      set({
+        vendedorActivo: null,
+        cartItems: [],
+        descuentoGlobal: null,
+        cartsBySellerId: nextCartsBySellerId,
+      });
     },
 
     /**
@@ -197,36 +254,62 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
         console.warn(`[MultiVendorPosStore] Bloqueo preventivo: Imposible agregar producto ${item.productoId} con precio <= $0`);
         return;
       }
-      const { cartItems } = get();
+      const { cartItems, descuentoGlobal, vendedorActivo, cartsBySellerId } = get();
       const index = cartItems.findIndex((it) => it.productoId === item.productoId);
 
+      let nextCartItems: ItemPrefacturaInput[];
       if (index >= 0) {
-        const nuevos = [...cartItems];
-        nuevos[index] = {
-          ...nuevos[index],
-          cantidad: nuevos[index].cantidad + item.cantidad,
+        nextCartItems = [...cartItems];
+        nextCartItems[index] = {
+          ...nextCartItems[index],
+          cantidad: nextCartItems[index].cantidad + item.cantidad,
         };
-        set({ cartItems: nuevos });
       } else {
-        set({ cartItems: [...cartItems, { ...item, descuentoPct: item.descuentoPct || 0 }] });
+        nextCartItems = [...cartItems, { ...item, descuentoPct: item.descuentoPct || 0 }];
       }
+
+      set({
+        cartItems: nextCartItems,
+        cartsBySellerId: vendedorActivo?.id
+          ? {
+              ...cartsBySellerId,
+              [vendedorActivo.id]: { cartItems: nextCartItems, descuentoGlobal },
+            }
+          : cartsBySellerId,
+      });
     },
 
     eliminarItem: (productoId: string) => {
-      const { cartItems } = get();
-      set({ cartItems: cartItems.filter((it) => it.productoId !== productoId) });
+      const { cartItems, descuentoGlobal, vendedorActivo, cartsBySellerId } = get();
+      const nextCartItems = cartItems.filter((it) => it.productoId !== productoId);
+      set({
+        cartItems: nextCartItems,
+        cartsBySellerId: vendedorActivo?.id
+          ? {
+              ...cartsBySellerId,
+              [vendedorActivo.id]: { cartItems: nextCartItems, descuentoGlobal },
+            }
+          : cartsBySellerId,
+      });
     },
 
     actualizarCantidadItem: (productoId: string, cantidad: number) => {
-      const { cartItems } = get();
+      const { cartItems, descuentoGlobal, vendedorActivo, cartsBySellerId } = get();
       if (cantidad <= 0) {
         get().eliminarItem(productoId);
         return;
       }
+      const nextCartItems = cartItems.map((it) =>
+        it.productoId === productoId ? { ...it, cantidad } : it
+      );
       set({
-        cartItems: cartItems.map((it) =>
-          it.productoId === productoId ? { ...it, cantidad } : it
-        ),
+        cartItems: nextCartItems,
+        cartsBySellerId: vendedorActivo?.id
+          ? {
+              ...cartsBySellerId,
+              [vendedorActivo.id]: { cartItems: nextCartItems, descuentoGlobal },
+            }
+          : cartsBySellerId,
       });
     },
 
@@ -269,17 +352,26 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
         };
       }
 
+      const nextCartItems = cartItems.map((it) =>
+        it.productoId === productoId
+          ? {
+              ...it,
+              descuentoPct,
+              supervisorPinAutorizado: Boolean(supervisorPinAutorizado),
+              supervisorId,
+            }
+          : it
+      );
+      const { descuentoGlobal, vendedorActivo, cartsBySellerId } = get();
+
       set({
-        cartItems: cartItems.map((it) =>
-          it.productoId === productoId
-            ? {
-                ...it,
-                descuentoPct,
-                supervisorPinAutorizado: Boolean(supervisorPinAutorizado),
-                supervisorId,
-              }
-            : it
-        ),
+        cartItems: nextCartItems,
+        cartsBySellerId: vendedorActivo?.id
+          ? {
+              ...cartsBySellerId,
+              [vendedorActivo.id]: { cartItems: nextCartItems, descuentoGlobal },
+            }
+          : cartsBySellerId,
       });
 
       return {
@@ -296,11 +388,20 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
     ) => {
       const cleanValor = Math.max(0, Number(valor) || 0);
       if (cleanValor <= 0) {
-        set({ descuentoGlobal: null });
+        const { cartItems, vendedorActivo, cartsBySellerId } = get();
+        set({
+          descuentoGlobal: null,
+          cartsBySellerId: vendedorActivo?.id
+            ? {
+                ...cartsBySellerId,
+                [vendedorActivo.id]: { cartItems, descuentoGlobal: null },
+              }
+            : cartsBySellerId,
+        });
         return { ok: true, requiereSupervisor: false };
       }
 
-      const { cartItems, maxDescuentoVendedorPct } = get();
+      const { cartItems, maxDescuentoVendedorPct, vendedorActivo, cartsBySellerId } = get();
       const subtotalNetoLineas = cartItems.reduce((acc, it) => {
         const desc = it.descuentoPct || 0;
         const precioFinal = Math.round(it.precioLista * (1 - desc / 100));
@@ -320,15 +421,22 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
       }
 
       const requiereSupervisor = pctEquivalente > maxDescuentoVendedorPct;
+      const nextDescuentoGlobal: DescuentoGlobalConfig = {
+        tipo,
+        valor: cleanValor,
+        montoCalculado,
+        supervisorPinAutorizado: Boolean(supervisorPinAutorizado),
+        supervisorId,
+      };
 
       set({
-        descuentoGlobal: {
-          tipo,
-          valor: cleanValor,
-          montoCalculado,
-          supervisorPinAutorizado: Boolean(supervisorPinAutorizado),
-          supervisorId,
-        },
+        descuentoGlobal: nextDescuentoGlobal,
+        cartsBySellerId: vendedorActivo?.id
+          ? {
+              ...cartsBySellerId,
+              [vendedorActivo.id]: { cartItems, descuentoGlobal: nextDescuentoGlobal },
+            }
+          : cartsBySellerId,
       });
 
       return {
@@ -338,7 +446,16 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
     },
 
     limpiarDescuentoGlobal: () => {
-      set({ descuentoGlobal: null });
+      const { cartItems, vendedorActivo, cartsBySellerId } = get();
+      set({
+        descuentoGlobal: null,
+        cartsBySellerId: vendedorActivo?.id
+          ? {
+              ...cartsBySellerId,
+              [vendedorActivo.id]: { cartItems, descuentoGlobal: null },
+            }
+          : cartsBySellerId,
+      });
     },
 
     obtenerTotalesCart: (): TotalesCartResultado => {
@@ -396,7 +513,18 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
     },
 
     limpiarCart: () => {
-      set({ cartItems: [], descuentoGlobal: null });
+      const { vendedorActivo, cartsBySellerId } = get();
+      const nextCartsBySellerId = vendedorActivo?.id
+        ? {
+            ...cartsBySellerId,
+            [vendedorActivo.id]: { cartItems: [], descuentoGlobal: null },
+          }
+        : cartsBySellerId;
+      set({
+        cartItems: [],
+        descuentoGlobal: null,
+        cartsBySellerId: nextCartsBySellerId,
+      });
     },
 
     reset: () => {
@@ -404,6 +532,7 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
         terminalId: getInitialTerminal(),
         cartItems: [],
         descuentoGlobal: null,
+        cartsBySellerId: {},
         vendedorActivo: null,
         turnoCentralId: null,
       });
@@ -465,8 +594,19 @@ export const useMultiVendorPosStore = create<MultiVendorPosState>()(
       );
 
       if (emisionRes.ok && emisionRes.prefactura) {
-        // Vaciar carrito tras emisión exitosa
-        set({ cartItems: [], descuentoGlobal: null });
+        // Vaciar únicamente el carrito del vendedor activo tras emisión exitosa, conservando los demás
+        const { vendedorActivo: currentSeller, cartsBySellerId: currentCarts } = get();
+        const nextCartsBySellerId = currentSeller?.id
+          ? {
+              ...currentCarts,
+              [currentSeller.id]: { cartItems: [], descuentoGlobal: null },
+            }
+          : currentCarts;
+        set({
+          cartItems: [],
+          descuentoGlobal: null,
+          cartsBySellerId: nextCartsBySellerId,
+        });
 
         const pref = emisionRes.prefactura;
         void supabaseRealtimePreventasService.broadcastEvent({

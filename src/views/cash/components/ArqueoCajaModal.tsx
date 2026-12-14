@@ -1,13 +1,15 @@
 import { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { TurnoCaja, DetalleArqueo } from '../../../types/cash.types';
-import { cashService } from '../../../services/cashService';
+import { cashService, calcularResumenCierreTurno } from '../../../services/cashService';
+import { calcularDiferenciaArqueo, getCajaMovimientosTurno } from '../../../services/cashFlowService';
 import { posCashEngineService } from '../../../services/posCashEngineService';
 import { evaluarDescuadreArqueo } from '../../../../packages/validation-schemas/src/posCashEngine.schema';
 import { useCashStore } from '../../../store/useCashStore';
 import { useInventoryStore } from '../../../store/useInventoryStore';
 import { useAppStore } from '../../../store/useAppStore';
 import { useAuthStore } from '../../../store/useAuthStore';
+import { formatCOP } from '../../../utils/formatters';
 import {
   Lock,
   Unlock,
@@ -40,9 +42,11 @@ interface ArqueoCajaModalProps {
 
 export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuccess, esAdmin: esAdminProp }: ArqueoCajaModalProps) {
   const { products } = useInventoryStore();
-  const { isLoading } = useCashStore();
+  const { isLoading, cajaMovimientos: storeCajaMovimientos } = useCashStore();
+  const activeTenant = useAuthStore((s) => s.activeTenant);
   const currentUser = useAuthStore((s) => s.currentUser);
   const currentAppRole = useAppStore((s) => s.userRole);
+  const resolvedTenantId = activeTenant?.id || cashService.getTenantId() || 'tenant-01';
 
   const esAdmin = esAdminProp ?? (
     usuarioId === 'admin' ||
@@ -109,12 +113,28 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
   const valTransferencia = transferencia === '' ? 0 : Number(transferencia);
 
   const totalFisicoDeclarado = valEfectivo + valDatafono + valTransferencia;
-  const saldoTeoricoGlobal = turnoActivo.saldoTeoricoGlobal ?? (turnoActivo.totalEfectivo + turnoActivo.totalDatafono + turnoActivo.totalTransferencias);
 
-  const diffEfectivo = valEfectivo - turnoActivo.totalEfectivo;
+  const cajaMovsTurno = useMemo(() => {
+    const fromService = getCajaMovimientosTurno(resolvedTenantId, turnoActivo.id);
+    if (fromService.length > 0) return fromService;
+    return (storeCajaMovimientos || []).filter((m) => m.estado === 'ACTIVO' || m.estado === 'ANULADO');
+  }, [resolvedTenantId, turnoActivo.id, storeCajaMovimientos]);
+
+  const cierreCalculado = useMemo(
+    () => calcularResumenCierreTurno(turnoActivo, cajaMovsTurno, valEfectivo),
+    [turnoActivo, cajaMovsTurno, valEfectivo]
+  );
+
+  const efectivoTeoricoEnCaja = cierreCalculado.efectivoTeoricoEnCaja;
+  const saldoTeoricoGlobal =
+    cajaMovsTurno.length > 0
+      ? Math.round((efectivoTeoricoEnCaja + (turnoActivo.totalDatafono || 0) + (turnoActivo.totalTransferencias || 0)) * 100) / 100
+      : (turnoActivo.saldoTeoricoGlobal ?? (turnoActivo.totalEfectivo + turnoActivo.totalDatafono + turnoActivo.totalTransferencias));
+
+  const diffEfectivo = calcularDiferenciaArqueo(valEfectivo, efectivoTeoricoEnCaja);
   const diffDatafono = valDatafono - turnoActivo.totalDatafono;
   const diffTransferencia = valTransferencia - turnoActivo.totalTransferencias;
-  const diffTotal = totalFisicoDeclarado - saldoTeoricoGlobal;
+  const diffTotal = Math.round((diffEfectivo + diffDatafono + diffTransferencia) * 100) / 100;
 
   // Evaluación científica con umbral de tolerancia de $5.000 COP
   const evalArqueo = useMemo(() => {
@@ -239,6 +259,11 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
     if (!isConfirmed) return;
 
     try {
+      cashService.setTenantId(resolvedTenantId);
+      const justificacionFinal =
+        esModoArqueoCiego && !justificacion.trim() && diffTotal !== 0
+          ? 'Cierre en modo arqueo ciego (pendiente auditoría)'
+          : justificacion;
       const resultado = cashService.cerrarTurno(
         turnoActivo.id,
         {
@@ -247,12 +272,25 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
           transferencia: valTransferencia,
           detalleEfectivo: denominaciones,
         },
-        justificacion,
-        usuarioId
+        justificacionFinal,
+        usuarioId,
+        {
+          efectivoTeoricoEnCaja,
+          resumenFlujo: cierreCalculado.resumenFlujo,
+          permitirDiferenciaCiega: esModoArqueoCiego,
+        } as any
       );
 
       if (!resultado.error && resultado.data) {
-        setReporteCierreExitoso(resultado.data);
+        useCashStore.getState().syncTurnoFromService(null, resolvedTenantId);
+        setReporteCierreExitoso({
+          ...resultado.data,
+          cierreCalculado,
+          efectivoContadoFisico: valEfectivo,
+          efectivoTeoricoEnCaja,
+          diferenciaArqueo: diffEfectivo,
+          diffTotal,
+        });
         Swal.fire({
           icon: 'success',
           title: '¡Turno Cerrado Correctamente!',
@@ -348,7 +386,8 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
                 key={s.step}
                 type="button"
                 data-testid={`step-btn-${s.step}`}
-                onClick={() => setCurrentStep(s.step)}
+                disabled={Boolean(reporteCierreExitoso)}
+                onClick={() => !reporteCierreExitoso && setCurrentStep(s.step)}
                 className={`flex-1 min-h-[48px] h-12 px-3 py-2 rounded-xl text-xs md:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer border ${
                   isActive
                     ? 'bg-indigo-600 text-white border-indigo-600 shadow-md ring-2 ring-indigo-200'
@@ -368,7 +407,7 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
         <div className="p-6 overflow-y-auto flex-1 flex flex-col gap-6">
 
           {/* PASO 1: CONTEO FÍSICO DE BILLETES Y MONEDAS */}
-          {currentStep === 1 && (
+          {!reporteCierreExitoso && currentStep === 1 && (
             <div className="flex flex-col gap-4 animate-fade-in">
               <div className="flex justify-between items-center p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center gap-2">
@@ -405,7 +444,7 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
           )}
 
           {/* PASO 2: CIERRE ELECTRÓNICO (DATÁFONO Y TRANSFERENCIAS) */}
-          {currentStep === 2 && (
+          {!reporteCierreExitoso && currentStep === 2 && (
             <div className="flex flex-col gap-5 animate-fade-in">
               <div className="flex justify-between items-center p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center gap-2">
@@ -530,7 +569,67 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
           )}
 
           {/* PASO 3: CUADRE FINAL, TOLERANCIA Y CIERRE */}
-          {currentStep === 3 && (
+          {reporteCierreExitoso ? (
+            <div data-testid="reporte-cierre-exitoso" className="flex flex-col gap-4 animate-fade-in">
+              <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-emerald-900 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <CheckCircle size={24} className="text-emerald-600 shrink-0" />
+                  <div>
+                    <h3 className="text-base font-black m-0">Resumen de Cierre de Caja</h3>
+                    <p className="text-xs text-emerald-800 m-0">Turno sellado correctamente con desglose de salidas y arqueo.</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-finalizar-arqueo"
+                  onClick={onClose}
+                  className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Finalizar y Salir
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-4 rounded-2xl border border-slate-200 bg-slate-50 text-xs">
+                <div className="flex justify-between sm:flex-col gap-1">
+                  <span className="text-slate-500 font-bold uppercase">Total Salidas en Efectivo</span>
+                  <span className="font-mono font-black text-rose-700 text-sm">
+                    {formatCOP(reporteCierreExitoso.cierreCalculado?.totalSalidasEfectivo ?? cierreCalculado.totalSalidasEfectivo)}
+                  </span>
+                </div>
+                <div className="flex justify-between sm:flex-col gap-1">
+                  <span className="text-slate-500 font-bold uppercase">Total Salidas Transferencia / Digital</span>
+                  <span className="font-mono font-black text-indigo-700 text-sm">
+                    {formatCOP(reporteCierreExitoso.cierreCalculado?.totalSalidasNoEfectivo ?? cierreCalculado.totalSalidasNoEfectivo)}
+                  </span>
+                </div>
+                <div className="flex justify-between sm:flex-col gap-1">
+                  <span className="text-slate-500 font-bold uppercase">Total Gastos y Salidas</span>
+                  <span className="font-mono font-black text-rose-800 text-sm">
+                    {formatCOP(reporteCierreExitoso.cierreCalculado?.totalGastosYSalidas ?? cierreCalculado.totalGastosYSalidas)}
+                  </span>
+                </div>
+                <div className="flex justify-between sm:flex-col gap-1">
+                  <span className="text-slate-500 font-bold uppercase">Efectivo Teórico en Caja</span>
+                  <span className="font-mono font-black text-slate-900 text-sm">
+                    {formatCOP(reporteCierreExitoso.efectivoTeoricoEnCaja ?? efectivoTeoricoEnCaja)}
+                  </span>
+                </div>
+                <div className="flex justify-between sm:flex-col gap-1">
+                  <span className="text-slate-500 font-bold uppercase">Efectivo Contado Físico</span>
+                  <span className="font-mono font-black text-emerald-700 text-sm">
+                    {formatCOP(reporteCierreExitoso.efectivoContadoFisico ?? valEfectivo)}
+                  </span>
+                </div>
+                <div className="flex justify-between sm:flex-col gap-1">
+                  <span className="text-slate-500 font-bold uppercase">Diferencia de Arqueo</span>
+                  <span className="font-mono font-black text-slate-900 text-sm">
+                    {(reporteCierreExitoso.diferenciaArqueo ?? diffEfectivo) >= 0 ? '+' : ''}
+                    {formatCOP(reporteCierreExitoso.diferenciaArqueo ?? diffEfectivo)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : currentStep === 3 && (
             <div className="flex flex-col gap-5 animate-fade-in">
               <div className="p-4 rounded-2xl border-2 border-slate-200 bg-slate-50 flex justify-between items-center">
                 <div>
@@ -562,37 +661,92 @@ export default function ArqueoCajaModal({ turnoActivo, usuarioId, onClose, onSuc
                   </div>
                 </div>
               ) : (
-                <div
-                  data-testid="semaforo-descuadre-admin"
-                  className={`p-4 rounded-2xl border-2 flex items-center justify-between ${
-                    esCuadreValido
-                      ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                      : 'bg-rose-50 border-rose-300 text-rose-900'
-                  }`}
-                >
-                  <div className="flex items-center gap-3">
-                    {esCuadreValido ? (
-                      <ShieldCheck size={28} className="text-emerald-600 shrink-0" />
-                    ) : (
-                      <AlertTriangle size={28} className="text-rose-600 shrink-0" />
-                    )}
-                    <div>
-                      <span className="text-sm font-black uppercase tracking-wide block">
-                        {esCuadreValido
-                          ? '✓ Cuadre Válido (Dentro de Tolerancia de $5.000 COP)'
-                          : '⚠ Descuadre Detectado Fuera de Tolerancia'}
+                <>
+                  <div
+                    data-testid="semaforo-descuadre-admin"
+                    className={`p-4 rounded-2xl border-2 flex items-center justify-between ${
+                      esCuadreValido
+                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                        : 'bg-rose-50 border-rose-300 text-rose-900'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      {esCuadreValido ? (
+                        <ShieldCheck size={28} className="text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertTriangle size={28} className="text-rose-600 shrink-0" />
+                      )}
+                      <div>
+                        <span className="text-sm font-black uppercase tracking-wide block">
+                          {esCuadreValido
+                            ? '✓ Cuadre Válido (Dentro de Tolerancia de $5.000 COP)'
+                            : '⚠ Descuadre Detectado Fuera de Tolerancia'}
+                        </span>
+                        <p className="text-xs font-medium opacity-80 mt-0.5 m-0">
+                          {esCuadreValido
+                            ? 'El cierre se encuentra cuadrado o con diferencia mínima de redondeo.'
+                            : 'El valor físico declarado difiere del saldo esperado. Se requiere justificación de auditoría.'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-mono text-xl font-black tabular-nums">
+                      {diffTotal >= 0 ? '+' : ''}${diffTotal.toLocaleString('es-CO')}
+                    </span>
+                  </div>
+
+                  {/* Desglose explícito de Gastos / Salidas y Diferencia de Arqueo */}
+                  <div
+                    data-testid="arqueo-desglose-salidas"
+                    className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 p-4 rounded-2xl border border-slate-200 bg-slate-50 text-xs"
+                  >
+                    <div className="flex justify-between sm:flex-col gap-1">
+                      <span className="text-slate-500 font-bold uppercase">Total Salidas en Efectivo</span>
+                      <span data-testid="arqueo-salidas-efectivo" className="font-mono font-black text-rose-700 text-sm">
+                        {formatCOP(cierreCalculado.totalSalidasEfectivo)}
                       </span>
-                      <p className="text-xs font-medium opacity-80 mt-0.5 m-0">
-                        {esCuadreValido
-                          ? 'El cierre se encuentra cuadrado o con diferencia mínima de redondeo.'
-                          : 'El valor físico declarado difiere del saldo esperado. Se requiere justificación de auditoría.'}
-                      </p>
+                    </div>
+                    <div className="flex justify-between sm:flex-col gap-1">
+                      <span className="text-slate-500 font-bold uppercase">Total Salidas Transferencia / Digital</span>
+                      <span data-testid="arqueo-salidas-digital" className="font-mono font-black text-indigo-700 text-sm">
+                        {formatCOP(cierreCalculado.totalSalidasNoEfectivo)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between sm:flex-col gap-1">
+                      <span className="text-slate-500 font-bold uppercase">Total Gastos y Salidas</span>
+                      <span data-testid="arqueo-total-salidas" className="font-mono font-black text-rose-800 text-sm">
+                        {formatCOP(cierreCalculado.totalGastosYSalidas)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between sm:flex-col gap-1">
+                      <span className="text-slate-500 font-bold uppercase">Efectivo Teórico en Caja</span>
+                      <span data-testid="arqueo-efectivo-teorico" className="font-mono font-black text-slate-900 text-sm">
+                        {formatCOP(efectivoTeoricoEnCaja)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between sm:flex-col gap-1">
+                      <span className="text-slate-500 font-bold uppercase">Efectivo Contado Físico</span>
+                      <span data-testid="arqueo-efectivo-contado" className="font-mono font-black text-emerald-700 text-sm">
+                        {formatCOP(valEfectivo)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between sm:flex-col gap-1">
+                      <span className="text-slate-500 font-bold uppercase">Diferencia de Arqueo</span>
+                      <span
+                        data-testid="arqueo-diferencia-efectivo"
+                        className={`font-mono font-black text-sm ${
+                          diffEfectivo === 0
+                            ? 'text-emerald-700'
+                            : Math.abs(diffEfectivo) <= 5000
+                            ? 'text-amber-700'
+                            : 'text-rose-700'
+                        }`}
+                      >
+                        {diffEfectivo >= 0 ? '+' : ''}
+                        {formatCOP(diffEfectivo)}
+                      </span>
                     </div>
                   </div>
-                  <span className="font-mono text-xl font-black tabular-nums">
-                    {diffTotal >= 0 ? '+' : ''}${diffTotal.toLocaleString('es-CO')}
-                  </span>
-                </div>
+                </>
               )}
 
               {/* Campo de Justificación si descuadrado */}

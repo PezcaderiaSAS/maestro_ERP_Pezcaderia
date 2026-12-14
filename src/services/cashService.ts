@@ -1,7 +1,7 @@
 import {
   Caja, TurnoCaja, MovimientoCaja, TrasladoDinero,
   TipoMovimientoCaja, MetodoPago, DetalleArqueo, CategoriaEgresoOperativo,
-  CategoriaGastoConfig
+  CategoriaGastoConfig, CajaMovimiento, MedioPagoCajaMovimiento, FlujoCajaTurnoResumen
 } from '../types/cash.types';
 import { ResultadoOperacion } from '../types/common.types';
 import * as localDb from './localDb';
@@ -46,6 +46,10 @@ class LegacyCashService {
 
   public setTenantId(tenantId: string | null): void {
     this.activeTenantId = tenantId ? tenantId.trim() || null : null;
+  }
+
+  public getExplicitTenantId(): string | null {
+    return this.activeTenantId;
   }
 
   public getTenantId(): string | null {
@@ -129,8 +133,99 @@ class LegacyCashService {
   }
 
   public getTurnos(): TurnoCaja[] { return this.loadScoped<TurnoCaja[]>('turnosCaja', []); }
+  public getTurnoPorId(turnoId: string): TurnoCaja | null {
+    if (!turnoId) return null;
+    return this.getTurnos().find(t => t.id === turnoId) || null;
+  }
   public getTurnoActivo(cajaId: string): TurnoCaja | null {
     return this.getTurnos().find(t => t.cajaId === cajaId && t.estado === 'ABIERTO') || null;
+  }
+  public getTurnoActivoGlobal(): TurnoCaja | null {
+    return this.getTurnos().find(t => t.estado === 'ABIERTO') || null;
+  }
+
+  /**
+   * Aplica un delta atómico sobre los saldos del turno persistido en `turnosCaja`
+   * (usado por `cashFlowService` al registrar o anular movimientos de caja).
+   */
+  public aplicarDeltaMovimientoTurno(params: {
+    turnoId: string;
+    naturaleza: 'INGRESO' | 'EGRESO';
+    medioPago: MedioPagoCajaMovimiento;
+    monto: number;
+    esBaseInicial?: boolean;
+  }): ResultadoOperacion<TurnoCaja> {
+    try {
+      const turnos = this.getTurnos();
+      const idx = turnos.findIndex(t => t.id === params.turnoId);
+      if (idx === -1) return { data: null, error: 'Turno no encontrado' };
+
+      const turno = { ...turnos[idx] };
+      if (!params.esBaseInicial) {
+        const delta = Number(params.monto) * (params.naturaleza === 'INGRESO' ? 1 : -1);
+        const round2 = (v: number) => Math.round(v * 100) / 100;
+
+        turno.saldoTeoricoGlobal = round2((turno.saldoTeoricoGlobal || 0) + delta);
+        if (params.medioPago === 'EFECTIVO') {
+          turno.totalEfectivo = round2((turno.totalEfectivo || 0) + delta);
+        } else if (params.medioPago === 'DATAFONO') {
+          turno.totalDatafono = round2((turno.totalDatafono || 0) + delta);
+        } else {
+          // TRANSFERENCIA o BILLETERA_DIGITAL impactan el flujo bancario/digital, no la gaveta física
+          turno.totalTransferencias = round2((turno.totalTransferencias || 0) + delta);
+        }
+      }
+
+      turno.updatedAt = new Date().toISOString();
+      turnos[idx] = turno;
+      this.saveScoped('turnosCaja', turnos);
+
+      if (turno.estado === 'ABIERTO') {
+        this.callbacks.onTurnoActivo?.(turno);
+      }
+      return { data: turno, error: null };
+    } catch (e: any) {
+      return { data: null, error: e.message || 'Error al actualizar saldo del turno' };
+    }
+  }
+
+  /**
+   * Ajusta explícitamente los saldos de un turno persistido por deltas parciales.
+   */
+  public ajustarSaldoTurno(params: {
+    turnoId: string;
+    deltaEfectivo?: number;
+    deltaDatafono?: number;
+    deltaTransferencias?: number;
+    deltaGlobal?: number;
+  }): ResultadoOperacion<TurnoCaja> {
+    try {
+      const turnos = this.getTurnos();
+      const idx = turnos.findIndex(t => t.id === params.turnoId);
+      if (idx === -1) return { data: null, error: 'Turno no encontrado' };
+
+      const round2 = (v: number) => Math.round(v * 100) / 100;
+      const turno = { ...turnos[idx] };
+      const dEf = params.deltaEfectivo || 0;
+      const dDat = params.deltaDatafono || 0;
+      const dTr = params.deltaTransferencias || 0;
+      const dGl = params.deltaGlobal ?? (dEf + dDat + dTr);
+
+      turno.totalEfectivo = round2((turno.totalEfectivo || 0) + dEf);
+      turno.totalDatafono = round2((turno.totalDatafono || 0) + dDat);
+      turno.totalTransferencias = round2((turno.totalTransferencias || 0) + dTr);
+      turno.saldoTeoricoGlobal = round2((turno.saldoTeoricoGlobal || 0) + dGl);
+      turno.updatedAt = new Date().toISOString();
+
+      turnos[idx] = turno;
+      this.saveScoped('turnosCaja', turnos);
+      if (turno.estado === 'ABIERTO') {
+        this.callbacks.onTurnoActivo?.(turno);
+      }
+      return { data: turno, error: null };
+    } catch (e: any) {
+      return { data: null, error: e.message || 'Error al ajustar saldo del turno' };
+    }
   }
 
   /**
@@ -195,7 +290,18 @@ class LegacyCashService {
     } catch (e: any) { return { data: null, datos: null, success: false, error: e.message || 'Error al abrir el turno' }; }
   }
 
-  public cerrarTurno(turnoId: string, recaudoFisico: { efectivo: number; datafono: number; transferencia: number; detalleEfectivo?: DetalleArqueo }, justificacion: string | null, usuarioId: string): ResultadoOperacion<TurnoCaja> {
+  public cerrarTurno(
+    turnoId: string,
+    recaudoFisico: { efectivo: number; datafono: number; transferencia: number; detalleEfectivo?: DetalleArqueo },
+    justificacion: string | null,
+    usuarioId: string,
+    options?: {
+      efectivoTeoricoEnCaja?: number;
+      resumenFlujo?: FlujoCajaTurnoResumen;
+      esModoArqueoCiego?: boolean;
+      permitirDiferenciaCiega?: boolean;
+    }
+  ): ResultadoOperacion<TurnoCaja> {
     try {
       const turnos = this.getTurnos();
       const index = turnos.findIndex(t => t.id === turnoId);
@@ -204,12 +310,20 @@ class LegacyCashService {
       const turno = turnos[index];
       if (turno.estado !== 'ABIERTO') return { data: null, error: 'El turno ya se encuentra cerrado o auditado' };
 
-      const difEfectivo = recaudoFisico.efectivo - turno.totalEfectivo;
-      const difDatafono = recaudoFisico.datafono - turno.totalDatafono;
-      const difTransfer = recaudoFisico.transferencia - turno.totalTransferencias;
+      const efectivoTeorico = options?.efectivoTeoricoEnCaja ?? turno.totalEfectivo;
+      const difEfectivo = Math.round((recaudoFisico.efectivo - efectivoTeorico) * 100) / 100;
+      const difDatafono = Math.round((recaudoFisico.datafono - turno.totalDatafono) * 100) / 100;
+      const difTransfer = Math.round((recaudoFisico.transferencia - turno.totalTransferencias) * 100) / 100;
 
-      if ((difEfectivo + difDatafono + difTransfer) !== 0 && (!justificacion || justificacion.trim() === '')) {
-        return { data: null, error: 'Debe justificar la diferencia detectada en el cuadre de caja' };
+      const hayDiferencia = difEfectivo !== 0 || difDatafono !== 0 || difTransfer !== 0;
+      const esCierreCiego = Boolean(options?.esModoArqueoCiego || options?.permitirDiferenciaCiega);
+      let justificacionEfectiva: string | null = justificacion;
+
+      if (hayDiferencia && (!justificacion || justificacion.trim() === '')) {
+        if (!esCierreCiego) {
+          return { data: null, error: 'Debe justificar la diferencia detectada en el cuadre de caja' };
+        }
+        justificacionEfectiva = 'Cierre ciego de cajero — pendiente conciliación administrativa';
       }
 
       turno.saldoFisicoEfectivo = recaudoFisico.efectivo;
@@ -219,9 +333,12 @@ class LegacyCashService {
       turno.saldoFisicoTransferencias = recaudoFisico.transferencia;
       turno.diferenciaTransferencias = difTransfer;
       if (recaudoFisico.detalleEfectivo) turno.detalleArqueoCierre = recaudoFisico.detalleEfectivo;
+      if (options?.resumenFlujo) {
+        (turno as TurnoCaja & { resumenFlujoCierre?: FlujoCajaTurnoResumen }).resumenFlujoCierre = options.resumenFlujo;
+      }
       turno.fechaCierre = new Date().toISOString();
       turno.estado = 'CERRADO';
-      turno.justificacion = justificacion;
+      turno.justificacion = justificacionEfectiva;
       turno.updatedAt = new Date().toISOString();
       turno.updatedBy = usuarioId;
       turnos[index] = turno;
@@ -230,11 +347,12 @@ class LegacyCashService {
       const registrarAjuste = (dif: number, mp: MetodoPago) => {
         if (dif === 0) return;
         const tipo: TipoMovimientoCaja = dif > 0 ? 'AJUSTE_SOBRANTE' : 'AJUSTE_FALTANTE';
-        this.registrarMovimiento(turno.id, turno.cajaId, tipo, mp, Math.abs(dif), `Ajuste automático: ${justificacion}`, null, usuarioId);
+        const notaAjuste = justificacionEfectiva || 'Cierre de turno';
+        this.registrarMovimiento(turno.id, turno.cajaId, tipo, mp, Math.abs(dif), `Ajuste automático: ${notaAjuste}`, null, usuarioId);
         this.callbacks.onAjusteContable?.({
           categoryKey: dif > 0 ? 'SALE_CASH' : 'EXPENSE_GENERAL',
           amount: Math.abs(dif), referenceType: 'CASH_SHIFT', referenceId: turno.id,
-          description: `Ajuste de caja (${tipo}) - ${mp}: ${justificacion}`,
+          description: `Ajuste de caja (${tipo}) - ${mp}: ${notaAjuste}`,
           branchId: turno.branch_id, createdBy: usuarioId
         })?.catch(console.error);
       };
@@ -761,6 +879,83 @@ export function evaluarAntiguedadTurno(
     fechaAperturaFormateada: formatearFechaLocalDDMMAAAA(apertura),
     etiquetaDias,
     nivelAlerta,
+  };
+}
+
+export interface CierreTurnoResumenCalculado {
+  resumenFlujo: FlujoCajaTurnoResumen;
+  efectivoTeoricoEnCaja: number;
+  diferenciaEfectivo: number;
+  totalSalidasEfectivo: number;
+  totalSalidasNoEfectivo: number;
+  totalGastosYSalidas: number;
+}
+
+/**
+ * Calcula el resumen de cierre y la diferencia de arqueo de forma coherente
+ * con los movimientos de `caja_movimientos` (solo registros `ACTIVO`).
+ */
+export function calcularResumenCierreTurno(
+  turno: Pick<TurnoCaja, 'baseInicial' | 'totalEfectivo' | 'totalDatafono' | 'totalTransferencias' | 'saldoTeoricoGlobal'>,
+  movimientosFlujo: readonly CajaMovimiento[],
+  efectivoContadoFisico: number = 0
+): CierreTurnoResumenCalculado {
+  const round2 = (v: number) => Math.round(v * 100) / 100;
+  const baseInicial = Number(turno.baseInicial) || 0;
+  const activos = movimientosFlujo.filter((m) => m.estado === 'ACTIVO');
+
+  const ingresosEfectivo = round2(
+    activos
+      .filter((m) => m.naturaleza === 'INGRESO' && m.medioPago === 'EFECTIVO' && m.tipoMovimiento !== 'INGRESO_BASE')
+      .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+  );
+  const egresosEfectivo = round2(
+    activos
+      .filter((m) => m.naturaleza === 'EGRESO' && m.medioPago === 'EFECTIVO')
+      .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+  );
+  const egresosNoEfectivo = round2(
+    activos
+      .filter((m) => m.naturaleza === 'EGRESO' && m.medioPago !== 'EFECTIVO')
+      .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+  );
+  const totalIngresos = round2(
+    activos
+      .filter((m) => m.naturaleza === 'INGRESO' && m.tipoMovimiento !== 'INGRESO_BASE')
+      .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+  );
+  const totalGastosYSalidas = round2(
+    activos
+      .filter((m) => m.naturaleza === 'EGRESO')
+      .reduce((acc, m) => acc + Number(m.monto || 0), 0)
+  );
+  const efectivoTeoricoEnCaja = movimientosFlujo.length > 0
+    ? round2(baseInicial + ingresosEfectivo - egresosEfectivo)
+    : round2(Number(turno.totalEfectivo) || 0);
+  const flujoNetoTurno = round2(totalIngresos - totalGastosYSalidas);
+  const diferenciaEfectivo = round2((Number(efectivoContadoFisico) || 0) - efectivoTeoricoEnCaja);
+
+  const resumenFlujo: FlujoCajaTurnoResumen = {
+    baseInicial,
+    ingresosEfectivo,
+    egresosEfectivo,
+    egresosNoEfectivo,
+    totalIngresos,
+    totalGastosYSalidas,
+    efectivoTeoricoEnCaja,
+    flujoNetoTurno,
+    cantidadIngresosActivos: activos.filter((m) => m.naturaleza === 'INGRESO' && m.tipoMovimiento !== 'INGRESO_BASE').length,
+    cantidadEgresosActivos: activos.filter((m) => m.naturaleza === 'EGRESO').length,
+    cantidadAnulados: movimientosFlujo.filter((m) => m.estado === 'ANULADO').length,
+  };
+
+  return {
+    resumenFlujo,
+    efectivoTeoricoEnCaja,
+    diferenciaEfectivo,
+    totalSalidasEfectivo: egresosEfectivo,
+    totalSalidasNoEfectivo: egresosNoEfectivo,
+    totalGastosYSalidas,
   };
 }
 

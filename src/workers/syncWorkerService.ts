@@ -55,12 +55,20 @@ export async function dispatchOutboxTransactionToSupabase(item: OutboxTransactio
   if (tipo === 'EMITIR_PREVENTA_MULTIVENDEDOR') {
     const rawId = payload.id || item.entidadId;
     const prefUuid = isValidUuid(rawId) ? rawId : toCanonicalUuid(String(rawId), 'pos_prefacturas');
-    const vendedorUuid = isValidUuid(payload.vendedorId) ? payload.vendedorId : authUid;
+    const vendedorUuid = payload.vendedorId
+      ? isValidUuid(payload.vendedorId)
+        ? payload.vendedorId
+        : toCanonicalUuid(String(payload.vendedorId), 'empleados')
+      : authUid;
+    const bodegaUuid = resolveWarehouseKey(
+      payload.bodegaId || payload.bodegaNombre || 'Bodega Principal'
+    ).bodegaUuid;
 
     const { error: headErr } = await supabase.from('pos_prefacturas').upsert(
       {
         id: prefUuid,
         tenant_id: tenantUuid,
+        bodega_id: bodegaUuid,
         codigo_preventa: payload.codigoPreventa || `PRE-${new Date().getFullYear()}-00001`,
         vendedor_id: vendedorUuid,
         vendedor_nombre: payload.vendedorNombre || 'Vendedor',
@@ -74,7 +82,12 @@ export async function dispatchOutboxTransactionToSupabase(item: OutboxTransactio
         estado: payload.estado || 'PENDIENTE_COBRO',
         hard_hold_activo:
           payload.hardHoldActivo ??
-          (payload.estado ? payload.estado !== 'ANULADA' && payload.estado !== 'PAGADA' && payload.estado !== 'DESPACHADA' : true),
+          (payload.estado
+            ? payload.estado !== 'ANULADA' &&
+              payload.estado !== 'PAGADA' &&
+              payload.estado !== 'FACTURADA' &&
+              payload.estado !== 'DESPACHADA'
+            : true),
         observaciones: payload.notas || null,
       } as any,
       { onConflict: 'id' }
@@ -86,7 +99,8 @@ export async function dispatchOutboxTransactionToSupabase(item: OutboxTransactio
       const itemRows = items.map((it: any) => ({
         prefactura_id: prefUuid,
         tenant_id: tenantUuid,
-        producto_id: it.sku || it.productoId,
+        producto_id: it.productoId || it.sku,
+        sku: it.sku || it.productoId,
         nombre: it.nombre || 'Producto',
         cantidad: Number(it.cantidad || 1),
         precio_lista: Number(it.precioLista ?? it.precioUnitario ?? 0),
@@ -107,18 +121,25 @@ export async function dispatchOutboxTransactionToSupabase(item: OutboxTransactio
     const prefUuid = isValidUuid(rawId) ? rawId : toCanonicalUuid(String(rawId), 'pos_prefacturas');
     const cajeroUuid = isValidUuid(payload.cajeroId) ? payload.cajeroId : authUid;
     const facturaId = payload.facturaId || `FAC-${Date.now()}`;
+    const bodegaUuid = payload.bodegaId
+      ? resolveWarehouseKey(payload.bodegaId).bodegaUuid
+      : null;
 
-    const { data, error } = await supabase.rpc('rpc_cobrar_prefactura', {
+    const { data, error } = await supabase.rpc('rpc_cobrar_comanda_pos', {
       p_tenant_id: tenantUuid,
       p_prefactura_id: prefUuid,
       p_cajero_id: cajeroUuid,
       p_factura_id: facturaId,
+      p_bodega_id: bodegaUuid,
     });
     if (error) throw error;
     if (data && (data as any).ok === false) {
       const msg = String((data as any).error || '');
-      if (!msg.toLowerCase().includes('ya fue pagada')) {
-        throw Object.assign(new Error(msg || 'Error cobrando prefactura'), { status: 422 });
+      if (
+        !msg.toLowerCase().includes('ya fue pagada') &&
+        !msg.toLowerCase().includes('ya fue cobrada')
+      ) {
+        throw Object.assign(new Error(msg || 'Error cobrando comanda'), { status: 422 });
       }
     }
     return data;

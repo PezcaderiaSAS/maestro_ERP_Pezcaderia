@@ -303,7 +303,7 @@ describe('Hito M6: Matriz de Catálogo 6x3, Virtualización de Memoria y Estado 
       // Badge prominente de AGOTADO
       const badgeAgotado = screen.getByTestId('badge-agotado-SKU-050');
       expect(badgeAgotado).toBeInTheDocument();
-      expect(badgeAgotado).toHaveTextContent('AGOTADO');
+      expect(badgeAgotado).toHaveTextContent(/agotado/i);
     });
   });
 

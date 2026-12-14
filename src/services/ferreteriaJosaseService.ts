@@ -3,7 +3,8 @@
 // Manejo eficiente con dynamic imports para no sobrecargar el bundle principal de Vite.
 
 import { useClientStore } from '../store/useClientStore';
-import { useInventoryStore, type Producto } from '../store/useInventoryStore';
+import { useInventoryStore, buildStockFlatMap, type Producto } from '../store/useInventoryStore';
+import { useMovementStore } from '../store/useMovementStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { TenantIndexedDbService } from './tenantIndexedDbService';
 import { fastItemSearchEngine } from './fastItemSearchEngine';
@@ -125,17 +126,26 @@ export class FerreteriaJosaseService {
    * Aplica los 9.550 clientes y 5.351 ítems en los Stores globales
    * y guarda en IndexedDB, asegurando que localStorage nunca se desborde.
    */
-  public applyToStores(bodegaKey = 'bodega-josase-01'): Promise<{
+  public applyToStores(
+    bodegaKey = 'bodega-josase-01',
+    options?: { skipDefaultStock?: boolean }
+  ): Promise<{
     clientesCount: number;
     itemsCount: number;
     stockAsignado: number;
     aborted?: boolean;
   }> {
     const startEpoch = useAuthStore.getState().tenantSwitchEpoch || 0;
-    if (this.inFlightApply && (this as any).lastApplyEpoch === startEpoch) {
+    const skipDefaultStock = Boolean(options?.skipDefaultStock);
+    if (
+      this.inFlightApply &&
+      (this as any).lastApplyEpoch === startEpoch &&
+      (this as any).lastApplySkipStock === skipDefaultStock
+    ) {
       return this.inFlightApply;
     }
     (this as any).lastApplyEpoch = startEpoch;
+    (this as any).lastApplySkipStock = skipDefaultStock;
 
     const promise = (async () => {
       try {
@@ -191,8 +201,46 @@ export class FerreteriaJosaseService {
           vigenciaDesde: new Date().toISOString(),
         }));
 
-        // 4. Aplicar Ítems, Catálogo y Stock atómicamente en useInventoryStore (sin arrastrar stock de otro tenant)
+        // 4. Aplicar Ítems, Catálogo y Stock preservando existencias o movimientos previos del tenant
         const targetTenantId = currentTenant?.id || 'tenant-03';
+        const invSnapshot = useInventoryStore.getState();
+        const SEAFOOD_ONLY_SKUS = new Set([
+          'PES-ENT-001',
+          'FIL-LIM-002',
+          'CAM-TIG-003',
+          'LAN-COL-004',
+        ]);
+        const isSeafoodStock = Object.values(invSnapshot.stock || {}).some(
+          (bucket) => bucket && Object.keys(bucket).some((sku) => SEAFOOD_ONLY_SKUS.has(sku))
+        );
+        const hasInMemoryTenantStock =
+          !isSeafoodStock &&
+          Object.values(invSnapshot.stock || {}).some(
+            (bucket) => bucket && Object.keys(bucket).length > 0
+          );
+
+        const persistedTenantStock = localDb.loadForTenant<Record<string, Record<string, number>> | null>(
+          'stock',
+          targetTenantId,
+          null
+        );
+        const hasPersistedTenantStock = Boolean(
+          persistedTenantStock &&
+            Object.values(persistedTenantStock).some(
+              (bucket) => bucket && Object.keys(bucket).length > 0
+            )
+        );
+
+        const storeHasMovements = useMovementStore
+          .getState()
+          .movimientos.some((m) => m.tenantId === targetTenantId);
+        const localMovs = localDb.loadForTenant<any[]>('movimientos', targetTenantId, []);
+        const localKardex = localDb.loadForTenant<any[]>('kardex_movements', targetTenantId, []);
+        const hasMovements =
+          storeHasMovements ||
+          (Array.isArray(localMovs) && localMovs.length > 0) ||
+          (Array.isArray(localKardex) && localKardex.length > 0);
+
         const stockJosase = data.stock[bodegaKey] || data.stock['bodega-josase-01'] || {};
         const josaseStock: Record<string, Record<string, number>> = {
           ...data.stock,
@@ -202,12 +250,38 @@ export class FerreteriaJosaseService {
           'bodega-josase-01': { ...stockJosase },
         };
 
+        let finalStock: Record<string, Record<string, number>>;
+        let finalReserved: Record<string, Record<string, number>> = {};
+        let stockAsignado = 0;
+
+        if (hasInMemoryTenantStock) {
+          finalStock = invSnapshot.stock;
+          finalReserved = invSnapshot.stockReserved || {};
+          stockAsignado = Object.values(finalStock).reduce(
+            (max, bucket) => Math.max(max, Object.keys(bucket || {}).length),
+            0
+          );
+        } else if (hasPersistedTenantStock && persistedTenantStock) {
+          finalStock = persistedTenantStock;
+          stockAsignado = Object.values(finalStock).reduce(
+            (max, bucket) => Math.max(max, Object.keys(bucket || {}).length),
+            0
+          );
+        } else if (skipDefaultStock || hasMovements) {
+          finalStock = {};
+          stockAsignado = 0;
+        } else {
+          finalStock = josaseStock;
+          stockAsignado = Object.keys(stockJosase).length;
+        }
+
         useInventoryStore.setState({
           productsCatalog: enrichedItems,
           productPricings: pricings,
           products: enrichedItems as any,
-          stock: josaseStock,
-          stockReserved: {},
+          stock: finalStock,
+          stockFlatMap: buildStockFlatMap(finalStock),
+          stockReserved: finalReserved,
         });
 
         // 5. Almacenamiento seguro en LocalDb scoped por tenant (sin sobrescribir claves globales)
@@ -230,7 +304,7 @@ export class FerreteriaJosaseService {
         return {
           clientesCount: data.clientes.length,
           itemsCount: enrichedItems.length,
-          stockAsignado: Object.keys(stockJosase).length,
+          stockAsignado,
           aborted: false,
         };
       } finally {

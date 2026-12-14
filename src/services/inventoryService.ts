@@ -164,7 +164,8 @@ export function registrarMovimientoKardex(
 
     const esEntrada =
       mov.tipo_movimiento.startsWith('ENTRADA') ||
-      mov.tipo_movimiento === 'DEVOLUCION_CLIENTE';
+      mov.tipo_movimiento === 'DEVOLUCION_CLIENTE' ||
+      mov.tipo_movimiento === 'CARGA_INICIAL_PRUEBAS';
 
     if (esEntrada) {
       nuevoCpp = calcularNuevoCPP(saldoAnteriorCant, saldoAnteriorCpp, mov.cantidad_kg, mov.costo_unitario);

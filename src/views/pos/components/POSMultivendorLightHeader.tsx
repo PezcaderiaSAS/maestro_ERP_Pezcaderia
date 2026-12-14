@@ -4,27 +4,31 @@ import {
   Barcode, 
   Search, 
   User, 
-  Users, 
   Receipt, 
   ChevronDown, 
   X, 
-  Zap, 
   ClipboardList 
 } from 'lucide-react';
-import type { Cliente, Product } from '../../../types/erp.types';
+import type { Product } from '../../../types/erp.types';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { TenantDropdownPopover } from '../../../components/layout/TenantDropdownPopover';
+import { SellerAccordionSelector } from './SellerAccordionSelector';
 
 export interface VendorOption {
   id: string;
   nombre: string;
   corto: string;
+  rol?: string;
+  pendingComandasCount?: number;
 }
 
 export interface POSMultivendorLightHeaderProps {
   vendedores: VendorOption[];
-  selectedVendorId: string;
-  onSelectVendor: (id: string) => void;
+  selectedVendorId?: string;
+  vendedorSeleccionadoId?: string;
+  onSelectVendor?: (id: string) => void;
+  onSelectVendedor?: (id: string) => void;
+  pendingCountBySellerId?: Record<string, number>;
   barcodeInput: string;
   onBarcodeChange: (val: string) => void;
   onBarcodeSubmit: () => void;
@@ -46,7 +50,10 @@ export interface POSMultivendorLightHeaderProps {
 export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps> = ({
   vendedores,
   selectedVendorId,
+  vendedorSeleccionadoId,
   onSelectVendor,
+  onSelectVendedor,
+  pendingCountBySellerId,
   barcodeInput,
   onBarcodeChange,
   onBarcodeSubmit,
@@ -64,6 +71,9 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
   stockMap,
   externalSearchInputRef,
 }) => {
+  const activeVendorId = selectedVendorId ?? vendedorSeleccionadoId ?? vendedores[0]?.id ?? '';
+  const handleSelectVendor = onSelectVendor ?? onSelectVendedor ?? (() => {});
+
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const internalSearchInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = externalSearchInputRef || internalSearchInputRef;
@@ -176,8 +186,8 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
       data-testid="pos-multivendor-light-header"
       className="h-14 sm:h-16 px-2 sm:px-3 bg-slate-900 text-white flex items-center justify-between gap-1.5 sm:gap-2 shadow-md shrink-0 select-none z-20 border-b border-slate-800 w-full min-w-0 overflow-hidden"
     >
-      {/* SECCIÓN 1: Identidad Corporativa y Selector de Asesor Mostrador */}
-      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0 max-w-[36%] lg:max-w-[38%]">
+      {/* SECCIÓN 1: Identidad Corporativa y Selector Acordeón de Asesor Mostrador */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
         <div className="relative shrink-0 min-w-0">
           <button
             type="button"
@@ -190,7 +200,7 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
             <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center font-black text-white text-sm shadow-inner shrink-0">
               {isFerreteria ? '🔧' : '🐟'}
             </div>
-            <div className="hidden lg:block leading-tight min-w-0 max-w-[130px] xl:max-w-[180px]">
+            <div className="hidden lg:block leading-tight min-w-0 lg:max-w-[120px] xl:max-w-[155px]">
               <span 
                 data-testid="pos-header-tenant-name"
                 className="text-[11px] font-black uppercase tracking-wider text-slate-100 block truncate"
@@ -211,39 +221,24 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
           />
         </div>
 
-        {/* Chips de Asesores de Mostrador (Scroll Táctil Suave y Flexible sin recortes rígidos) */}
-        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar py-0.5 scroll-smooth min-w-0">
-          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 hidden 2xl:inline pr-1 shrink-0">
+        {/* Selector Acordeón Compacto de Vendedor */}
+        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
+          <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 hidden 2xl:inline shrink-0">
             Asesor:
           </span>
-          {vendedores.map((v) => {
-            const isSelected = v.id === selectedVendorId;
-            return (
-              <button
-                key={v.id}
-                type="button"
-                id={`btn-vendedor-${v.id}`}
-                data-testid={`btn-vendedor-${v.id}`}
-                onClick={() => onSelectVendor(v.id)}
-                className={`min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer whitespace-nowrap active:scale-95 flex items-center gap-1.5 shrink-0 ${
-                  isSelected
-                    ? 'bg-white text-slate-900 shadow-md font-black ring-2 ring-slate-300'
-                    : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700/60'
-                }`}
-                title={`Emitir preventa como ${v.nombre}`}
-              >
-                <span className={`w-2 h-2 rounded-full shrink-0 ${isSelected ? 'bg-emerald-600' : 'bg-slate-500'}`} />
-                <span>{v.corto}</span>
-              </button>
-            );
-          })}
+          <SellerAccordionSelector
+            sellers={vendedores}
+            selectedSellerId={activeVendorId}
+            onSelectSeller={handleSelectVendor}
+            pendingCountBySellerId={pendingCountBySellerId}
+          />
         </div>
       </div>
 
       {/* SECCIÓN 2: Inputs Operativos — Pistola de Código de Barras & Buscador de Productos (SPEC-066 / TASK-066-04) */}
-      <div className="flex-1 flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-2xl mx-1 sm:mx-2 overflow-hidden">
+      <div className="flex-1 flex items-center gap-2 min-w-0 mx-1 sm:mx-2">
         {/* Input Código de Barras (Pistola Escáner) */}
-        <div className="relative w-24 sm:w-28 lg:w-32 shrink-0">
+        <div className="relative w-[160px] min-w-[160px] sm:w-[172px] shrink-0">
           <Barcode className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
           <input
             ref={barcodeInputRef}
@@ -254,12 +249,12 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
             onChange={(e) => onBarcodeChange(e.target.value)}
             onKeyDown={handleBarcodeKeyDown}
             placeholder="Código barras..."
-            className="w-full min-h-[38px] sm:min-h-[42px] pl-7 sm:pl-8 pr-2 py-1.5 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-mono placeholder-slate-400 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:border-slate-400 shadow-xs"
+            className="w-full min-h-[38px] sm:min-h-[42px] pl-8 pr-2 py-1.5 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-mono placeholder-slate-400 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:border-slate-400 shadow-xs"
           />
         </div>
 
-        {/* Input Buscador de Productos (min-w-0 para evitar superposición con selector de cliente) */}
-        <div className="relative flex-1 min-w-0">
+        {/* Input Buscador de Productos (flex-1 min-w-[220px] sin truncamiento en 1280px/1440px) */}
+        <div className="relative flex-1 min-w-[220px]">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" size={15} />
           <input
             ref={searchInputRef}
@@ -277,7 +272,7 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
             placeholder="Buscar productos (F8)..."
             aria-autocomplete="list"
             aria-expanded={showAutocomplete}
-            className="w-full min-h-[38px] sm:min-h-[42px] pl-7 sm:pl-8 pr-7 py-1.5 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-medium placeholder-slate-400 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:border-slate-400 shadow-xs"
+            className="w-full min-h-[38px] sm:min-h-[42px] pl-8 pr-7 py-1.5 rounded-lg bg-white text-slate-900 text-xs sm:text-sm font-medium placeholder-slate-400 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:border-slate-400 shadow-xs"
           />
           {searchQuery && (
             <button
@@ -305,7 +300,7 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
           <User size={15} className="text-slate-300 shrink-0" />
           <span
             data-testid="pos-header-client-badge"
-            className="max-w-[130px] sm:max-w-[170px] xl:max-w-[220px] truncate font-bold text-left"
+            className="max-w-[120px] xl:max-w-[160px] truncate font-bold text-left"
           >
             {clienteSeleccionado ? (clienteSeleccionado.nombre || clienteSeleccionado.razonSocial || clienteSeleccionado.razonSocialONombre) : 'CONSUMIDOR FINAL'}
           </span>

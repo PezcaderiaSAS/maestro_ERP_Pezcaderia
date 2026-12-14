@@ -129,7 +129,7 @@ describe('TASK-037-02: PrefacturaService - Gestión de Preventas, Hard-Hold y De
 
       const resCobro = await service.registrarCobroEnCaja(cobroInput);
       expect(resCobro.ok).toBe(true);
-      expect(resCobro.prefactura?.estado).toBe('PAGADA');
+      expect(resCobro.prefactura?.estado).toBe('FACTURADA');
       expect(resCobro.prefactura?.facturaId).toBeDefined();
       expect(resCobro.prefactura?.pagadoAt).toBeDefined();
       expect(resCobro.prefactura?.hardHoldActivo).toBe(false); // Liberado tras descuento físico de stock al cobrar

@@ -47,9 +47,11 @@ export const DispatchScannerModal: React.FC<DispatchScannerModalProps> = ({
 
   const inputScannerRef = useRef<HTMLInputElement>(null);
 
-  // Carga reactiva de órdenes pagadas listas para despacho
+  // Carga reactiva de órdenes pagadas/facturadas listas para despacho
   const refrescarOrdenes = () => {
-    const list = prefacturaService.obtenerPrefacturasPorTenant(tenantId, 'PAGADA');
+    const list = prefacturaService
+      .obtenerPrefacturasPorTenant(tenantId)
+      .filter((p) => p.estado === 'PAGADA' || p.estado === 'FACTURADA');
     setOrdenesPagadas(list);
   };
 
@@ -89,7 +91,7 @@ export const DispatchScannerModal: React.FC<DispatchScannerModalProps> = ({
       return;
     }
 
-    if (encontrada.estado !== 'PAGADA') {
+    if (encontrada.estado !== 'PAGADA' && encontrada.estado !== 'FACTURADA') {
       if (encontrada.estado === 'PENDIENTE_COBRO' || encontrada.estado === 'EN_COBRO') {
         setMensajeError(
           `La orden ${encontrada.codigoPreventa} está Pendiente de Pago en Caja. El cliente debe pagar primero en ventanilla.`

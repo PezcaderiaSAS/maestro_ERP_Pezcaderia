@@ -11,6 +11,7 @@ import {
   resolveWarehouseKey,
   resolveWarehouseStockBucket,
   applyWarehouseStockDeltaImmutable,
+  normalizeWarehouseSlug,
 } from '../utils/warehouseKeyResolver';
 import { resolveActorUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
 import { useWarehouseStore } from './useWarehouseStore';
@@ -20,6 +21,16 @@ function getActiveTenantIdSafe(): string | null {
     return useAuthStore.getState().activeTenant?.id || null;
   } catch {
     return null;
+  }
+}
+
+function getWarehouseStateSafe() {
+  try {
+    return typeof (useWarehouseStore as any)?.getState === 'function'
+      ? useWarehouseStore.getState()
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -50,7 +61,7 @@ function loadCatalogTenantSafe<T>(key: 'productsCatalog' | 'productPricings', fa
 
 const STOCK_RESERVED_STORAGE_PREFIX = 'pezcaderia_stock_reserved::';
 
-function persistStockReservedForTenant(
+export function persistStockReservedForTenant(
   tenantId: string | null,
   stockReserved: Record<string, Record<string, number>>
 ): void {
@@ -131,6 +142,16 @@ export interface WmsStockItem {
   sku: string;
   quantity: number;
   batch_id: string | null;
+}
+
+export interface SurgicalStockDelta {
+  sku: string;
+  productoId?: string;
+  bodegaKey?: string;
+  deltaActual?: number;
+  deltaReserved?: number;
+  absoluteActual?: number;
+  absoluteReserved?: number;
 }
 
 let dataService: IDataService = new LocalDataService();
@@ -235,6 +256,8 @@ interface InventoryState {
   stock: Record<string, Record<string, number>>;
   stockFlatMap: Map<string, number>;
   stockReserved: Record<string, Record<string, number>>;
+  stockMutationBatch: number;
+  lastUpdatedSkus: string[];
   // Estado WMS unificado (T-053-13)
   wmsState: WmsLifecycleState;
   currentWarehouseId: string | null;
@@ -251,6 +274,7 @@ interface InventoryState {
   setProductPricings: (pricingsOrUpdater: any) => void;
   setStock: (stockOrUpdater: any) => void;
   setStockAsync: (stockOrUpdater: any) => Promise<void>;
+  applySurgicalStockUpdate: (entries: SurgicalStockDelta[]) => void;
   getProductoById: (id: string) => Producto | undefined;
   reservarStock: (sku: string, bodega: string, qty: number) => Promise<void>;
   releaseReservedStock: (sku: string, bodega: string, qty: number) => Promise<void>;
@@ -270,6 +294,8 @@ export const useInventoryStore = create<InventoryState>()(
   stock: {},
   stockFlatMap: new Map<string, number>(),
   stockReserved: {},
+  stockMutationBatch: 0,
+  lastUpdatedSkus: [],
   wmsState: 'IDLE',
   currentWarehouseId: null,
   wmsStock: [],
@@ -420,7 +446,7 @@ export const useInventoryStore = create<InventoryState>()(
 
   loadStock: async () => {
     const tenantId = getActiveTenantIdSafe();
-    const bodegas = useWarehouseStore.getState().bodegas;
+    const bodegas = getWarehouseStateSafe()?.bodegas || [];
     const restoredReserved = rehydrateStockReservedForTenant(tenantId, bodegas);
     try {
       let raw: any = null;
@@ -658,7 +684,7 @@ export const useInventoryStore = create<InventoryState>()(
         await dataService.update('stock', id, payload);
       }
     } else if (tenantId) {
-      const bodegas = useWarehouseStore.getState().bodegas;
+      const bodegas = getWarehouseStateSafe()?.bodegas || [];
       const products = state.products || [];
       const tenantUuid = resolveTenantUuid(tenantId);
       const changedRows: Array<Record<string, any>> = [];
@@ -702,7 +728,7 @@ export const useInventoryStore = create<InventoryState>()(
 
   reservarStock: async (sku, bodega, qty) => {
     const state = get();
-    const bodegas = useWarehouseStore.getState().bodegas;
+    const bodegas = getWarehouseStateSafe()?.bodegas || [];
     const tenantId = getActiveTenantIdSafe();
     const nextStockReserved = applyWarehouseStockDeltaImmutable(
       state.stockReserved,
@@ -717,7 +743,7 @@ export const useInventoryStore = create<InventoryState>()(
 
   releaseReservedStock: async (sku, bodega, qty) => {
     const state = get();
-    const bodegas = useWarehouseStore.getState().bodegas;
+    const bodegas = getWarehouseStateSafe()?.bodegas || [];
     const tenantId = getActiveTenantIdSafe();
     const nextStockReserved = applyWarehouseStockDeltaImmutable(
       state.stockReserved,
@@ -732,7 +758,7 @@ export const useInventoryStore = create<InventoryState>()(
 
   confirmarDespacho: async (sku, bodega, qtyTeorica, qtyReal) => {
     const state = get();
-    const bodegas = useWarehouseStore.getState().bodegas;
+    const bodegas = getWarehouseStateSafe()?.bodegas || [];
     const tenantId = getActiveTenantIdSafe();
     const newStockReserved = applyWarehouseStockDeltaImmutable(
       state.stockReserved,
@@ -756,6 +782,156 @@ export const useInventoryStore = create<InventoryState>()(
     broadcastL1StockMutation(sku, matchedKey, newStock[matchedKey]?.[sku] ?? 0);
   },
 
+  applySurgicalStockUpdate: (entries: SurgicalStockDelta[]) => {
+    if (!Array.isArray(entries) || entries.length === 0) return;
+
+    set((state) => {
+      const whState = getWarehouseStateSafe();
+      const bodegas = whState?.bodegas || [];
+      const primaryBodega = whState?.getPrimaryBodega?.();
+      const tenantId = getActiveTenantIdSafe();
+
+      let nextStock = state.stock;
+      let stockCloned = false;
+      let nextReserved = state.stockReserved;
+      let reservedCloned = false;
+      let nextFlatMap: Map<string, number> | null = null;
+      const updatedSkusSet = new Set<string>();
+
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        if (!entry) continue;
+        const whInput = entry.bodegaKey || primaryBodega || 'Bodega Principal';
+        const resolvedWh = resolveWarehouseKey(whInput, bodegas);
+        const normalizedAliases = new Set(resolvedWh.aliases.map((a) => normalizeWarehouseSlug(a)));
+
+        const wantsActual = entry.deltaActual !== undefined || entry.absoluteActual !== undefined;
+        const wantsReserved = entry.deltaReserved !== undefined || entry.absoluteReserved !== undefined;
+
+        if (wantsActual) {
+          const { matchedKey, bucket } = resolveWarehouseStockBucket(nextStock, whInput, bodegas);
+          const effectiveKey =
+            entry.sku && Object.prototype.hasOwnProperty.call(bucket, entry.sku)
+              ? entry.sku
+              : entry.productoId && Object.prototype.hasOwnProperty.call(bucket, entry.productoId)
+              ? entry.productoId
+              : entry.sku || entry.productoId || '';
+
+          if (effectiveKey) {
+            const currentVal = typeof bucket[effectiveKey] === 'number' ? bucket[effectiveKey] : 0;
+            const nextVal =
+              entry.absoluteActual !== undefined
+                ? Math.max(0, Number(Number(entry.absoluteActual).toFixed(4)))
+                : Math.max(0, Number((currentVal + (Number(entry.deltaActual) || 0)).toFixed(4)));
+
+            if (!stockCloned) {
+              nextStock = { ...state.stock };
+              stockCloned = true;
+            }
+            if (!nextFlatMap) {
+              nextFlatMap = new Map(state.stockFlatMap);
+            }
+
+            let updatedAnyAlias = false;
+            for (const existingKey of Object.keys(nextStock)) {
+              if (existingKey === matchedKey || normalizedAliases.has(normalizeWarehouseSlug(existingKey))) {
+                nextStock[existingKey] = {
+                  ...(nextStock[existingKey] || {}),
+                  [effectiveKey]: nextVal,
+                };
+                nextFlatMap.set(`${effectiveKey}__${existingKey}`, nextVal);
+                if (entry.sku && entry.sku !== effectiveKey) {
+                  nextFlatMap.set(`${entry.sku}__${existingKey}`, nextVal);
+                }
+                updatedAnyAlias = true;
+              }
+            }
+
+            if (!updatedAnyAlias) {
+              nextStock[matchedKey] = {
+                ...bucket,
+                [effectiveKey]: nextVal,
+              };
+              nextFlatMap.set(`${effectiveKey}__${matchedKey}`, nextVal);
+              if (entry.sku && entry.sku !== effectiveKey) {
+                nextFlatMap.set(`${entry.sku}__${matchedKey}`, nextVal);
+              }
+            }
+
+            if (entry.sku) updatedSkusSet.add(entry.sku);
+            if (entry.productoId) updatedSkusSet.add(entry.productoId);
+            if (!entry.sku && !entry.productoId) updatedSkusSet.add(effectiveKey);
+          }
+        }
+
+        if (wantsReserved) {
+          const { matchedKey, bucket } = resolveWarehouseStockBucket(nextReserved, whInput, bodegas);
+          const effectiveKey =
+            entry.sku && Object.prototype.hasOwnProperty.call(bucket, entry.sku)
+              ? entry.sku
+              : entry.productoId && Object.prototype.hasOwnProperty.call(bucket, entry.productoId)
+              ? entry.productoId
+              : entry.sku || entry.productoId || '';
+
+          if (effectiveKey) {
+            const currentVal = typeof bucket[effectiveKey] === 'number' ? bucket[effectiveKey] : 0;
+            const nextVal =
+              entry.absoluteReserved !== undefined
+                ? Math.max(0, Number(Number(entry.absoluteReserved).toFixed(4)))
+                : Math.max(0, Number((currentVal + (Number(entry.deltaReserved) || 0)).toFixed(4)));
+
+            if (!reservedCloned) {
+              nextReserved = { ...state.stockReserved };
+              reservedCloned = true;
+            }
+
+            let updatedAnyAlias = false;
+            for (const existingKey of Object.keys(nextReserved)) {
+              if (existingKey === matchedKey || normalizedAliases.has(normalizeWarehouseSlug(existingKey))) {
+                nextReserved[existingKey] = {
+                  ...(nextReserved[existingKey] || {}),
+                  [effectiveKey]: nextVal,
+                };
+                updatedAnyAlias = true;
+              }
+            }
+
+            if (!updatedAnyAlias) {
+              nextReserved[matchedKey] = {
+                ...bucket,
+                [effectiveKey]: nextVal,
+              };
+            }
+
+            if (entry.sku) updatedSkusSet.add(entry.sku);
+            if (entry.productoId) updatedSkusSet.add(entry.productoId);
+            if (!entry.sku && !entry.productoId) updatedSkusSet.add(effectiveKey);
+          }
+        }
+      }
+
+      if (stockCloned && tenantId) {
+        try {
+          localDb.saveForTenant('stock', tenantId, nextStock);
+        } catch {}
+      }
+      if (reservedCloned && tenantId) {
+        persistStockReservedForTenant(tenantId, nextReserved);
+      }
+
+      if (!stockCloned && !reservedCloned) {
+        return state;
+      }
+
+      return {
+        ...(stockCloned && nextFlatMap ? { stock: nextStock, stockFlatMap: nextFlatMap } : {}),
+        ...(reservedCloned ? { stockReserved: nextReserved } : {}),
+        stockMutationBatch: state.stockMutationBatch + 1,
+        lastUpdatedSkus: Array.from(updatedSkusSet),
+      };
+    });
+  },
+
   resetError: () => set({ error: null }),
 
   reset: () =>
@@ -766,6 +942,8 @@ export const useInventoryStore = create<InventoryState>()(
       stock: {},
       stockFlatMap: new Map<string, number>(),
       stockReserved: {},
+      stockMutationBatch: 0,
+      lastUpdatedSkus: [],
       wmsState: 'IDLE',
       currentWarehouseId: null,
       wmsStock: [],
@@ -778,7 +956,7 @@ export const useInventoryStore = create<InventoryState>()(
   fetchStockByWarehouse: async (warehouseId: string) => {
     set({ wmsState: 'LOADING_STOCK', isLoading: true, error: null });
     try {
-      const bodegas = useWarehouseStore.getState().bodegas;
+      const bodegas = getWarehouseStateSafe()?.bodegas || [];
       const resolved = resolveWarehouseKey(warehouseId, bodegas);
       const supabase = getSupabaseClient();
       const { data, error } = await supabase
@@ -824,7 +1002,7 @@ export const useInventoryStore = create<InventoryState>()(
       const tenantId = authState.activeTenant?.id || authState.currentUser?.tenantId || null;
       const branchId = (authState.currentUser as any)?.branchId || tenantId;
       const actorId = authState.currentUser?.id || null;
-      const bodegas = useWarehouseStore.getState().bodegas;
+      const bodegas = getWarehouseStateSafe()?.bodegas || [];
       const srcWh = resolveWarehouseKey(payload.sourceWarehouseId, bodegas);
       const dstWh = resolveWarehouseKey(payload.targetWarehouseId, bodegas);
 
@@ -878,7 +1056,7 @@ export const useInventoryStore = create<InventoryState>()(
       const tenantId = authState.activeTenant?.id || authState.currentUser?.tenantId || null;
       const branchId = (authState.currentUser as any)?.branchId || tenantId;
       const actorId = authState.currentUser?.id || null;
-      const bodegas = useWarehouseStore.getState().bodegas;
+      const bodegas = getWarehouseStateSafe()?.bodegas || [];
       const targetWh = resolveWarehouseKey(payload.warehouseId, bodegas);
 
       const supabase = getSupabaseClient();

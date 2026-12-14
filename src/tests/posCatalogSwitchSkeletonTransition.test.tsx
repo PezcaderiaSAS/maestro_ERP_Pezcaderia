@@ -365,11 +365,11 @@ describe('POS Catalog Atomic Skeleton Transition & Multi-Tenant Concurrency (R1-
       expect(labelCategoria.className).toContain('text-slate-600');
       expect(labelCategoria.className).not.toContain('text-slate-400');
 
-      // Las etiquetas de stock deben ser text-slate-600
+      // Las etiquetas/badges de stock deben cumplir alto contraste WCAG AAA (>= 7:1), sin text-slate-400
       const stockLabels = screen.getAllByText(/Stock:/i);
       expect(stockLabels.length).toBeGreaterThan(0);
       stockLabels.forEach((el) => {
-        expect(el.className).toContain('text-slate-600');
+        expect(el.className).toMatch(/text-(emerald-800|amber-800|rose-700|slate-600)/);
         expect(el.className).not.toContain('text-slate-400');
       });
     });

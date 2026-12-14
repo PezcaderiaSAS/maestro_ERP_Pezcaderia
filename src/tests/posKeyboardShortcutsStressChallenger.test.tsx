@@ -157,15 +157,15 @@ describe('M4 Empirical Stress Challenger Suite: Keyboard Shortcuts Interceptor',
       expect(onEmitirComandaSpy).not.toHaveBeenCalled();
     });
 
-    it('1.4 Transición reactiva de estado: 1er F2 emite, rerender con isSubmitting: true bloquea los siguientes 25 F2', () => {
+    it('1.4 Transición reactiva de estado: 1er F6 emite, rerender con isSubmitting: true bloquea los siguientes 25 F6', () => {
       const onEmitirComandaSpy = vi.fn();
       const { rerender, props } = renderInteractivePOSView({
         isSubmitting: false,
         onEmitirComanda: onEmitirComandaSpy,
       });
 
-      // Primer F2: debe emitir
-      fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
+      // Primer F6: debe emitir
+      fireEvent.keyDown(window, { key: 'F6', code: 'F6' });
       expect(onEmitirComandaSpy).toHaveBeenCalledTimes(1);
 
       // Simular cambio reactivo del store o componente contenedor: isSubmitting = true
@@ -173,7 +173,7 @@ describe('M4 Empirical Stress Challenger Suite: Keyboard Shortcuts Interceptor',
 
       // Ráfaga agresiva subsecuente de 25 pulsaciones
       for (let i = 0; i < 25; i++) {
-        fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
+        fireEvent.keyDown(window, { key: 'F6', code: 'F6' });
       }
 
       // No debe haber incrementado
@@ -460,7 +460,7 @@ describe('M4 Empirical Stress Challenger Suite: Keyboard Shortcuts Interceptor',
       expect(onEscapeSpy).toHaveBeenCalledTimes(1);
     });
 
-    it('4.3 En POSMultivendorView con modal de balanza abierto, F2 y F9 no emiten ni cobran, y Escape cierra el modal', () => {
+    it('4.3 En POSMultivendorView con modal de balanza abierto, F6 y F2 no emiten ni cobran, y Escape cierra el modal', () => {
       const onEmitirComandaSpy = vi.fn();
       const onCobrarCajaSpy = vi.fn();
       renderInteractivePOSView({
@@ -473,9 +473,9 @@ describe('M4 Empirical Stress Challenger Suite: Keyboard Shortcuts Interceptor',
       fireEvent.click(robCard);
       expect(screen.getByRole('dialog')).toBeInTheDocument();
 
-      // Disparar F2 y F9 mientras el modal de balanza está abierto
+      // Disparar F6 y F2 mientras el modal de balanza está abierto
+      fireEvent.keyDown(window, { key: 'F6' });
       fireEvent.keyDown(window, { key: 'F2' });
-      fireEvent.keyDown(window, { key: 'F9' });
       expect(onEmitirComandaSpy).not.toHaveBeenCalled();
       expect(onCobrarCajaSpy).not.toHaveBeenCalled();
 
@@ -483,8 +483,8 @@ describe('M4 Empirical Stress Challenger Suite: Keyboard Shortcuts Interceptor',
       fireEvent.keyDown(window, { key: 'Escape' });
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-      // Con el modal cerrado, ahora F2 sí puede emitir
-      fireEvent.keyDown(window, { key: 'F2' });
+      // Con el modal cerrado, ahora F6 sí puede emitir
+      fireEvent.keyDown(window, { key: 'F6' });
       expect(onEmitirComandaSpy).toHaveBeenCalledTimes(1);
     });
 

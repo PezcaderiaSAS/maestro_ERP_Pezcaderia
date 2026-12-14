@@ -634,7 +634,7 @@ describe('Tier 2: Boundaries & Adversarial Hardening Suite (/mostrador)', () => 
       });
 
       expect(cobro.ok).toBe(true);
-      expect(cobro.prefactura?.estado).toBe('PAGADA');
+      expect(cobro.prefactura?.estado).toBe('FACTURADA');
     });
   });
 

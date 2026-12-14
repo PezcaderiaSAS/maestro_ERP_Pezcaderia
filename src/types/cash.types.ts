@@ -220,3 +220,67 @@ export interface ICashService {
   getMovimientosPorTurno(turnoId: string): Promise<MovimientoCaja[]>;
   registrarTraslado(traslado: Omit<TrasladoDinero, 'id' | 'createdAt' | 'updatedAt' | 'createdBy' | 'estado'>): Promise<TrasladoDinero>;
 }
+
+// ---------------------------------------------------------------------------
+// Flujo de Caja & Salidas de Dinero (caja_movimientos)
+// ---------------------------------------------------------------------------
+
+export type NaturalezaMovimientoCaja = 'INGRESO' | 'EGRESO';
+
+export type TipoSalidaCaja =
+  | 'GASTO_OPERATIVO'
+  | 'RETIRO_EFECTIVO'
+  | 'VALE_NOMINA'
+  | 'DEVOLUCION_CLIENTE'
+  | 'OTRO';
+
+export type TipoMovimientoCajaFlujo =
+  | 'INGRESO_BASE'
+  | 'INGRESO_VENTA'
+  | 'INGRESO_ABONO'
+  | 'INGRESO_OTRO'
+  | TipoSalidaCaja;
+
+export type MedioPagoCajaMovimiento =
+  | 'EFECTIVO'
+  | 'TRANSFERENCIA'
+  | 'BILLETERA_DIGITAL'
+  | 'DATAFONO';
+
+export type EstadoMovimientoCaja = 'ACTIVO' | 'ANULADO';
+
+export interface CajaMovimiento {
+  id: string;
+  tenantId: string;
+  sesionCajaId: string;
+  naturaleza: NaturalezaMovimientoCaja;
+  tipoMovimiento: TipoMovimientoCajaFlujo;
+  medioPago: MedioPagoCajaMovimiento;
+  monto: number;
+  categoriaGasto?: string | null;
+  terceroNombre?: string | null;
+  concepto: string;
+  soporteUrl?: string | null;
+  usuarioRegistroId: string;
+  usuarioRegistroNombre?: string | null;
+  estado: EstadoMovimientoCaja;
+  motivoAnulacion?: string | null;
+  anuladoPorId?: string | null;
+  anuladoAt?: string | null;
+  referenciaId?: string | null;
+  createdAt: string;
+}
+
+export interface FlujoCajaTurnoResumen {
+  baseInicial: number;
+  ingresosEfectivo: number;
+  egresosEfectivo: number;
+  egresosNoEfectivo: number;
+  totalIngresos: number;
+  totalGastosYSalidas: number;
+  efectivoTeoricoEnCaja: number;
+  flujoNetoTurno: number;
+  cantidadIngresosActivos?: number;
+  cantidadEgresosActivos?: number;
+  cantidadAnulados?: number;
+}

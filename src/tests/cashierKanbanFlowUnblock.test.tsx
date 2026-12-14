@@ -108,7 +108,7 @@ describe('R2: Cashier Kanban Flow Unblocking & Multi-Directional State Transitio
       cajeroId
     );
     expect(exitoPagar).toBe(true);
-    expect(prefacturaService.buscarPorCodigo(tenantId, prefId)?.estado).toBe('PAGADA');
+    expect(prefacturaService.buscarPorCodigo(tenantId, prefId)?.estado).toBe('FACTURADA');
   });
 
   it('2. El rol cajero no es forzado a modo monitor y tiene disponibles botones ergonómicos de atención rápida', async () => {
@@ -199,7 +199,7 @@ describe('R2: Cashier Kanban Flow Unblocking & Multi-Directional State Transitio
     fireEvent.click(screen.getByTestId('btn-confirmar-recaudo-caja'));
 
     await waitFor(() => {
-      expect(prefacturaService.buscarPorCodigo(tenantId, prefId)?.estado).toBe('PAGADA');
+      expect(prefacturaService.buscarPorCodigo(tenantId, prefId)?.estado).toBe('FACTURADA');
     });
   });
 
@@ -229,7 +229,7 @@ describe('R2: Cashier Kanban Flow Unblocking & Multi-Directional State Transitio
 
     expect(res).toBe(true);
     const prefPagada = prefacturaService.buscarPorCodigo(tenantId, prefId);
-    expect(prefPagada?.estado).toBe('PAGADA');
+    expect(prefPagada?.estado).toBe('FACTURADA');
     expect(prefPagada?.metodoPago).toBe('DATAFONO');
   });
 });

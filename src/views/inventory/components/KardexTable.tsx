@@ -116,7 +116,8 @@ export const KardexTable: React.FC<KardexTableProps> = ({
     filteredMovements.forEach((m) => {
       const esEntrada =
         m.tipo_movimiento.startsWith('ENTRADA') ||
-        m.tipo_movimiento === 'DEVOLUCION_CLIENTE';
+        m.tipo_movimiento === 'DEVOLUCION_CLIENTE' ||
+        m.tipo_movimiento === 'CARGA_INICIAL_PRUEBAS';
 
       if (esEntrada) {
         totalEntradasKg += m.cantidad_kg;
@@ -282,6 +283,8 @@ export const KardexTable: React.FC<KardexTableProps> = ({
 
   const getTipoBadge = (tipo: TipoMovimientoKardex) => {
     switch (tipo) {
+      case 'CARGA_INICIAL_PRUEBAS':
+        return 'bg-lime-500/20 text-lime-300 border-lime-500/30';
       case 'ENTRADA_COMPRA':
         return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
       case 'ENTRADA_PRODUCTO_TERMINADO':
@@ -406,6 +409,7 @@ export const KardexTable: React.FC<KardexTableProps> = ({
               className="bg-slate-800/80 border border-white/10 rounded-xl px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-cyan-500 cursor-pointer"
             >
               <option value="TODOS">Todos los Movimientos</option>
+              <option value="CARGA_INICIAL_PRUEBAS">📦 Carga Inicial Pruebas</option>
               <option value="ENTRADA_COMPRA">📥 Entradas por Compra</option>
               <option value="SALIDA_VENTA_POS">🛒 Salidas POS</option>
               <option value="SALIDA_DESPACHO_B2B">🚚 Salidas B2B</option>
@@ -561,7 +565,8 @@ export const KardexTable: React.FC<KardexTableProps> = ({
                 paginatedMovements.map((m) => {
                   const esEntrada =
                     m.tipo_movimiento.startsWith('ENTRADA') ||
-                    m.tipo_movimiento === 'DEVOLUCION_CLIENTE';
+                    m.tipo_movimiento === 'DEVOLUCION_CLIENTE' ||
+                    m.tipo_movimiento === 'CARGA_INICIAL_PRUEBAS';
 
                   return (
                     <tr

@@ -5,6 +5,7 @@ export type EstadoPrefactura =
   | 'PENDIENTE_COBRO'
   | 'EN_COBRO'
   | 'PAGADA'
+  | 'FACTURADA'
   | 'DESPACHADA'
   | 'ANULADA';
 
@@ -57,6 +58,7 @@ export interface EmitirPrefacturaInput {
   vendedorId: string;
   vendedorNombre: string;
   vendedorCodigo?: string;
+  bodegaId?: string;
   terminalId: string; // ej: 'TERM-01'
   clienteDocumento?: string;
   clienteNombre?: string;
@@ -73,6 +75,7 @@ export interface Prefactura {
   vendedorId: string;
   vendedorNombre: string;
   vendedorCodigo?: string;
+  bodegaId?: string;
   terminalId: string;
   clienteDocumento?: string;
   clienteNombre?: string;
@@ -110,6 +113,7 @@ export interface CobrarPrefacturaInput {
   tenantId: string;
   cajeroId: string;
   turnoId: string;
+  bodegaId?: string;
   montoTotal: number;
   pagos: PagoCobroInput[];
   plazoDias?: number;

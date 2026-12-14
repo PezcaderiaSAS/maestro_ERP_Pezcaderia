@@ -276,8 +276,8 @@ describe('Milestone M3: Caja Única & Tablero Kanban (Features F11–F18)', () =
       expect(screen.getByText(/Flujo de Ventas & Recaudo de Caja/i)).toBeInTheDocument();
     });
 
-    // Alternar nuevamente con tecla F9
-    fireEvent.keyDown(window, { key: 'F9' });
+    // Alternar nuevamente mediante la pestaña Flujo de Caja (F9 dentro de Kanban queda reservado para cobro rápido)
+    fireEvent.click(tabFlujo);
 
     await waitFor(() => {
       expect(screen.queryByTestId('caja-kanban-container')).not.toBeInTheDocument();

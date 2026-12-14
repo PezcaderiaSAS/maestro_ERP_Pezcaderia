@@ -40,7 +40,7 @@ export interface MovimientoInventario {
   id: string;
   tenantId?: string;
   timestamp: string;
-  tipo: 'ENTRADA_COMPRA' | 'TRASLADO_SALIDA' | 'TRASLADO_ENTRADA' | 'PRODUCCION_CONSUMO' | 'PRODUCCION_SALIDA' | 'VENTA' | 'AJUSTE';
+  tipo: 'CARGA_INICIAL_PRUEBAS' | 'ENTRADA_COMPRA' | 'SALIDA_VENTA_POS' | 'TRASLADO_SALIDA' | 'TRASLADO_ENTRADA' | 'PRODUCCION_CONSUMO' | 'PRODUCCION_SALIDA' | 'VENTA' | 'AJUSTE';
   sku: string;
   nombreProducto: string;
   bodegaOrigen?: string;

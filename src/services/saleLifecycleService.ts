@@ -20,7 +20,15 @@ import { prefacturaService } from './prefacturaService';
 import { PosDraftService } from './posDraftService';
 import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
 import { useCashierKanbanStore } from '../stores/useCashierKanbanStore';
-import { useInventoryStore, broadcastL1StockMutation } from '../store/useInventoryStore';
+import {
+  useInventoryStore,
+  broadcastL1StockMutation,
+  type SurgicalStockDelta,
+} from '../store/useInventoryStore';
+import {
+  getNetAvailableStock,
+  formatInsufficientStockError,
+} from './stockAvailabilityService';
 import { useWarehouseStore } from '../store/useWarehouseStore';
 import { useOrderStore } from '../store/useOrderStore';
 import { useMovementStore } from '../store/useMovementStore';
@@ -52,6 +60,16 @@ function isTestEnvironment(): boolean {
   const isNodeTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
   const isViteTest = typeof import.meta !== 'undefined' && (import.meta as any).env?.MODE === 'test';
   return Boolean(isNodeTest || isViteTest);
+}
+
+function getWarehouseStateSafe() {
+  try {
+    return typeof (useWarehouseStore as any)?.getState === 'function'
+      ? useWarehouseStore.getState()
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function getIdempotencyStorageKey(tenantId: string): string {
@@ -110,6 +128,21 @@ function normalizeUnidadPedido(unidad?: string): 'kg' | 'und' | 'lb' | 'g' {
   if (u === 'lb') return 'lb';
   if (u === 'gr' || u === 'g') return 'g';
   return 'kg';
+}
+
+function computePrefItemQty(pi: {
+  cantidad?: number;
+  modalidadVenta?: string;
+  pesoEstimado?: number;
+}): number {
+  if (
+    (pi.modalidadVenta === 'CATCH_WEIGHT_PIEZAS' || pi.modalidadVenta === 'PESO_DIRECTO') &&
+    typeof pi.pesoEstimado === 'number' &&
+    pi.pesoEstimado > 0
+  ) {
+    return pi.pesoEstimado;
+  }
+  return Number(pi.cantidad || 0);
 }
 
 function failResult(
@@ -277,9 +310,10 @@ export class SaleLifecycleService implements ISaleLifecycleService {
     }
 
     // 5. Resolución canónica de bodega y validación previa de stock (Hard-Hold aware)
-    const bodegas = useWarehouseStore.getState().bodegas;
+    const whState = getWarehouseStateSafe();
+    const bodegas = whState?.bodegas || [];
     const resolvedWh = resolveWarehouseKey(
-      input.bodegaId || input.bodegaNombre || useWarehouseStore.getState().getPrimaryBodega(),
+      input.bodegaId || input.bodegaNombre || whState?.getPrimaryBodega?.(),
       bodegas
     );
 
@@ -292,7 +326,11 @@ export class SaleLifecycleService implements ISaleLifecycleService {
       if (prefactura.estado === 'ANULADA') {
         return failResult('No se puede cobrar una preventa anulada.', 'ERROR_PERSISTENCIA');
       }
-      if (prefactura.estado === 'PAGADA' || prefactura.estado === 'DESPACHADA') {
+      if (
+        prefactura.estado === 'PAGADA' ||
+        prefactura.estado === 'FACTURADA' ||
+        prefactura.estado === 'DESPACHADA'
+      ) {
         return failResult('Esta preventa ya fue pagada con anterioridad.', 'ERROR_PERSISTENCIA');
       }
     }
@@ -304,6 +342,17 @@ export class SaleLifecycleService implements ISaleLifecycleService {
     const whDescriptor = { id: resolvedWh.bodegaId, nombre: resolvedWh.bodegaNombre };
 
     if (shouldEnforceStock) {
+      const { bucket } = resolveWarehouseStockBucket(invState.stock, whDescriptor, bodegas);
+      const groupedValidation = new Map<
+        string,
+        {
+          sku: string;
+          productoId: string;
+          catalogProduct: any;
+          totalRequested: number;
+        }
+      >();
+
       for (const item of input.items) {
         const catalogProduct = invState.products.find(
           (p) => p.id === item.productoId || p.sku === item.sku
@@ -311,30 +360,56 @@ export class SaleLifecycleService implements ISaleLifecycleService {
         if (catalogProduct?.control_inventario === false) continue;
 
         // Si en modo test el catálogo está completamente vacío para este SKU y no hay bucket en stock, omitir bloqueo
-        const { bucket } = resolveWarehouseStockBucket(invState.stock, whDescriptor, bodegas);
-        if (allowTestShiftFallback && !catalogProduct && bucket[item.sku] === undefined && Object.keys(bucket).length === 0) {
+        if (
+          allowTestShiftFallback &&
+          !catalogProduct &&
+          bucket[item.sku] === undefined &&
+          bucket[item.productoId] === undefined &&
+          Object.keys(bucket).length === 0
+        ) {
           continue;
         }
 
-        const physical = getWarehouseStockQuantity(invState.stock, item.sku, whDescriptor, bodegas);
-        const totalReserved = getWarehouseStockQuantity(
+        const canonicalKey = catalogProduct?.sku || item.sku || item.productoId;
+        const qty = Number(item.cantidad) || 0;
+        const existing = groupedValidation.get(canonicalKey);
+        if (existing) {
+          existing.totalRequested += qty;
+        } else {
+          groupedValidation.set(canonicalKey, {
+            sku: item.sku,
+            productoId: item.productoId,
+            catalogProduct,
+            totalRequested: qty,
+          });
+        }
+      }
+
+      for (const [canonicalKey, entry] of groupedValidation.entries()) {
+        const netWithHolds = getNetAvailableStock(
+          invState.stock,
           invState.stockReserved,
-          item.sku,
+          entry.catalogProduct || { id: entry.productoId, sku: entry.sku },
           whDescriptor,
           bodegas
         );
         const thisPrefHold =
           prefactura && prefactura.hardHoldActivo
             ? (prefactura.items || [])
-                .filter((pi) => pi.sku === item.sku || pi.productoId === item.productoId)
-                .reduce((sum, pi) => sum + Number(pi.cantidad || 0), 0)
+                .filter(
+                  (pi) =>
+                    pi.sku === entry.sku ||
+                    pi.sku === canonicalKey ||
+                    pi.productoId === entry.productoId
+                )
+                .reduce((sum, pi) => sum + computePrefItemQty(pi), 0)
             : 0;
-        const otherReserved = Math.max(0, totalReserved - thisPrefHold);
-        const netAvailable = physical - otherReserved;
+        const netAvailable =
+          netWithHolds === Infinity ? Infinity : netWithHolds + thisPrefHold;
 
-        if (netAvailable + 0.0001 < Number(item.cantidad)) {
+        if (netAvailable !== Infinity && netAvailable + 0.0001 < entry.totalRequested) {
           return failResult(
-            `Stock insuficiente para ${item.nombre} (${item.sku}). Disponible neto: ${netAvailable}, requerido: ${item.cantidad}.`,
+            formatInsufficientStockError(netAvailable),
             'STOCK_INSUFICIENTE'
           );
         }
@@ -389,18 +464,26 @@ export class SaleLifecycleService implements ISaleLifecycleService {
           monto: p.monto,
           referenciaComprobante: p.referenciaComprobante,
         }));
-        const cobroPrefRes = await prefacturaService.registrarCobroEnCaja({
-          tenantId,
-          prefacturaId: prefactura.id,
-          cajeroId: actorId,
-          turnoId: activeTurno?.id || 'TURNO-CAJA',
-          montoTotal: input.totalFinal,
-          pagos: cobroPagos,
-          plazoDias: input.plazoDias,
-          fechaLimite: input.fechaVencimiento,
-          efectivoRecibido: cashGross > 0 ? efectivoRecibido : input.efectivoRecibido,
-          cambioEntregado,
-        });
+        const cobroPrefRes = await prefacturaService.registrarCobroEnCaja(
+          {
+            tenantId,
+            prefacturaId: prefactura.id,
+            cajeroId: actorId,
+            turnoId: activeTurno?.id || 'TURNO-CAJA',
+            bodegaId: resolvedWh.bodegaId,
+            montoTotal: input.totalFinal,
+            pagos: cobroPagos,
+            plazoDias: input.plazoDias,
+            fechaLimite: input.fechaVencimiento,
+            efectivoRecibido: cashGross > 0 ? efectivoRecibido : input.efectivoRecibido,
+            cambioEntregado,
+          },
+          {
+            skipStockActualDeduction: true,
+            skipKardexAndMovement: true,
+            facturaIdOverride: consecutivoFactura,
+          }
+        );
         if (!cobroPrefRes.ok) {
           return failResult(
             cobroPrefRes.error || 'No se pudo registrar el cobro de la preventa.',
@@ -440,9 +523,16 @@ export class SaleLifecycleService implements ISaleLifecycleService {
       }
     }
 
-    // 9. (b) Deducción de Stock en Bodega + Broadcast L1 + FEFO RPC/Outbox
+    // 9. (b) Deducción quirúrgica O(k) de Stock en Bodega + Broadcast L1 + FEFO RPC/Outbox
     let stockDescontado = false;
-    let updatedStock = { ...useInventoryStore.getState().stock };
+    const surgicalDeltas: SurgicalStockDelta[] = [];
+    const broadcastTargets: Array<{ sku: string; matchedKey: string }> = [];
+    const currentStockSnapshot = useInventoryStore.getState().stock;
+    const { matchedKey: whMatchedKey, bucket: whBucket } = resolveWarehouseStockBucket(
+      currentStockSnapshot,
+      whDescriptor,
+      bodegas
+    );
 
     for (const item of input.items) {
       const catalogProduct = invState.products.find(
@@ -450,34 +540,40 @@ export class SaleLifecycleService implements ISaleLifecycleService {
       );
       if (catalogProduct?.control_inventario === false) continue;
 
-      const { matchedKey, bucket } = resolveWarehouseStockBucket(updatedStock, whDescriptor, bodegas);
       if (
         allowTestShiftFallback &&
         !catalogProduct &&
-        bucket[item.sku] === undefined &&
-        Object.keys(bucket).length === 0
+        whBucket[item.sku] === undefined &&
+        whBucket[item.productoId] === undefined &&
+        Object.keys(whBucket).length === 0
       ) {
         continue;
       }
 
-      updatedStock = applyWarehouseStockDeltaImmutable(
-        updatedStock,
-        item.sku,
-        -Number(item.cantidad),
-        whDescriptor,
-        bodegas
-      );
+      surgicalDeltas.push({
+        sku: item.sku,
+        productoId: item.productoId,
+        bodegaKey: resolvedWh.canonicalKey,
+        deltaActual: -Number(item.cantidad),
+      });
+      broadcastTargets.push({ sku: item.sku, matchedKey: whMatchedKey });
+    }
+
+    if (surgicalDeltas.length > 0) {
+      useInventoryStore.getState().applySurgicalStockUpdate(surgicalDeltas);
       stockDescontado = true;
-      const newQty = updatedStock[matchedKey]?.[item.sku] ?? 0;
-      broadcastL1StockMutation(item.sku, matchedKey, newQty);
+      const latestStock = useInventoryStore.getState().stock;
+      for (const target of broadcastTargets) {
+        broadcastL1StockMutation(
+          target.sku,
+          target.matchedKey,
+          latestStock[target.matchedKey]?.[target.sku] ?? 0
+        );
+      }
     }
 
-    if (stockDescontado) {
-      await useInventoryStore.getState().setStockAsync(updatedStock);
-    }
-
-    // Sincronización FEFO remota con fallback a Outbox (solo ítems con control_inventario)
-    if (!isTestEnvironment()) {
+    // Sincronización FEFO remota con fallback a Outbox para ventas directas (sin comanda)
+    if (!isTestEnvironment() && !prefactura) {
       for (const item of input.items) {
         const catalogProduct = invState.products.find(
           (p) => p.id === item.productoId || p.sku === item.sku
@@ -538,7 +634,7 @@ export class SaleLifecycleService implements ISaleLifecycleService {
             : `mov-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         tenantId,
         timestamp: nowIso,
-        tipo: 'VENTA',
+        tipo: tipoKardex === 'SALIDA_VENTA_POS' ? 'SALIDA_VENTA_POS' : 'VENTA',
         sku: item.sku,
         nombreProducto: item.nombre,
         bodegaOrigen: resolvedWh.bodegaUuid,
@@ -844,9 +940,10 @@ export class SaleLifecycleService implements ISaleLifecycleService {
       }
     }
 
-    const bodegas = useWarehouseStore.getState().bodegas;
+    const whState = getWarehouseStateSafe();
+    const bodegas = whState?.bodegas || [];
     const resolvedWh = resolveWarehouseKey(
-      input.bodegaId || input.bodegaNombre || useWarehouseStore.getState().getPrimaryBodega(),
+      input.bodegaId || input.bodegaNombre || whState?.getPrimaryBodega?.(),
       bodegas
     );
     const invState = useInventoryStore.getState();

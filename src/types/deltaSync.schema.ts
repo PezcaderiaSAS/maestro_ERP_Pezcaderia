@@ -44,6 +44,7 @@ export const PreventaSyncSchema = z.object({
     .string()
     .regex(/^PRE-\d{4}-\d{5}$/, 'Formato de código inválido (debe ser PRE-YYYY-XXXXX)'),
   terminalId: z.string().min(1, 'La terminal emisora es obligatoria'),
+  bodegaId: z.string().optional(),
   vendedorId: z.string().min(1, 'El vendedorId es obligatorio'),
   vendedorNombre: z.string().min(1, 'El nombre del vendedor es obligatorio'),
   clienteDocumento: z.string().optional(),
@@ -52,7 +53,7 @@ export const PreventaSyncSchema = z.object({
   subtotal: z.number().nonnegative('El subtotal no puede ser negativo'),
   descuentoTotal: z.number().nonnegative('El descuento total no puede ser negativo'),
   total: z.number().positive('El total debe ser positivo'),
-  estado: z.enum(['PENDIENTE_COBRO', 'EN_COBRO', 'PAGADA', 'DESPACHADA', 'ANULADA']),
+  estado: z.enum(['PENDIENTE_COBRO', 'EN_COBRO', 'PAGADA', 'FACTURADA', 'DESPACHADA', 'ANULADA']),
   notas: z.string().optional(),
   detallesDespacho: z.string().optional(),
   cajeroId: z.string().optional(),

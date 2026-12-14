@@ -397,7 +397,7 @@ describe('Tier 4: Real-World Application Scenarios (/mostrador)', () => {
     });
 
     expect(cobroFinal.ok).toBe(true);
-    expect(cobroFinal.prefactura?.estado).toBe('PAGADA');
+    expect(cobroFinal.prefactura?.estado).toBe('FACTURADA');
 
     // 6. La preventa de Santiago permanece disponible en cola para cobro
     const ordenSantiago = prefacturaService.buscarPorCodigo('t-pesca', codigoSantiago);

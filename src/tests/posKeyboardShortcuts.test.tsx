@@ -237,19 +237,19 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
       expect(event.defaultPrevented).toBe(true);
     });
 
-    it('3.2 En POSMultivendorView, presionar F6 invoca onOpenClientModal con carrito vacío', () => {
+    it('3.2 En POSMultivendorView, presionar F3 invoca onOpenClientModal con carrito vacío', () => {
       const onOpenClientModalSpy = vi.fn();
       renderInteractivePOSView({
         cartItems: [],
         onOpenClientModal: onOpenClientModalSpy,
       });
 
-      fireEvent.keyDown(window, { key: 'F6', code: 'F6' });
+      fireEvent.keyDown(window, { key: 'F3', code: 'F3' });
 
       expect(onOpenClientModalSpy).toHaveBeenCalledTimes(1);
     });
 
-    it('3.3 En POSMultivendorView, presionar F6 invoca onOpenClientModal con ítems en el carrito', () => {
+    it('3.3 En POSMultivendorView, presionar F3 invoca onOpenClientModal con ítems en el carrito', () => {
       const onOpenClientModalSpy = vi.fn();
       renderInteractivePOSView({
         cartItems: [createMockCartItem(mockProductUND, 2)],
@@ -258,7 +258,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
         onOpenClientModal: onOpenClientModalSpy,
       });
 
-      fireEvent.keyDown(window, { key: 'F6', code: 'F6' });
+      fireEvent.keyDown(window, { key: 'F3', code: 'F3' });
 
       expect(onOpenClientModalSpy).toHaveBeenCalledTimes(1);
     });
@@ -329,7 +329,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
   // BLOQUE 5: Atajo F2 (Guardar Borrador / Emitir Comanda de Mostrador)
   // =========================================================================
   describe('BLOQUE 5: Atajo F2 (Guardar Borrador / Emitir Comanda de Mostrador)', () => {
-    it('5.1 Presionar F2 con ítems en carrito invoca la emisión de comanda / borrador', () => {
+    it('5.1 Presionar F6 con ítems en carrito invoca la emisión de comanda / borrador', () => {
       const onEmitirComandaSpy = vi.fn();
       renderInteractivePOSView({
         cartItems: [createMockCartItem(mockProductUND, 1)],
@@ -338,7 +338,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
         onEmitirComanda: onEmitirComandaSpy,
       });
 
-      fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
+      fireEvent.keyDown(window, { key: 'F6', code: 'F6' });
 
       expect(onEmitirComandaSpy).toHaveBeenCalledTimes(1);
     });
@@ -388,7 +388,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
   // BLOQUE 6: Atajo F9 (Cobro en Caja / Checkout Inmediato)
   // =========================================================================
   describe('BLOQUE 6: Atajo F9 (Cobro en Caja / Checkout Inmediato)', () => {
-    it('6.1 Presionar F9 con ítems en carrito invoca onCobrarCaja en POSMultivendorView', () => {
+    it('6.1 Presionar F2 con ítems en carrito invoca onCobrarCaja en POSMultivendorView', () => {
       const onCobrarCajaSpy = vi.fn();
       renderInteractivePOSView({
         cartItems: [createMockCartItem(mockProductUND, 1)],
@@ -397,7 +397,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
         onCobrarCaja: onCobrarCajaSpy,
       });
 
-      fireEvent.keyDown(window, { key: 'F9', code: 'F9' });
+      fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
 
       expect(onCobrarCajaSpy).toHaveBeenCalledTimes(1);
     });
@@ -416,7 +416,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
       expect(onCobrarCajaSpy).not.toHaveBeenCalled();
     });
 
-    it('6.3 Presionar F9 degrada elegantemente sin errores si onCobrarCaja no está definido', () => {
+    it('6.3 Presionar F2 degrada elegantemente sin errores si onCobrarCaja no está definido', () => {
       const onEmitirComandaSpy = vi.fn();
       renderInteractivePOSView({
         cartItems: [createMockCartItem(mockProductUND, 1)],
@@ -427,7 +427,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
       });
 
       expect(() => {
-        fireEvent.keyDown(window, { key: 'F9', code: 'F9' });
+        fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
       }).not.toThrow();
 
       expect(onEmitirComandaSpy).toHaveBeenCalledTimes(1);
@@ -669,7 +669,7 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
   // BLOQUE 10: Integración UI Completa en POSMultivendorView
   // =========================================================================
   describe('BLOQUE 10: Integración UI Completa en POSMultivendorView', () => {
-    it('10.1 Flujo integrado F8 -> Búsqueda -> F6 -> Selección Cliente -> F4 -> Descuento -> F2 -> Emisión Comanda', () => {
+    it('10.1 Flujo integrado F8 -> Búsqueda -> F3 -> Selección Cliente -> F4 -> Descuento -> F6 -> Emisión Comanda', () => {
       const onOpenClientModalSpy = vi.fn();
       const onEmitirComandaSpy = vi.fn();
 
@@ -687,8 +687,8 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
       fireEvent.keyDown(window, { key: 'F8', code: 'F8' });
       expect(focusSpy).toHaveBeenCalled();
 
-      // 2. F6: Selector de cliente
-      fireEvent.keyDown(window, { key: 'F6', code: 'F6' });
+      // 2. F3: Selector de cliente
+      fireEvent.keyDown(window, { key: 'F3', code: 'F3' });
       expect(onOpenClientModalSpy).toHaveBeenCalledTimes(1);
 
       // 3. F4: Descuento global
@@ -699,8 +699,8 @@ describe('Hito M4: Interceptor Global de Atajos de Teclado POS (SPEC-057 Tarea 4
       fireEvent.keyDown(window, { key: 'Escape', code: 'Escape' });
       expect(screen.queryByTestId('pos-discount-popover')).not.toBeInTheDocument();
 
-      // 4. F2: Emisión comanda
-      fireEvent.keyDown(window, { key: 'F2', code: 'F2' });
+      // 4. F6: Emisión comanda
+      fireEvent.keyDown(window, { key: 'F6', code: 'F6' });
       expect(onEmitirComandaSpy).toHaveBeenCalledTimes(1);
     });
 

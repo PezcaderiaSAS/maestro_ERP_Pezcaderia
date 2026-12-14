@@ -125,22 +125,26 @@ describe('Milestone M2: POS Multivendedor & Ergonomía (Features F5–F10)', () 
     it('debe renderizar los botones de vendedores de mostrador con min-h-[44px] y padding táctil accesible', () => {
       render(<POSView />);
 
-      const btnVendedor1 = screen.getAllByText('Diego Díaz')[0].closest('button');
-      expect(btnVendedor1).not.toBeNull();
-      expect(btnVendedor1).toHaveClass('min-h-[44px]');
-      expect(btnVendedor1).toHaveClass('px-3.5', 'py-2.5');
+      const trigger = screen.getByTestId('seller-accordion-trigger');
+      expect(trigger).toBeInTheDocument();
+      expect(trigger).toHaveClass('min-h-[44px]');
+      expect(trigger).toHaveTextContent('Diego Díaz');
 
-      const btnVendedor2 = screen.getAllByText('Luis Banquez')[0].closest('button');
-      expect(btnVendedor2).not.toBeNull();
-      expect(btnVendedor2).toHaveClass('min-h-[44px]');
+      fireEvent.click(trigger);
+
+      const panel = screen.getByTestId('seller-accordion-panel');
+      expect(panel).toBeInTheDocument();
+      expect(screen.getByTestId('btn-vendedor-user-josase-01')).toBeInTheDocument();
+      expect(screen.getByTestId('btn-vendedor-user-josase-02')).toBeInTheDocument();
     });
 
     it('debe actualizar el vendedor activo al presionar el botón de asesor', () => {
       render(<POSView />);
 
-      const btnVendedor2 = screen.getByText('Luis Banquez').closest('button');
-      expect(btnVendedor2).not.toBeNull();
-      fireEvent.click(btnVendedor2!);
+      fireEvent.click(screen.getByTestId('seller-accordion-trigger'));
+      const btnVendedor2 = screen.getByTestId('btn-vendedor-user-josase-02');
+      expect(btnVendedor2).toBeInTheDocument();
+      fireEvent.click(btnVendedor2);
 
       const currentUser = useAppStore.getState().currentUser;
       expect(currentUser?.nombre).toBe('LUIS EDUARDO BANQUEZ MEJIA');

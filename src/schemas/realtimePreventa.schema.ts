@@ -16,6 +16,7 @@ export const realtimeEstadoPrefacturaSchema = z.enum([
   'PENDIENTE_COBRO',
   'EN_COBRO',
   'PAGADA',
+  'FACTURADA',
   'DESPACHADA',
   'ANULADA',
 ]);
@@ -31,6 +32,7 @@ export const realtimePreventaEventSchema = z.object({
   vendedorId: z.string().min(1, 'vendedorId es obligatorio'),
   vendedorNombre: z.string().min(1, 'vendedorNombre es obligatorio'),
   terminalId: z.string().min(1, 'terminalId es obligatorio'),
+  bodegaId: z.string().optional(),
   clienteDocumento: z.string().optional(),
   clienteNombre: z.string().optional(),
   cajeroId: z.string().optional(),
@@ -94,6 +96,7 @@ export function createRealtimePreventaPayload(
     vendedorId: string;
     vendedorNombre: string;
     terminalId: string;
+    bodegaId?: string;
     clienteDocumento?: string;
     clienteNombre?: string;
     cajeroId?: string;
@@ -112,6 +115,7 @@ export function createRealtimePreventaPayload(
     vendedorId: data.vendedorId,
     vendedorNombre: data.vendedorNombre,
     terminalId: data.terminalId,
+    bodegaId: data.bodegaId,
     clienteDocumento: data.clienteDocumento,
     clienteNombre: data.clienteNombre,
     cajeroId: data.cajeroId,

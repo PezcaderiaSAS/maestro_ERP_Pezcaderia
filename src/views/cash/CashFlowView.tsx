@@ -26,15 +26,33 @@ import {
   evaluarAntiguedadTurno,
   esMismoDiaLocal,
 } from '../../services/cashService';
-import { Caja, TurnoCaja, MovimientoCaja, CategoriaGastoConfig } from '../../types/cash.types';
+import { Caja, TurnoCaja, MovimientoCaja, CajaMovimiento, CategoriaGastoConfig, FlujoCajaTurnoResumen } from '../../types/cash.types';
 import Swal from 'sweetalert2';
 import ArqueoCajaModal from './components/ArqueoCajaModal';
 import TrasladoDineroModal from './components/TrasladoDineroModal';
 import { EgresoOperativoModal } from './components/EgresoOperativoModal';
+import { RegisterCashOutflowModal } from './components/RegisterCashOutflowModal';
+import { CashFlowPanel } from './components/CashFlowPanel';
 import { AperturaCajaModal } from '../pos/components/AperturaCajaModal';
 import { CashierKanbanView } from '../pos/components/CashierKanbanView';
 import { useWarehouseStore } from '../../store/useWarehouseStore';
 import { useCashStore } from '../../store/useCashStore';
+
+const EMPTY_CAJA_MOVIMIENTOS: CajaMovimiento[] = [];
+
+const LOCAL_EMPTY_FLUJO_CAJA_RESUMEN: FlujoCajaTurnoResumen = {
+  baseInicial: 0,
+  ingresosEfectivo: 0,
+  egresosEfectivo: 0,
+  egresosNoEfectivo: 0,
+  totalIngresos: 0,
+  totalGastosYSalidas: 0,
+  efectivoTeoricoEnCaja: 0,
+  flujoNetoTurno: 0,
+  cantidadIngresosActivos: 0,
+  cantidadEgresosActivos: 0,
+  cantidadAnulados: 0,
+};
 import { useAppStore } from '../../store/useAppStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getTenantConfig, type CashRegisterMode } from '../../config/tenantConfig';
@@ -115,8 +133,17 @@ export default function CashFlowView() {
   const activeTenant = useAuthStore((s) => s.activeTenant);
   const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
 
-  // Dominio de caja → useCashStore (Task 3.4)
-  const { isLoading } = useCashStore();
+  // Dominio de caja → useCashStore (Task 3.4 + M3/M5, seguro ante mocks parciales)
+  const cashStoreSlice = (useCashStore() || {}) as Partial<ReturnType<typeof useCashStore.getState>>;
+  const isLoading = Boolean(cashStoreSlice.isLoading);
+  const storeTurnoActivo = cashStoreSlice.turnoActivo ?? null;
+  const storeCajaMovimientos = Array.isArray(cashStoreSlice.cajaMovimientos)
+    ? cashStoreSlice.cajaMovimientos
+    : EMPTY_CAJA_MOVIMIENTOS;
+  const storeFlujoResumen = cashStoreSlice.flujoCajaResumen ?? LOCAL_EMPTY_FLUJO_CAJA_RESUMEN;
+  const cargarFlujoCajaTurno = cashStoreSlice.cargarFlujoCajaTurno;
+  const syncTurnoFromService = cashStoreSlice.syncTurnoFromService;
+  const anularCajaMovimientoAction = cashStoreSlice.anularCajaMovimientoAction;
   const isSaldoEnmascaradoStore = useCashStore((s) => s?.isSaldoEnmascarado);
   const currentUser = useAuthStore((s) => s.currentUser);
   // userRole vive en useAppStore (dominio de sesión, no de caja — correcto)
@@ -126,8 +153,12 @@ export default function CashFlowView() {
   const isCajeroRole = typeof isSaldoEnmascaradoStore === 'function'
     ? (isSaldoEnmascaradoStore(userRole) || isSaldoEnmascaradoStore(currentUser?.rol))
     : (userRole?.toLowerCase() === 'cajero' || currentUser?.rol?.toLowerCase() === 'cajero');
-  const { bodegas, getPrimaryBodega } = useWarehouseStore();
-  const primaryBodega = getPrimaryBodega()?.nombre || 'Bodega Principal';
+  const warehouseSlice = (useWarehouseStore() || {}) as Partial<ReturnType<typeof useWarehouseStore.getState>>;
+  const bodegas = Array.isArray(warehouseSlice.bodegas) ? warehouseSlice.bodegas : [];
+  const getPrimaryBodega = warehouseSlice.getPrimaryBodega;
+  const primaryBodega =
+    (typeof getPrimaryBodega === 'function' ? getPrimaryBodega()?.nombre : undefined) ||
+    'Bodega Principal';
   
   const [bodegaSeleccionada, setBodegaSeleccionada] = useState<string>(primaryBodega); 
   
@@ -139,8 +170,10 @@ export default function CashFlowView() {
 
   // Modales
   const [showCierreModal, setShowCierreModal] = useState(false);
+  const [cierreTurnoSnapshot, setCierreTurnoSnapshot] = useState<TurnoCaja | null>(null);
   const [showTrasladoModal, setShowTrasladoModal] = useState(false);
   const [showEgresoModal, setShowEgresoModal] = useState(false);
+  const [showRegisterOutflowModal, setShowRegisterOutflowModal] = useState(false);
   const [showAperturaModal, setShowAperturaModal] = useState(false);
 
   // Filtro de movimientos diario (admite presets y categorías personalizadas)
@@ -151,19 +184,34 @@ export default function CashFlowView() {
   // Subvista Caja Única: Flujo de Caja y Turnos vs Kanban de Preventas Mostrador (F9)
   const [vistaActiva, setVistaActiva] = useState<'flujo' | 'preventas_kanban'>('flujo');
 
-  // Atajo de teclado F9 para alternar a vista Kanban de preventas
+  // Atajo de teclado F9 para alternar a vista Kanban de preventas (sin secuestrar F9 cuando Kanban ya está activo)
   useEffect(() => {
+    if (vistaActiva === 'preventas_kanban') return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F9') {
         e.preventDefault();
-        setVistaActiva(prev => (prev === 'flujo' ? 'preventas_kanban' : 'flujo'));
+        setVistaActiva('preventas_kanban');
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
-  // Cargar Cajas
+  }, [vistaActiva]);
+  const isMountedRef = React.useRef(true);
+  const prevStoreTurnoRef = React.useRef<TurnoCaja | null>(storeTurnoActivo);
+  const initialTenantIdRef = React.useRef<string | null | undefined>(undefined);
+  if (initialTenantIdRef.current === undefined) {
+    initialTenantIdRef.current =
+      typeof (cashService as unknown as { getExplicitTenantId?: () => string | null }).getExplicitTenantId === 'function'
+        ? (cashService as unknown as { getExplicitTenantId: () => string | null }).getExplicitTenantId()
+        : null;
+  }
+
+  // Cargar Cajas por tenant y bodega
   useEffect(() => {
+    if (!isMountedRef.current) return;
+    if (activeTenant?.id) {
+      cashService.setTenantId(activeTenant.id);
+    }
     // Si no existen cajas en la BD, inyectamos unas de prueba por primera vez
     let cajasGuardadas = cashService.getCajas();
     if (cajasGuardadas.length === 0) {
@@ -186,24 +234,91 @@ export default function CashFlowView() {
       setTurnoActivo(null);
       setMovimientos([]);
     }
-  }, [bodegaSeleccionada, primaryBodega]);
+  }, [bodegaSeleccionada, primaryBodega, activeTenant?.id]);
 
-  // Cargar Turno Activo
+  // Cargar Turno Activo y sincronizar con useCashStore
   const loadData = () => {
-    if (cajaSeleccionada) {
-      const turno = cashService.getTurnoActivo(cajaSeleccionada);
-      setTurnoActivo(turno);
-      if (turno) {
-        setMovimientos(cashService.getMovimientos(turno.id));
-      } else {
-        setMovimientos([]);
-      }
+    if (!isMountedRef.current) return;
+    if (activeTenant?.id) {
+      cashService.setTenantId(activeTenant.id);
+    }
+    const turno =
+      (cajaSeleccionada ? cashService.getTurnoActivo(cajaSeleccionada) : null) ||
+      cashService.getTurnoActivoGlobal();
+    setTurnoActivo(turno);
+    if (turno) {
+      setMovimientos(cashService.getMovimientos(turno.id));
+      syncTurnoFromService?.(turno, activeTenant?.id);
+      void cargarFlujoCajaTurno?.(turno.id, activeTenant?.id);
+    } else {
+      setMovimientos([]);
+      syncTurnoFromService?.(null, activeTenant?.id);
     }
   };
 
   useEffect(() => {
     loadData();
-  }, [cajaSeleccionada]);
+  }, [cajaSeleccionada, activeTenant?.id]);
+
+  // Mantener estado local sincronizado en vivo cuando useCashStore muta (p. ej. RegisterCashOutflowModal o anulación ADMIN)
+  useEffect(() => {
+    const prevStoreTurno = prevStoreTurnoRef.current;
+    prevStoreTurnoRef.current = storeTurnoActivo;
+
+    if (!isMountedRef.current) return;
+
+    if (storeTurnoActivo) {
+      const isOpenStore = ['ABIERTO', 'ABIERTA', 'OPEN'].includes(
+        String(storeTurnoActivo.estado || '').trim().toUpperCase()
+      );
+      if (activeTenant?.id) {
+        cashService.setTenantId(activeTenant.id);
+      }
+      const freshStoreTurno =
+        typeof cashService.getTurnoPorId === 'function'
+          ? cashService.getTurnoPorId(storeTurnoActivo.id)
+          : null;
+      if (
+        isOpenStore &&
+        freshStoreTurno?.estado === 'ABIERTO' &&
+        (!turnoActivo || storeTurnoActivo.id === turnoActivo.id)
+      ) {
+        setTurnoActivo(storeTurnoActivo);
+        setMovimientos(cashService.getMovimientos(storeTurnoActivo.id));
+      }
+    } else if (turnoActivo) {
+      if (activeTenant?.id) {
+        cashService.setTenantId(activeTenant.id);
+      }
+      const fresh =
+        typeof cashService.getTurnoPorId === 'function'
+          ? cashService.getTurnoPorId(turnoActivo.id)
+          : null;
+      const transitionedFromOpenStore = prevStoreTurno !== null && storeTurnoActivo === null;
+      const explicitlyClosedInService =
+        fresh !== null && fresh !== undefined && fresh.estado !== 'ABIERTO';
+      if (transitionedFromOpenStore || explicitlyClosedInService) {
+        setTurnoActivo(null);
+        setMovimientos([]);
+      }
+    }
+  }, [storeTurnoActivo, storeCajaMovimientos]);
+
+  // Restaurar activeTenantId previo al desmontar para evitar fugas entre vistas/pruebas
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (initialTenantIdRef.current !== undefined) {
+        cashService.setTenantId(initialTenantIdRef.current);
+      }
+    };
+  }, []);
+
+  const isTurnoAbierto = Boolean(
+    turnoActivo &&
+      ['ABIERTA', 'ABIERTO', 'OPEN'].includes(String(turnoActivo.estado || '').trim().toUpperCase())
+  );
 
   useEffect(() => {
     setAlcanceTiempo('TURNO');
@@ -327,14 +442,22 @@ export default function CashFlowView() {
     );
   }, [movimientosFiltrados]);
 
-  // Resumen contable sin doble conteo de Base Inicial en Total Ingresos (ERP-UX-013)
-  const resumenContable = useMemo(
-    () =>
-      turnoActivo
-        ? calcularResumenContableTurno(turnoActivo, movimientos)
-        : { baseInicial: 0, totalIngresos: 0, totalEgresos: 0, saldoTeoricoEsperado: 0, cuadraIdentidad: true },
-    [turnoActivo, movimientos]
-  );
+  // Resumen contable sin doble conteo de Base Inicial en Total Ingresos (ERP-UX-013 + flujo unificado)
+  const resumenContable = useMemo(() => {
+    if (!turnoActivo) {
+      return { baseInicial: 0, totalIngresos: 0, totalEgresos: 0, saldoTeoricoEsperado: 0, cuadraIdentidad: true };
+    }
+    if (storeCajaMovimientos.length > 0) {
+      return {
+        baseInicial: storeFlujoResumen.baseInicial,
+        totalIngresos: storeFlujoResumen.totalIngresos,
+        totalEgresos: storeFlujoResumen.totalGastosYSalidas,
+        saldoTeoricoEsperado: storeFlujoResumen.efectivoTeoricoEnCaja,
+        cuadraIdentidad: true,
+      };
+    }
+    return calcularResumenContableTurno(turnoActivo, movimientos);
+  }, [turnoActivo, movimientos, storeCajaMovimientos.length, storeFlujoResumen]);
 
   // Coherencia Caja Única vs Multi-Caja · [Sede] (TASK-066-28 / ERP-UX-028)
   const activeBodegas = useMemo(() => bodegas.filter((b) => b.activa), [bodegas]);
@@ -407,39 +530,61 @@ export default function CashFlowView() {
         )}
       </div>
 
-      {/* Selector de Subvistas: Flujo & Arqueo vs Comandas & Preventas (Kanban) (F15) */}
-      <div className="flex items-center gap-1.5 p-1 bg-slate-900/80 border border-white/10 rounded-2xl w-full sm:w-fit mb-6">
+      {/* Barra Persistente de Acciones y Subvistas: visible incluso cuando !turnoActivo */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-1.5 p-1 bg-slate-900/80 border border-white/10 rounded-2xl w-full sm:w-fit">
+          <button
+            type="button"
+            data-testid="tab-caja-flujo"
+            onClick={() => setVistaActiva('flujo')}
+            className={`min-h-[44px] flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              vistaActiva === 'flujo'
+                ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Wallet size={16} />
+            <span>Flujo de Caja</span>
+          </button>
+          <button
+            type="button"
+            data-testid="tab-caja-kanban"
+            onClick={() => setVistaActiva('preventas_kanban')}
+            className={`min-h-[44px] flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              vistaActiva === 'preventas_kanban'
+                ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30'
+                : 'text-slate-400 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <Layers size={16} />
+            <span>Comandas & Preventas (Kanban)</span>
+          </button>
+        </div>
+
         <button
           type="button"
-          data-testid="tab-caja-flujo"
-          onClick={() => setVistaActiva('flujo')}
-          className={`min-h-[44px] flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-            vistaActiva === 'flujo'
-              ? 'bg-blue-600 text-white shadow-md shadow-blue-600/30'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'
-          }`}
+          data-testid="btn-registrar-gasto-salida"
+          disabled={!isTurnoAbierto}
+          onClick={() => setShowRegisterOutflowModal(true)}
+          title={
+            !isTurnoAbierto
+              ? 'Abre un turno de caja para registrar movimientos'
+              : 'Registrar gasto operativo o salida de dinero'
+          }
+          aria-label={
+            !isTurnoAbierto
+              ? 'Abre un turno de caja para registrar movimientos'
+              : 'Registrar Gasto / Salida'
+          }
+          className="min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0"
         >
-          <Wallet size={16} />
-          <span>Flujo & Arqueo</span>
-        </button>
-        <button
-          type="button"
-          data-testid="tab-caja-kanban"
-          onClick={() => setVistaActiva('preventas_kanban')}
-          className={`min-h-[44px] flex-1 sm:flex-initial px-4 py-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-            vistaActiva === 'preventas_kanban'
-              ? 'bg-cyan-600 text-white shadow-md shadow-cyan-600/30'
-              : 'text-slate-400 hover:text-white hover:bg-white/5'
-          }`}
-        >
-          <Layers size={16} />
-          <span>Comandas & Preventas (Kanban)</span>
+          <span>- Registrar Gasto / Salida</span>
         </button>
       </div>
 
       {vistaActiva === 'preventas_kanban' ? (
         <div data-testid="caja-kanban-container" className="flex-1 min-h-[600px] h-[calc(100vh-250px)] rounded-2xl overflow-hidden border border-white/10 bg-slate-950/60 shadow-xl">
-          <CashierKanbanView />
+          <CashierKanbanView onOpenFlujoCaja={() => setVistaActiva('flujo')} />
         </div>
       ) : !turnoActivo ? (
         <div className="bg-slate-900/60 backdrop-blur-xl border border-white/10 rounded-3xl shadow-2xl p-10 text-center max-w-xl mx-auto mt-10">
@@ -520,6 +665,35 @@ export default function CashFlowView() {
               </div>
             </div>
           )}
+
+          <div className="mb-6">
+            <CashFlowPanel
+              turnoActivo={turnoActivo}
+              movimientos={storeCajaMovimientos}
+              resumen={storeFlujoResumen}
+              tenantId={activeTenant?.id}
+              userRole={userRole}
+              ocultarTeorico={isCajeroRole}
+              includeLegacyInLedger={false}
+              onOpenRegistrarSalida={() => setShowRegisterOutflowModal(true)}
+              onAnularMovimiento={async (movimientoId, motivo) => {
+                if (!anularCajaMovimientoAction) {
+                  return { ok: false, error: 'Acción de anulación no disponible en el store actual' };
+                }
+                const res = await anularCajaMovimientoAction({
+                  movimientoId,
+                  motivo,
+                  tenantId: activeTenant?.id,
+                  actorId: currentUser?.id || usuarioId,
+                  actorRol: userRole || currentUser?.rol,
+                });
+                if (res.ok) {
+                  loadData();
+                }
+                return res;
+              }}
+            />
+          </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Panel Izquierdo: Resumen y Acciones */}
@@ -626,7 +800,10 @@ export default function CashFlowView() {
                   )}
                   <button 
                     data-testid="btn-cierre-caja"
-                    onClick={() => setShowCierreModal(true)}
+                    onClick={() => {
+                      setCierreTurnoSnapshot(turnoActivo);
+                      setShowCierreModal(true);
+                    }}
                     className="w-full min-h-[48px] bg-red-600 hover:bg-red-500 text-white font-black py-2.5 px-4 rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-red-600/30 transition active:scale-95 mt-3 cursor-pointer"
                   >
                     <Lock size={18} />
@@ -951,15 +1128,21 @@ export default function CashFlowView() {
         />
       )}
 
-      {showCierreModal && turnoActivo && (
+      {showCierreModal && (cierreTurnoSnapshot || turnoActivo) && (
         <ArqueoCajaModal 
-          turnoActivo={turnoActivo}
+          turnoActivo={(cierreTurnoSnapshot || turnoActivo)!}
           usuarioId={usuarioId}
           esAdmin={!isCajeroRole}
-          onClose={() => setShowCierreModal(false)}
-          onSuccess={() => {
+          onClose={() => {
             setShowCierreModal(false);
-            loadData(); // Refrescará y ocultará el dashboard porque ya no hay turno
+            setCierreTurnoSnapshot(null);
+            loadData();
+          }}
+          onSuccess={() => {
+            if (!cierreTurnoSnapshot && turnoActivo) {
+              setCierreTurnoSnapshot(turnoActivo);
+            }
+            loadData(); // Refrescará el estado de turno en el fondo sin desmontar el resumen de cierre
           }}
         />
       )}
@@ -983,6 +1166,22 @@ export default function CashFlowView() {
           onClose={() => setShowEgresoModal(false)}
           onSuccess={() => {
             setShowEgresoModal(false);
+            loadData();
+          }}
+        />
+      )}
+
+      {showRegisterOutflowModal && (
+        <RegisterCashOutflowModal
+          isOpen={showRegisterOutflowModal}
+          onClose={() => setShowRegisterOutflowModal(false)}
+          turnoActivo={turnoActivo}
+          tenantId={activeTenant?.id}
+          tenantRubro={(activeTenant as any)?.rubro}
+          usuarioId={currentUser?.id || usuarioId}
+          usuarioNombre={currentUser?.nombre || usuarioId}
+          efectivoTeoricoActual={storeFlujoResumen.efectivoTeoricoEnCaja}
+          onSuccess={() => {
             loadData();
           }}
         />

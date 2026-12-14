@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { Plus, X, Check, CreditCard, FileText, Truck, RefreshCw, AlertTriangle, AlertCircle, Menu, Trash2, Edit2, UserCheck, Search, ShoppingCart, Zap, Receipt } from 'lucide-react';
 import Swal from 'sweetalert2';
 import { AppRouteId } from '../routes/AppRoute';
@@ -22,7 +22,7 @@ import { VendorTicketSidebar, type VendorTicket, type EstadoTicket } from '../co
 import { supabaseRealtimePreventasService } from '../services/supabaseRealtimePreventasService.ts';
 import { ProductSearchPanel } from './pos/components/ProductSearchPanel.tsx';
 import { POSMultivendorView } from './pos/components/POSMultivendorView.tsx';
-import { buildAllProductsStockMap } from './pos/posWarehouseStock.utils.ts';
+import { buildAllProductsStockMap, getProductBodegaStock } from './pos/posWarehouseStock.utils.ts';
 import { ferreteriaJosaseService } from '../services/ferreteriaJosaseService.ts';
 import { AperturaCajaModal } from './pos/components/AperturaCajaModal.tsx';
 import { RetiroParcialModal } from './pos/components/RetiroParcialModal.tsx';
@@ -39,6 +39,9 @@ import { cashService } from '../services/cashService.ts';
 import { useWarehouseStore } from '../store/useWarehouseStore.ts';
 import { useCashStore } from '../store/useCashStore.ts';
 import { useInventoryStore } from '../store/useInventoryStore.ts';
+import { useEmployeeStore, getActivePosSellers } from '../store/useEmployeeStore.ts';
+import { useMultiVendorPosStore } from '../stores/useMultiVendorPosStore.ts';
+import { getNetAvailableStock, formatInsufficientStockError } from '../services/stockAvailabilityService.ts';
 import { useEventStore } from '../store/useEventStore.ts';
 import { useAppStore } from '../store/useAppStore.ts';
 import { useActionLogger } from '../hooks/useActionLogger.ts';
@@ -97,7 +100,9 @@ export default function POSView({
   handleAprobarPedidoManual = () => {},
 }: POSViewProps) {
   const products = useInventoryStore((s) => s.products) as Product[];
-  const { stock, stockFlatMap, setStock } = useInventoryStore();
+  const { stock, stockFlatMap, setStock, stockReserved, stockMutationBatch, lastUpdatedSkus } = useInventoryStore();
+  const empleados = useEmployeeStore((s) => s.empleados);
+  const kanbanPreventas = useCashierKanbanStore((s) => s.preventas);
   const publishEvent = useEventStore((s) => s.publishEvent);
   const userRole = useAppStore((s) => s.userRole);
   const currentUser = useAppStore((s) => s.currentUser);
@@ -105,6 +110,32 @@ export default function POSView({
   const activeTenant = useAuthStore((s) => s.activeTenant);
   const isFerreteria = activeTenant?.id === 'tenant-03' || activeTenant?.razonSocial?.toLowerCase().includes('josase');
   const [selectedVendorJosase, setSelectedVendorJosase] = useState<string>('user-josase-01');
+  const posSellers = useMemo(
+    () => getActivePosSellers(empleados, activeTenant?.id, activeTenant?.razonSocial),
+    [empleados, activeTenant?.id, activeTenant?.razonSocial]
+  );
+  const activeVendorId = useMemo(() => {
+    if (posSellers.some((v) => v.id === selectedVendorJosase)) {
+      return selectedVendorJosase;
+    }
+    return posSellers[0]?.id || selectedVendorJosase;
+  }, [posSellers, selectedVendorJosase]);
+  const activeVendorObj = useMemo(
+    () => posSellers.find((v) => v.id === activeVendorId) || posSellers[0],
+    [posSellers, activeVendorId]
+  );
+  const cartsBySellerIdRef = useRef<
+    Record<
+      string,
+      {
+        lineas: any[];
+        cliente: any;
+        descuentoGlobalPct: number;
+        descuentoGlobalValor: number;
+        notas: string[];
+      }
+    >
+  >({});
   const [showUserSwitchModal, setShowUserSwitchModal] = useState<boolean>(false);
   const [showSiigoQueueModal, setShowSiigoQueueModal] = useState<boolean>(false);
   const { colaSiigo } = useResolucionStore();
@@ -265,6 +296,36 @@ export default function POSView({
   );
   const comandasPendientes: PendingOrderComanda[] = [...draftComandas, ...syncComandasFiltered];
 
+  const pendingCountBySellerId = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const seenIds = new Set<string>();
+    const markAndCount = (keys: Array<string | undefined | null>, sellerId?: string | null) => {
+      if (!sellerId) return;
+      const validKeys = keys.filter((k): k is string => Boolean(k && String(k).trim()));
+      if (validKeys.some((k) => seenIds.has(k))) return;
+      for (const k of validKeys) seenIds.add(k);
+      counts[sellerId] = (counts[sellerId] || 0) + 1;
+    };
+
+    for (const pref of kanbanPreventas || []) {
+      if (pref && (pref.estado === 'PENDIENTE_COBRO' || pref.estado === 'EN_COBRO')) {
+        markAndCount([pref.id, pref.codigoPreventa], pref.vendedorId);
+      }
+    }
+    for (const d of drafts || []) {
+      const estadoPrev = (d as any).estadoPreventa;
+      if (estadoPrev === 'COBRADO' || estadoPrev === 'CANCELADO') continue;
+      markAndCount(
+        [d.id, (d as any).prefacturaId, (d as any).codigoPreventa, d.alias],
+        (d as any).vendedorId || 'VEND-01'
+      );
+    }
+    for (const sc of syncStoreComandas || []) {
+      markAndCount([sc.id, sc.consecutivoTicket], sc.vendedorId);
+    }
+    return counts;
+  }, [kanbanPreventas, drafts, syncStoreComandas]);
+
   // Estado de notas de corte rápido para mostrador pescadería (SPEC-047 / SPEC-052)
   const [selectedCutNotes, setSelectedCutNotes] = useState<string[]>([]);
   const [showDespachoModal, setShowDespachoModal] = useState<boolean>(false);
@@ -371,7 +432,7 @@ export default function POSView({
                 updated = true;
                 let nuevoEstado: EstadoTicket = (d.estadoPreventa as EstadoTicket) || 'EN_COLA';
                 if (evt.estado === 'EN_COBRO') nuevoEstado = 'EN_PROCESO';
-                else if (evt.estado === 'PAGADA' || evt.estado === 'DESPACHADA') nuevoEstado = 'COBRADO';
+                else if (evt.estado === 'PAGADA' || evt.estado === 'FACTURADA' || evt.estado === 'DESPACHADA') nuevoEstado = 'COBRADO';
                 else if (evt.estado === 'ANULADA') nuevoEstado = 'CANCELADO';
 
                 return {
@@ -382,7 +443,7 @@ export default function POSView({
               return d;
             });
 
-            if (updated && evt.estado === 'PAGADA') {
+            if (updated && (evt.estado === 'PAGADA' || evt.estado === 'FACTURADA')) {
               Swal.fire({
                 toast: true,
                 position: 'top-end',
@@ -414,8 +475,7 @@ export default function POSView({
     };
   }, [activeTenant?.id]);
 
-  const activeVendorInfo = VENDEDORES_JOSASE.find((v) => v.id === selectedVendorJosase);
-  const activeVendorName = isFerreteria ? (activeVendorInfo?.corto || 'Diego Díaz') : (currentUser?.nombre || 'Vendedor');
+  const activeVendorName = activeVendorObj?.corto || activeVendorObj?.nombre || currentUser?.nombre || 'Vendedor';
 
   const vendorTickets: VendorTicket[] = useMemo(() => {
     return (drafts || []).map((d) => {
@@ -544,6 +604,7 @@ export default function POSView({
   });
 
   useEffect(() => {
+    if (activeSubView === 'venta_pos') return;
     const handleToggleModo = (e: KeyboardEvent) => {
       if (e.key === 'F9') {
         const activeTag = document.activeElement?.tagName?.toLowerCase();
@@ -555,7 +616,7 @@ export default function POSView({
     };
     window.addEventListener('keydown', handleToggleModo);
     return () => window.removeEventListener('keydown', handleToggleModo);
-  }, []);
+  }, [activeSubView]);
 
   useEffect(() => {
     if (!isModoCajero) return;
@@ -572,6 +633,7 @@ export default function POSView({
   
   const [showAperturaModal, setShowAperturaModal] = useState<boolean>(false);
   const [showArqueoModal, setShowArqueoModal] = useState<boolean>(false);
+  const [arqueoTurnoSnapshot, setArqueoTurnoSnapshot] = useState<any>(null);
   const [showRetiroModal, setShowRetiroModal] = useState<boolean>(false);
   const [showHamburger, setShowHamburger] = useState<boolean>(false);
   const [productForWeight, setProductForWeight] = useState<{
@@ -606,11 +668,15 @@ export default function POSView({
     };
   }, [isModoCajero, isTurnoAbierto, showAperturaModal]);
 
-  const { bodegas, getPrimaryBodega, activaId } = useWarehouseStore();
-  const bodegaActivaId = activaId || getPrimaryBodega()?.id || 'b1';
+  const warehouseState = (useWarehouseStore() || {}) as Partial<ReturnType<typeof useWarehouseStore.getState>>;
+  const bodegas = Array.isArray(warehouseState.bodegas) ? warehouseState.bodegas : [];
+  const getPrimaryBodega = warehouseState.getPrimaryBodega;
+  const activaId = warehouseState.activaId;
+  const primaryBodegaObj = typeof getPrimaryBodega === 'function' ? getPrimaryBodega() : undefined;
+  const bodegaActivaId = activaId || primaryBodegaObj?.id || 'b1';
   const bodegaActivaNombre =
     bodegas.find((b) => b.id === bodegaActivaId)?.nombre ||
-    getPrimaryBodega()?.nombre ||
+    primaryBodegaObj?.nombre ||
     'Bodega Principal';
 
   // T-053-06: Índice O(1) id/nombre de bodega -> warehouse_id para evitar .find() por cada tarjeta
@@ -730,6 +796,180 @@ export default function POSView({
     return product.precio_venta_pos;
   }, [cliente, lastClientPrices]);
 
+  const validateRequestedStock = useCallback(
+    (product: Product, requestedTotalQty: number): { ok: boolean; disponible: number } => {
+      if (product?.control_inventario === false || (product as any)?.controlInventario === false) {
+        return { ok: true, disponible: Infinity };
+      }
+      const invState = useInventoryStore.getState();
+      const currentStock = invState.stock || {};
+      const currentReserved = invState.stockReserved || {};
+      const whState = typeof useWarehouseStore?.getState === 'function' ? useWarehouseStore.getState() : undefined;
+      const bodegasList = whState?.bodegas || bodegas;
+      const whDesc = bodegaActivaId || bodegaActivaNombre;
+      if (Object.keys(currentStock).length === 0) {
+        return { ok: true, disponible: Infinity };
+      }
+      const disponible = getNetAvailableStock(
+        currentStock,
+        currentReserved,
+        product,
+        whDesc,
+        bodegasList
+      );
+      if (disponible !== Infinity && requestedTotalQty > disponible + 1e-6) {
+        Swal.fire({
+          icon: 'warning',
+          title: 'Stock insuficiente',
+          text: formatInsufficientStockError(disponible),
+          confirmButtonColor: '#0EA5E9',
+        });
+        return { ok: false, disponible };
+      }
+      return { ok: true, disponible };
+    },
+    [bodegaActivaId, bodegaActivaNombre]
+  );
+
+  // Sincronización continua del carrito del vendedor activo en cartsBySellerId (POSView + useMultiVendorPosStore)
+  useEffect(() => {
+    if (!activeVendorId) return;
+    cartsBySellerIdRef.current[activeVendorId] = {
+      lineas: [...cartLineas],
+      cliente,
+      descuentoGlobalPct: descuentoGlobal,
+      descuentoGlobalValor,
+      notas: [...selectedCutNotes],
+    };
+
+    const mappedItems = cartLineas.map((l: any, idx: number) => ({
+      productoId: l.productoId || l.id || `prod-${idx}`,
+      sku: l.sku || `SKU-${idx}`,
+      nombre: l.nombre || 'Producto',
+      cantidad: Number(l.cantidad) || 0,
+      precioLista: Number(l.precioLista ?? l.precioFinal ?? 0),
+      precioFinal: Number(l.precioFinal ?? l.precioLista ?? 0),
+      descuentoPct: Number(l.descuentoPct) || 0,
+      subtotal: Number(l.totalLinea ?? l.subtotal ?? 0),
+    }));
+
+    const descGlobalCfg =
+      descuentoGlobalValor > 0
+        ? { tipo: 'monto' as const, valor: descuentoGlobalValor }
+        : descuentoGlobal > 0
+        ? { tipo: 'porcentaje' as const, valor: descuentoGlobal }
+        : null;
+
+    useMultiVendorPosStore.setState((s) => ({
+      vendedorActivo: activeVendorObj
+        ? {
+            id: activeVendorObj.id,
+            nombre: activeVendorObj.nombre,
+            rol: activeVendorObj.rol || 'VENDEDOR',
+          }
+        : s.vendedorActivo,
+      cartItems: mappedItems,
+      descuentoGlobal: descGlobalCfg,
+      cartsBySellerId: {
+        ...s.cartsBySellerId,
+        [activeVendorId]: {
+          cartItems: mappedItems,
+          descuentoGlobal: descGlobalCfg,
+        },
+      },
+    }));
+  }, [activeVendorId, activeVendorObj, cartLineas, cliente, descuentoGlobal, descuentoGlobalValor, selectedCutNotes]);
+
+  const clearActiveSellerCart = useCallback(() => {
+    limpiarCarrito();
+    if (defaultClient) setCliente(defaultClient as any);
+    setSelectedCutNotes([]);
+    if (activeVendorId) {
+      cartsBySellerIdRef.current[activeVendorId] = {
+        lineas: [],
+        cliente: defaultClient || null,
+        descuentoGlobalPct: 0,
+        descuentoGlobalValor: 0,
+        notas: [],
+      };
+    }
+    useMultiVendorPosStore.getState().limpiarCart();
+  }, [limpiarCarrito, defaultClient, setCliente, activeVendorId]);
+
+  const handleSelectVendor = useCallback(
+    (nextVendorId: string) => {
+      if (!nextVendorId || nextVendorId === activeVendorId) return;
+
+      // 1. Guardar estado del carrito del vendedor saliente
+      cartsBySellerIdRef.current[activeVendorId] = {
+        lineas: [...cartLineas],
+        cliente,
+        descuentoGlobalPct: descuentoGlobal,
+        descuentoGlobalValor,
+        notas: [...selectedCutNotes],
+      };
+
+      // 2. Restaurar carrito independiente del vendedor entrante (o vacío)
+      const restored = cartsBySellerIdRef.current[nextVendorId] || {
+        lineas: [],
+        cliente: defaultClient || null,
+        descuentoGlobalPct: 0,
+        descuentoGlobalValor: 0,
+        notas: [],
+      };
+
+      setCartLineas(restored.lineas);
+      setCliente(restored.cliente ?? (defaultClient as any) ?? null);
+      setDescuentoGlobal(restored.descuentoGlobalPct || 0);
+      setDescuentoGlobalValor(restored.descuentoGlobalValor || 0);
+      setSelectedCutNotes(restored.notas || []);
+      setActiveDraftId(null);
+      setSelectedVendorJosase(nextVendorId);
+
+      const nextSeller = posSellers.find((v) => v.id === nextVendorId);
+      if (nextSeller) {
+        useMultiVendorPosStore.getState().setVendedorActivo({
+          id: nextSeller.id,
+          nombre: nextSeller.nombre,
+          rol: nextSeller.rol || 'VENDEDOR',
+        });
+
+        const appState = useAppStore.getState();
+        const activeRole = appState.userRole;
+        const preservedRole =
+          activeRole === 'admin' ||
+          activeRole === 'cajero' ||
+          activeRole === 'gerencia' ||
+          activeRole === 'supervisor' ||
+          activeRole === 'administrativo'
+            ? activeRole
+            : 'vendedor';
+        appState.setCurrentUser({
+          empleadoId: nextSeller.id,
+          nombre: nextSeller.nombre,
+          identificacion: nextSeller.id,
+          cargo: 'ASESOR MOSTRADOR',
+          rol: preservedRole,
+          turnoIniciadoAt: new Date().toISOString(),
+        });
+      }
+    },
+    [
+      activeVendorId,
+      cartLineas,
+      cliente,
+      descuentoGlobal,
+      descuentoGlobalValor,
+      selectedCutNotes,
+      defaultClient,
+      posSellers,
+      setCartLineas,
+      setCliente,
+      setDescuentoGlobal,
+      setDescuentoGlobalValor,
+    ]
+  );
+
   const handleAddProduct = useCallback((product: Product, cantidadPrevia?: number) => {
     // TASK-066-06 / ERP-UX-006: Bloqueo de facturación de productos en $0
     const price = getProductPrice(product);
@@ -743,6 +983,10 @@ export default function POSView({
       return;
     }
 
+    const existingQty = cartLineas
+      .filter((l) => l.productoId === product.id || (product.sku && l.sku === product.sku))
+      .reduce((sum, l) => sum + (Number(l.cantidad) || 0), 0);
+
     const unidadNormalizada = (product.unidadMedida || (product as any).unidad || '').toString().trim().toUpperCase();
     const isWeighable =
       unidadNormalizada === 'KG' ||
@@ -752,6 +996,7 @@ export default function POSView({
       unidadNormalizada === 'GRAMOS';
 
     if (typeof cantidadPrevia === 'number' && cantidadPrevia > 0) {
+      if (!validateRequestedStock(product, existingQty + cantidadPrevia).ok) return;
       agregarProducto(product as any, cantidadPrevia, isWeighable);
       setTimeout(() => {
         const searchInput = document.getElementById('pos-light-product-search-input') || document.getElementById('pos-product-search-input');
@@ -761,19 +1006,21 @@ export default function POSView({
     }
 
     if (isWeighable) {
+      if (!validateRequestedStock(product, existingQty + 0.001).ok) return;
       setProductForWeight({
         product,
         pesoInicial: 1.0,
         precioUnitario: getProductPrice(product),
       });
     } else {
+      if (!validateRequestedStock(product, existingQty + 1).ok) return;
       agregarProducto(product as any, 1);
       setTimeout(() => {
         const searchInput = document.getElementById('pos-light-product-search-input') || document.getElementById('pos-product-search-input');
         if (searchInput) searchInput.focus();
       }, 50);
     }
-  }, [getProductPrice, agregarProducto]);
+  }, [getProductPrice, agregarProducto, cartLineas, validateRequestedStock]);
 
   const handleOpenCrearProducto = useCallback(() => {
     setShowCrearProductoModal(true);
@@ -1119,7 +1366,8 @@ export default function POSView({
       finalAlias = (inputAlias || defaultAlias).trim();
     }
     
-    const vSeleccionado = VENDEDORES_JOSASE.find((v) => v.id === selectedVendorJosase);
+    const boundVendorId = activeVendorObj?.id || activeVendorId || currentUser?.empleadoId || 'VEND-01';
+    const boundVendorName = activeVendorObj?.nombre || activeVendorObj?.corto || currentUser?.nombre || 'Vendedor Mostrador';
     const activeTenantIdForPref = activeTenant?.id || 'tenant-03';
     const resolvedPrefWh = resolveWarehouseKey(bodegaActivaId || bodegaActivaNombre, bodegas);
 
@@ -1142,8 +1390,9 @@ export default function POSView({
       const prefRes = await prefacturaService.emitirPrefactura(
         {
           tenantId: activeTenantIdForPref,
-          vendedorId: isFerreteria ? selectedVendorJosase : (currentUser?.empleadoId || 'VEND-01'),
-          vendedorNombre: isFerreteria ? (vSeleccionado?.nombre || 'Diego Díaz') : (currentUser?.nombre || 'Vendedor Mostrador'),
+          vendedorId: boundVendorId,
+          vendedorNombre: boundVendorName,
+          vendedorCodigo: boundVendorId,
           terminalId: isFerreteria ? 'TERM-MOSTRADOR-JOSASE' : 'TERM-01',
           clienteDocumento: cliente?.identificacion || '22222222',
           clienteNombre: cliente?.nombre || 'Consumidor Final',
@@ -1217,8 +1466,8 @@ export default function POSView({
       notas: typeof aliasParam === 'string' ? aliasParam : undefined,
       detallesDespacho: typeof aliasParam === 'string' ? aliasParam : undefined,
       estadoPreventa: 'EN_COLA',
-      vendedorId: isFerreteria ? selectedVendorJosase : (currentUser?.empleadoId || 'VEND-01'),
-      vendedorNombre: isFerreteria ? (vSeleccionado?.nombre || 'Diego Díaz') : (currentUser?.nombre || 'Vendedor Mostrador'),
+      vendedorId: boundVendorId,
+      vendedorNombre: boundVendorName,
       terminalId: isFerreteria ? 'TERM-MOSTRADOR-JOSASE' : 'TERM-01',
     } as any;
 
@@ -1234,9 +1483,7 @@ export default function POSView({
       false
     );
     
-    limpiarCarrito();
-    if (defaultClient) setCliente(defaultClient as any);
-    setDescuentoGlobal(0);
+    clearActiveSellerCart();
     
     Swal.fire({
       toast: true,
@@ -1334,31 +1581,72 @@ export default function POSView({
     }
 
     // SDD 010: Validación estricta de stock local con Bypass Guiado desde Bodega Principal
-    const bodegasState = useWarehouseStore.getState().bodegas;
+    const whStatePagar = typeof useWarehouseStore?.getState === 'function' ? useWarehouseStore.getState() : undefined;
+    const bodegasState = whStatePagar?.bodegas || bodegas;
     const bodegaPrincipalObj = bodegasState.find((b) => b.tipo === 'PRINCIPAL' || b.id === 'b-1' || b.esencial) || {
       id: 'b-1',
       nombre: 'Bodega Principal Central',
     };
 
+    const activeDraftObj = activeDraftId ? (drafts.find((d) => d.id === activeDraftId) as any) : null;
+    const invStateForPagar = useInventoryStore.getState();
+    const currentStockForPagar = invStateForPagar.stock || stock;
+    const currentReservedForPagar = invStateForPagar.stockReserved || stockReserved || {};
+
+    // Agregar cantidades por SKU/productoId canónico para evitar bypass por líneas repetidas en el carrito
+    const aggregatedCartGroups = new Map<
+      string,
+      {
+        cartItem: (typeof cartLineas)[number];
+        catalogProduct: Product | undefined;
+        sku: string;
+        cantPedida: number;
+      }
+    >();
     for (const cartItem of cartLineas) {
       const sku = cartItem.sku;
       const catalogProduct = activeProducts.find((p) => p.sku === sku || p.id === cartItem.productoId);
       if (catalogProduct?.control_inventario === false) continue;
 
-      const cantPedida = Number(cartItem.cantidad);
-      const { bucket: activeBucket } = resolveWarehouseStockBucket(stock, bodegaActivaId || bodegaActivaNombre, bodegasState);
-      const stockLocal = activeBucket[sku] || 0;
+      const canonicalGroupKey = catalogProduct?.sku || catalogProduct?.id || sku || cartItem.productoId;
+      const qty = Number(cartItem.cantidad) || 0;
+      const existingGroup = aggregatedCartGroups.get(canonicalGroupKey);
+      if (existingGroup) {
+        existingGroup.cantPedida += qty;
+      } else {
+        aggregatedCartGroups.set(canonicalGroupKey, {
+          cartItem,
+          catalogProduct,
+          sku: catalogProduct?.sku || sku,
+          cantPedida: qty,
+        });
+      }
+    }
 
-      if (cantPedida > stockLocal) {
+    for (const { cartItem, catalogProduct, sku, cantPedida } of aggregatedCartGroups.values()) {
+      const netAvailable =
+        Object.keys(currentStockForPagar).length === 0
+          ? Infinity
+          : getNetAvailableStock(
+              currentStockForPagar,
+              currentReservedForPagar,
+              catalogProduct || { id: cartItem.productoId, sku },
+              bodegaActivaId || bodegaActivaNombre,
+              bodegasState
+            );
+      const ownReserved = activeDraftObj?.prefacturaId ? cantPedida : 0;
+      const stockLocal = netAvailable === Infinity ? Infinity : Math.max(0, netAvailable + ownReserved);
+
+      if (stockLocal !== Infinity && cantPedida > stockLocal + 1e-6) {
         const faltante = Math.round((cantPedida - stockLocal) * 1000) / 1000;
-        const { bucket: centralBucket } = resolveWarehouseStockBucket(stock, bodegaPrincipalObj, bodegasState);
+        const { bucket: centralBucket } = resolveWarehouseStockBucket(currentStockForPagar, bodegaPrincipalObj, bodegasState);
         const stockCentral = centralBucket[sku] || 0;
 
-        if (stockCentral < faltante) {
+        if (stockCentral < faltante || netAvailable < cantPedida) {
           await Swal.fire({
             icon: 'error',
-            title: 'Stock Insuficiente Global',
-            text: `No hay existencias suficientes de "${cartItem.nombre}". Mostrador: ${stockLocal} ${cartItem.unidad}. Bodega Principal: ${stockCentral} ${cartItem.unidad}.`,
+            title: 'Stock Insuficiente',
+            text: formatInsufficientStockError(stockLocal),
             confirmButtonColor: 'var(--primary-color)',
           });
           return;
@@ -1423,8 +1711,9 @@ export default function POSView({
     const activeTenantId = activeTenant?.id || 'tenant-01';
     const resolvedWh = resolveWarehouseKey(bodegaActivaId || bodegaActivaNombre, bodegasState);
     const idempKey = generateId('idemp-pos');
+    const boundVendorId = activeVendorObj?.id || activeVendorId || currentUser.empleadoId;
+    const boundVendorName = activeVendorObj?.nombre || activeVendorObj?.corto || currentUser.nombre;
 
-    const activeDraftObj = activeDraftId ? (drafts.find((d) => d.id === activeDraftId) as any) : null;
     const lifecycleRes = await saleLifecycleService.confirmarVentaUnificada({
       idempotencyKey: idempKey,
       tenantId: activeTenantId,
@@ -1433,8 +1722,8 @@ export default function POSView({
       bodegaNombre: resolvedWh.bodegaNombre,
       cajaId: turnoActivo.cajaId,
       turnoId: turnoActivo.id,
-      vendedorId: currentUser.empleadoId,
-      vendedorNombre: currentUser.nombre,
+      vendedorId: boundVendorId,
+      vendedorNombre: boundVendorName,
       cajeroId: turnoActivo.cajeroId || currentUser.empleadoId,
       cajeroNombre: (turnoActivo as any).cajeroNombre || currentUser.nombre,
       clienteId: cliente ? cliente.id : null,
@@ -1600,13 +1889,13 @@ export default function POSView({
       consecutivoInterno: orderNo,
       consecutivoFiscal,
       requiereFacturaElectronica: requiereFE,
-      vendedorId: currentUser.empleadoId,
-      vendedorNombre: currentUser.nombre,
+      vendedorId: boundVendorId,
+      vendedorNombre: boundVendorName,
       cajeroId: turnoActivo.cajeroId || currentUser.empleadoId,
       cajeroNombre: (turnoActivo as any).cajeroNombre || currentUser.nombre,
       metadata: {
-        vendedor_id: currentUser.empleadoId,
-        vendedor_nombre: currentUser.nombre,
+        vendedor_id: boundVendorId,
+        vendedor_nombre: boundVendorName,
       },
     };
 
@@ -1658,7 +1947,7 @@ export default function POSView({
         efectivoRecibido: datos.metodo === 'EFECTIVO' ? datos.montoRecibido : undefined,
       });
       if (ventaRes) {
-        limpiarCarrito();
+        clearActiveSellerCart();
       }
     } finally {
       setIsProcessingDirectPayment(false);
@@ -2186,7 +2475,8 @@ export default function POSView({
       }
     });
 
-    const bodegasB2B = useWarehouseStore.getState().bodegas;
+    const whStateB2B = typeof useWarehouseStore?.getState === 'function' ? useWarehouseStore.getState() : undefined;
+    const bodegasB2B = whStateB2B?.bodegas || bodegas;
     const bodegaPrincipalB2B =
       bodegasB2B.find((b) => b.tipo === 'PRINCIPAL' || b.esencial || b.id === 'b-1') ||
       bodegasB2B[0];
@@ -2326,64 +2616,91 @@ export default function POSView({
     setObservacionesB2B('');
   });
 
-  // Atajos de teclado globales para POS
+  // En venta_pos, POSMultivendorView gestiona F2, F4, F6, F8, F9, Ctrl+K y Escape sin duplicación ni wipe de carrito.
   useEffect(() => {
-    if (activeSubView !== 'venta_pos') return;
-    
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // 1.4 Filtro de Inputs: No interferir si el usuario está escribiendo
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
-        if (e.key === 'Escape') {
-          (e.target as HTMLElement).blur();
-        }
-        return;
-      }
+    if (activeSubView === 'venta_pos') return;
+  }, [activeSubView]);
 
-      // 1.5 Atajos
-      if (e.altKey && e.key >= '1' && e.key <= '9') {
-        e.preventDefault();
-        const index = parseInt(e.key) - 1;
-        const tabs = document.querySelectorAll('.pos-category-tab');
-        if (tabs[index]) {
-          (tabs[index] as HTMLButtonElement).click();
-        }
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        if (!isTurnoAbierto) {
-          setShowAperturaModal(true);
-        } else if (cartLineas.length > 0) {
-          // Buscamos el botón de cobrar en el panel de carrito y lo clickeamos
-          const btnCobrar = document.getElementById('btn-cobrar') || Array.from(document.querySelectorAll('button')).find(b => b.textContent?.toLowerCase().includes('cobrar'));
-          if (btnCobrar) btnCobrar.click();
-        }
-      } else if (e.key === 'F2') {
-        e.preventDefault();
-        const btnCobrar = document.getElementById('btn-cobrar');
-        if (btnCobrar && cartLineas.length > 0) {
-          btnCobrar.click();
-        } else {
-          const searchInput = document.querySelector('.pos-search-input') as HTMLInputElement;
-          if (searchInput) searchInput.focus();
-        }
-      } else if (e.key === 'F6') {
-        e.preventDefault();
-        handleGuardarBorrador();
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        if (showAperturaModal) setShowAperturaModal(false);
-        else if (showArqueoModal) setShowArqueoModal(false);
-        else limpiarCarrito();
-      }
-    };
+  const activeProductsByKey = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (let i = 0; i < activeProducts.length; i++) {
+      const p = activeProducts[i];
+      if (!p) continue;
+      if (p.id) map.set(p.id, p);
+      if (p.sku) map.set(p.sku, p);
+    }
+    return map;
+  }, [activeProducts]);
 
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [activeSubView, isTurnoAbierto, cartLineas.length, showAperturaModal, showArqueoModal, limpiarCarrito]);
+  const stockMapsCacheRef = useRef<{
+    flatStockMap: Record<string, number>;
+    breakdownMap: Record<string, any[]>;
+    productsRef: Product[];
+    bodegasRef: any[];
+    stockRef: Record<string, Record<string, number>>;
+    batch: number;
+  } | null>(null);
 
-  // Resumen y desglose normalizado de existencias por bodega para el POS (SPEC-064)
+  // Resumen y desglose normalizado de existencias por bodega para el POS con parche quirúrgico O(k) (SPEC-064)
   const { flatStockMap, breakdownMap: warehouseStockMap } = useMemo(() => {
-    return buildAllProductsStockMap(activeProducts, stock, bodegas);
-  }, [activeProducts, stock, bodegas]);
+    const prev = stockMapsCacheRef.current;
+    const canSurgicalPatch =
+      prev !== null &&
+      prev.productsRef === activeProducts &&
+      prev.bodegasRef === bodegas &&
+      stockMutationBatch === prev.batch + 1 &&
+      Array.isArray(lastUpdatedSkus) &&
+      lastUpdatedSkus.length > 0;
+
+    if (canSurgicalPatch && prev) {
+      const nextFlat = { ...prev.flatStockMap };
+      const nextBreakdown = { ...prev.breakdownMap };
+      for (let i = 0; i < lastUpdatedSkus.length; i++) {
+        const key = lastUpdatedSkus[i];
+        if (!key) continue;
+        const prod = activeProductsByKey.get(key);
+        if (!prod) continue;
+        const { totalStock, bodegas: items } = getProductBodegaStock(prod, stock, bodegas);
+        if (prod.id) {
+          nextFlat[prod.id] = totalStock;
+          nextBreakdown[prod.id] = items;
+        }
+        if (prod.sku) {
+          nextFlat[prod.sku] = totalStock;
+          nextBreakdown[prod.sku] = items;
+        }
+      }
+      stockMapsCacheRef.current = {
+        flatStockMap: nextFlat,
+        breakdownMap: nextBreakdown,
+        productsRef: activeProducts,
+        bodegasRef: bodegas,
+        stockRef: stock,
+        batch: stockMutationBatch,
+      };
+      return { flatStockMap: nextFlat, breakdownMap: nextBreakdown };
+    }
+
+    if (
+      prev !== null &&
+      prev.productsRef === activeProducts &&
+      prev.bodegasRef === bodegas &&
+      prev.stockRef === stock
+    ) {
+      return { flatStockMap: prev.flatStockMap, breakdownMap: prev.breakdownMap };
+    }
+
+    const built = buildAllProductsStockMap(activeProducts, stock, bodegas);
+    stockMapsCacheRef.current = {
+      flatStockMap: built.flatStockMap,
+      breakdownMap: built.breakdownMap,
+      productsRef: activeProducts,
+      bodegasRef: bodegas,
+      stockRef: stock,
+      batch: stockMutationBatch,
+    };
+    return built;
+  }, [activeProducts, activeProductsByKey, stock, bodegas, stockMutationBatch, lastUpdatedSkus]);
 
   // Cálculos financieros delegados al hook usePOSCart
   // Redirección directa al nuevo Terminal POS Multivendedor SaaS Light Mode (SPEC-056)
@@ -2425,13 +2742,41 @@ export default function POSView({
             if (linea) {
               const currentQty = Number(linea.cantidad) || 0;
               const newQty = Math.max(0, currentQty + delta);
+              if (delta > 0) {
+                const prod =
+                  activeProductsById.get(linea.productoId) ||
+                  ({ id: linea.productoId, sku: linea.sku } as Product);
+                const otherLinesQty = cartLineas.reduce(
+                  (sum, l, lIdx) =>
+                    lIdx !== idx && (l.productoId === linea.productoId || (linea.sku && l.sku === linea.sku))
+                      ? sum + (Number(l.cantidad) || 0)
+                      : sum,
+                  0
+                );
+                if (!validateRequestedStock(prod, otherLinesQty + newQty).ok) return;
+              }
               actualizarCantidad(linea.productoId, newQty);
             }
           }}
           onSetQuantity={(idx, newQty) => {
             const linea = cartLineas[idx];
             if (linea) {
-              actualizarCantidad(linea.productoId, Math.max(0, newQty));
+              const cleanQty = Math.max(0, newQty);
+              const currentQty = Number(linea.cantidad) || 0;
+              if (cleanQty > currentQty) {
+                const prod =
+                  activeProductsById.get(linea.productoId) ||
+                  ({ id: linea.productoId, sku: linea.sku } as Product);
+                const otherLinesQty = cartLineas.reduce(
+                  (sum, l, lIdx) =>
+                    lIdx !== idx && (l.productoId === linea.productoId || (linea.sku && l.sku === linea.sku))
+                      ? sum + (Number(l.cantidad) || 0)
+                      : sum,
+                  0
+                );
+                if (!validateRequestedStock(prod, otherLinesQty + cleanQty).ok) return;
+              }
+              actualizarCantidad(linea.productoId, cleanQty);
             }
           }}
           onUpdatePrice={(idx, newPrice) => {
@@ -2450,7 +2795,7 @@ export default function POSView({
             const linea = cartLineas[idx];
             if (linea) removerProducto(linea.productoId);
           }}
-          onClearCart={limpiarCarrito}
+          onClearCart={clearActiveSellerCart}
           subtotal={subtotal}
           descuento={totalDescuento}
           total={totalFinal}
@@ -2491,22 +2836,24 @@ export default function POSView({
                   setIsUnifiedPaymentModalOpen(true);
                 }
           }
-          selectedVendorId={selectedVendorJosase}
-          onSelectVendor={(vId) => {
-            setSelectedVendorJosase(vId);
-            const v = VENDEDORES_JOSASE.find((x) => x.id === vId);
-            if (v) {
-              useAppStore.getState().setCurrentUser({
-                empleadoId: v.id,
-                nombre: v.nombre,
-                identificacion: v.id,
-                cargo: 'ASESOR MOSTRADOR',
-                rol: 'vendedor',
-                turnoIniciadoAt: new Date().toISOString(),
-              });
+          selectedVendorId={activeVendorId}
+          onSelectVendor={handleSelectVendor}
+          vendedores={posSellers}
+          pendingCountBySellerId={pendingCountBySellerId}
+          onEscape={() => {
+            if (isUnifiedPaymentModalOpen) setIsUnifiedPaymentModalOpen(false);
+            else if (showComandasDrawer) setShowComandasDrawer(false);
+            else if (showAperturaModal) setShowAperturaModal(false);
+            else if (showArqueoModal) {
+              setShowArqueoModal(false);
+              setArqueoTurnoSnapshot(null);
             }
+            else if (showRetiroModal) setShowRetiroModal(false);
+            else if (showCrearProductoModal) setShowCrearProductoModal(false);
+            else if (showUserSwitchModal) setShowUserSwitchModal(false);
+            else if (showSiigoQueueModal) setShowSiigoQueueModal(false);
+            else if (productForWeight) setProductForWeight(null);
           }}
-          vendedores={VENDEDORES_JOSASE}
           cliente={cliente}
           onOpenClientModal={handleAgregarCliente}
           comandasPendientesCount={comandasPendientes.length}
@@ -2614,7 +2961,7 @@ export default function POSView({
             if (!ventaRes) {
               throw new Error('PAYMENT_ABORTED');
             }
-            limpiarCarrito();
+            clearActiveSellerCart();
             setIsUnifiedPaymentModalOpen(false);
           }}
         />
@@ -2626,6 +2973,11 @@ export default function POSView({
           precioUnitario={productForWeight?.precioUnitario || 0}
           pesoInicial={productForWeight?.pesoInicial || 1.0}
           onConfirm={(prod, peso) => {
+            const existingLine = cartLineas.find(
+              (l) => l.productoId === prod.id || (prod.sku && l.sku === prod.sku)
+            );
+            const existingQty = existingLine ? Number(existingLine.cantidad) || 0 : 0;
+            if (!validateRequestedStock(prod as Product, existingQty + peso).ok) return;
             agregarProducto(prod as any, peso, true);
             setProductForWeight(null);
           }}
@@ -2667,7 +3019,11 @@ export default function POSView({
         {showAperturaModal && (
           <AperturaCajaModal
             userRole={userRole}
-            bodegaActiva={useWarehouseStore.getState().getPrimaryBodega()?.nombre || 'Bodega Principal'}
+            bodegaActiva={
+              (typeof useWarehouseStore?.getState === 'function'
+                ? useWarehouseStore.getState().getPrimaryBodega?.()?.nombre
+                : undefined) || bodegaActivaNombre
+            }
             onSuccess={() => {
               setShowAperturaModal(false);
               loadTurnoActivo('caja-1');
@@ -2677,15 +3033,20 @@ export default function POSView({
         )}
 
         {/* Modal de Arqueo y Cierre de Caja Ciega (SPEC-065) */}
-        {showArqueoModal && turnoActivo && (
+        {showArqueoModal && (arqueoTurnoSnapshot || turnoActivo) && (
           <ArqueoCajaModal
-            turnoActivo={turnoActivo}
+            turnoActivo={(arqueoTurnoSnapshot || turnoActivo)!}
             usuarioId={userRole}
             onSuccess={() => {
-              setShowArqueoModal(false);
+              if (!arqueoTurnoSnapshot && turnoActivo) {
+                setArqueoTurnoSnapshot(turnoActivo);
+              }
               loadTurnoActivo('caja-1');
             }}
-            onClose={() => setShowArqueoModal(false)}
+            onClose={() => {
+              setShowArqueoModal(false);
+              setArqueoTurnoSnapshot(null);
+            }}
           />
         )}
       </div>
@@ -2756,8 +3117,8 @@ export default function POSView({
         </div>
       </div>
 
-      {/* ZONA 1.5: Barra de Asesores Mostrador (Caja Única Ferretería Josase) */}
-      {isFerreteria && (
+      {/* ZONA 1.5: Barra de Asesores Mostrador (Suprimida en venta_pos donde SellerAccordionSelector es canónico) */}
+      {isFerreteria && (activeSubView as string) !== 'venta_pos' && (
         <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1 rounded-xl bg-slate-900/80 backdrop-blur-xl border border-cyan-500/20 text-xs shrink-0 shadow-lg select-none">
           <div className="flex items-center gap-1.5 shrink-0">
             <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></span>
@@ -2991,7 +3352,11 @@ export default function POSView({
                           <AlertTriangle size={14} className="text-amber-400" /> Arqueo Parcial / Retiro
                         </button>
                         <button
-                          onClick={() => { setShowArqueoModal(true); setShowHamburger(false); }}
+                          onClick={() => {
+                            setArqueoTurnoSnapshot(turnoActivo);
+                            setShowArqueoModal(true);
+                            setShowHamburger(false);
+                          }}
                           className="w-full text-left px-4 py-2 hover:bg-white/10 text-xs font-semibold text-rose-400 flex items-center gap-2 cursor-pointer"
                         >
                           <X size={14} /> Cerrar Turno
@@ -3284,7 +3649,10 @@ export default function POSView({
                       onSetDescuentoGlobal={setDescuentoGlobal}
                       isTurnoAbierto={isTurnoAbierto}
                       onAbrirTurnoRequest={() => setShowAperturaModal(true)}
-                      onCerrarTurnoClick={() => setShowArqueoModal(true)}
+                      onCerrarTurnoClick={() => {
+                        setArqueoTurnoSnapshot(turnoActivo);
+                        setShowArqueoModal(true);
+                      }}
                       saldoEfectivoGaveta={turnoActivo?.totalEfectivo ?? 0}
                       topeMaximoGaveta={1500000}
                       onRetiroParcialRequest={() => setShowRetiroModal(true)}
@@ -4157,23 +4525,35 @@ export default function POSView({
       {showAperturaModal && (
         <AperturaCajaModal
           userRole={userRole}
-          bodegaActiva={useWarehouseStore.getState().getPrimaryBodega()?.nombre || 'Bodega Principal'}
+          bodegaActiva={
+            (typeof useWarehouseStore?.getState === 'function'
+              ? useWarehouseStore.getState().getPrimaryBodega?.()?.nombre
+              : undefined) || bodegaActivaNombre
+          }
           onSuccess={() => setShowAperturaModal(false)}
           onCancel={() => setShowAperturaModal(false)}
         />
       )}
 
       {/* Modal de Arqueo de Caja */}
-      {showArqueoModal && turnoActivo && (
+      {showArqueoModal && (arqueoTurnoSnapshot || turnoActivo) && (
         <ArqueoCajaModal
-          turnoActivo={turnoActivo}
+          turnoActivo={(arqueoTurnoSnapshot || turnoActivo)!}
           usuarioId={userRole}
           onSuccess={() => {
-            setShowArqueoModal(false);
+            if (!arqueoTurnoSnapshot && turnoActivo) {
+              setArqueoTurnoSnapshot(turnoActivo);
+            }
             loadTurnoActivoPorCajero(userRole);
-            setCurrentView(AppRouteId.DASHBOARD);
           }}
-          onClose={() => setShowArqueoModal(false)}
+          onClose={() => {
+            const wasClosed = !useCashStore.getState().turnoActivo;
+            setShowArqueoModal(false);
+            setArqueoTurnoSnapshot(null);
+            if (wasClosed) {
+              setCurrentView(AppRouteId.DASHBOARD);
+            }
+          }}
         />
       )}
 
@@ -4216,6 +4596,11 @@ export default function POSView({
         precioUnitario={productForWeight?.precioUnitario || 0}
         pesoInicial={productForWeight?.pesoInicial || 1.0}
         onConfirm={(prod, peso) => {
+          const existingLine = cartLineas.find(
+            (l) => l.productoId === prod.id || (prod.sku && l.sku === prod.sku)
+          );
+          const existingQty = existingLine ? Number(existingLine.cantidad) || 0 : 0;
+          if (!validateRequestedStock(prod as Product, existingQty + peso).ok) return;
           agregarProducto(prod as any, peso);
           setProductForWeight(null);
           setTimeout(() => {

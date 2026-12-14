@@ -28,6 +28,9 @@ export function normalizePreventaLocalEstado(rawEstado?: string | null): EstadoP
     case 'COBRADO':
     case 'PAGADA':
       return 'PAGADA';
+    case 'FACTURADO':
+    case 'FACTURADA':
+      return 'FACTURADA';
     case 'ANULADO':
     case 'ANULADA':
       return 'ANULADA';

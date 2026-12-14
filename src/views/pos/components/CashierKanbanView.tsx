@@ -2,6 +2,7 @@
 // Tablero Kanban de Caja Única (UI Upgrade Premium): Column Pills, Avatar Stack y Recaudo F9 (SPEC-037)
 
 import React, { useEffect, useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Clock,
   ShoppingBag,
@@ -26,6 +27,7 @@ import {
   Printer,
   Trash2,
   List,
+  Wallet,
 } from 'lucide-react';
 import type { Prefactura, EstadoPrefactura, MetodoPagoPrefactura } from '../../../types/prefactura.types';
 import { useCashierKanbanStore } from '../../../stores/useCashierKanbanStore';
@@ -41,6 +43,8 @@ import { QuickPaymentMixedModal } from './QuickPaymentMixedModal';
 import { CashierSupermarketTerminal, type SupermarketOrder } from './CashierSupermarketTerminal';
 import { SplitPaymentModal, type SplitPaymentPayload } from './SplitPaymentModal';
 import { InternalQueueTicker } from './InternalQueueTicker';
+import { RegisterCashOutflowModal } from '../../cash/components/RegisterCashOutflowModal';
+import { CashFlowPanel } from '../../cash/components/CashFlowPanel';
 import type { MixedPaymentPayload } from '../../../schemas/mixedPayment.schema';
 import { useAppStore } from '../../../store/useAppStore';
 import type { PagoCobroInput } from '../../../types/prefactura.types';
@@ -49,12 +53,14 @@ interface CashierKanbanViewProps {
   tenantId?: string;
   cajeroId?: string;
   defaultMode?: 'supermarket' | 'kanban';
+  onOpenFlujoCaja?: () => void;
 }
 
 export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
   tenantId: propTenantId,
   cajeroId: propCajeroId,
   defaultMode = 'kanban',
+  onOpenFlujoCaja,
 }) => {
   const activeTenant = useAuthStore((s) => s.activeTenant);
   const currentUser = useAuthStore((s) => s.currentUser);
@@ -258,6 +264,25 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
   const [isSplitPaymentOpen, setIsSplitPaymentOpen] = useState(false);
   const [selectedSupermarketOrder, setSelectedSupermarketOrder] = useState<SupermarketOrder | null>(null);
   const [selectedSupermarketMethod, setSelectedSupermarketMethod] = useState<'EFECTIVO' | 'TARJETA' | 'TRANSFERENCIA' | 'MIXTO'>('MIXTO');
+  const [showOutflowModal, setShowOutflowModal] = useState(false);
+  const [showCashFlowModal, setShowCashFlowModal] = useState(false);
+
+  const storeTurnoActivo = useCashStore((s) => s.turnoActivo);
+  const cargarFlujoCajaTurno = useCashStore((s) => s.cargarFlujoCajaTurno);
+  const activeCashTurno = useMemo(() => {
+    const isOpen = (estado?: string | null) =>
+      ['ABIERTA', 'ABIERTO', 'OPEN'].includes(String(estado || '').trim().toUpperCase());
+    if (storeTurnoActivo && isOpen(storeTurnoActivo.estado)) {
+      return storeTurnoActivo;
+    }
+    cashService.setTenantId(tenantId);
+    const svcTurno = cashService.getTurnoActivoGlobal();
+    if (svcTurno && isOpen(svcTurno.estado)) {
+      return svcTurno;
+    }
+    return null;
+  }, [storeTurnoActivo, tenantId]);
+  const hasOpenCashShift = Boolean(activeCashTurno);
 
   // Suscripción reactiva en tiempo real al montar la vista de taquilla
   useEffect(() => {
@@ -300,7 +325,7 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
 
   const ESTADOS_ESPERA = ['PENDIENTE_COBRO', 'PENDIENTE_PAGO', 'EN_COLA', 'CREADO', 'POR_COBRAR'];
   const ESTADOS_EN_COBRO = ['EN_COBRO', 'ATENDIENDO', 'EN_VENTANILLA'];
-  const ESTADOS_PAGADAS = ['PAGADA', 'PAGADO', 'DESPACHADA'];
+  const ESTADOS_PAGADAS = ['PAGADA', 'PAGADO', 'FACTURADA', 'DESPACHADA'];
 
   // Clasificación en las 3 columnas canónicas con homologación de sinónimos y orden FIFO estricto (TASK-066-10 / ERP-UX-010)
   const colEspera = useMemo(
@@ -390,7 +415,7 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
         prefacturaService.obtenerPrefacturaPorCodigoOId(tenantId, id);
       if (targetPref && !ESTADOS_PAGADAS.includes(targetPref.estado) && targetPref.estado !== 'ANULADA') {
         iniciarCobro(targetPref);
-      } else if (targetPref && targetPref.estado === 'PAGADA' && destino === 'DESPACHADA') {
+      } else if (targetPref && (targetPref.estado === 'PAGADA' || targetPref.estado === 'FACTURADA') && destino === 'DESPACHADA') {
         await moverPreventaAColumna(tenantId, id, 'DESPACHADA', cajeroId);
       }
     }
@@ -498,12 +523,12 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
       cashService.getTurnos().find((t) => t.estado === 'ABIERTO') ||
       null;
 
-    const whState = useWarehouseStore.getState();
+    const whState = typeof useWarehouseStore?.getState === 'function' ? useWarehouseStore.getState() : undefined;
     const resolvedWh = resolveWarehouseKey(
       (preventaSeleccionada as any).bodegaId ||
         (preventaSeleccionada as any).bodegaNombre ||
-        whState.getPrimaryBodega(),
-      whState.bodegas
+        (typeof whState?.getPrimaryBodega === 'function' ? whState.getPrimaryBodega() : undefined),
+      whState?.bodegas || []
     );
 
     const itemsFuente =
@@ -645,12 +670,12 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
         cashService.getTurnos().find((t) => t.estado === 'ABIERTO') ||
         null;
 
-      const whState = useWarehouseStore.getState();
+      const whState = typeof useWarehouseStore?.getState === 'function' ? useWarehouseStore.getState() : undefined;
       const resolvedWh = resolveWarehouseKey(
         (targetPrefactura as any)?.bodegaId ||
           (targetPrefactura as any)?.bodegaNombre ||
-          whState.getPrimaryBodega(),
-        whState.bodegas
+          (typeof whState?.getPrimaryBodega === 'function' ? whState.getPrimaryBodega() : undefined),
+        whState?.bodegas || []
       );
 
       const res = await saleLifecycleService.confirmarVentaUnificada({
@@ -808,6 +833,48 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
               <span className="text-[10px] font-mono opacity-80">({a.total})</span>
             </button>
           ))}
+        </div>
+
+        {/* Accesos Rápidos de Caja: Registrar Gasto / Salida & Flujo de Caja */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="btn-registrar-gasto-salida"
+            disabled={!hasOpenCashShift}
+            onClick={() => setShowOutflowModal(true)}
+            title={
+              !hasOpenCashShift
+                ? 'Abre un turno de caja para registrar movimientos'
+                : 'Registrar gasto operativo o salida de dinero'
+            }
+            aria-label={
+              !hasOpenCashShift
+                ? 'Abre un turno de caja para registrar movimientos'
+                : 'Registrar Gasto / Salida'
+            }
+            className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 border border-amber-500/35 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 transition-all cursor-pointer"
+          >
+            <span>- Registrar Gasto / Salida</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="btn-flujo-caja"
+            onClick={() => {
+              if (activeCashTurno?.id) {
+                void cargarFlujoCajaTurno(activeCashTurno.id, tenantId);
+              }
+              if (onOpenFlujoCaja) {
+                onOpenFlujoCaja();
+              } else {
+                setShowCashFlowModal(true);
+              }
+            }}
+            className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600/20 hover:bg-blue-600/30 text-blue-200 border border-blue-500/35 flex items-center gap-1.5 transition-all cursor-pointer"
+          >
+            <Wallet size={14} />
+            <span>Flujo de Caja</span>
+          </button>
         </div>
 
         {/* Selector de Modo: Vista Lista Rápida (F1-F12) vs Tablero Kanban */}
@@ -1329,7 +1396,11 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
                   <div className="flex items-center justify-between gap-1.5 mb-1.5">
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                       <CheckCircle2 size={11} />
-                      {pref.estado === 'DESPACHADA' ? 'Entregado' : 'Pagado'}
+                      {pref.estado === 'DESPACHADA'
+                        ? 'Entregado'
+                        : pref.estado === 'FACTURADA'
+                        ? 'Facturado'
+                        : 'Pagado'}
                     </span>
                     <span className="text-[10px] font-mono text-emerald-400 font-bold">
                       {pref.facturaId || 'FAC-OK'}
@@ -1387,6 +1458,65 @@ export const CashierKanbanView: React.FC<CashierKanbanViewProps> = ({
         }}
         onConfirmPayment={handleConfirmSplitPayment}
       />
+
+      {/* 5. Modal de Registro de Gasto / Salida de Caja */}
+      {showOutflowModal && (
+        <RegisterCashOutflowModal
+          isOpen={showOutflowModal}
+          onClose={() => setShowOutflowModal(false)}
+          turnoActivo={activeCashTurno}
+          tenantId={tenantId}
+          usuarioId={cajeroId}
+          usuarioNombre={currentUser?.nombre || appUser?.nombre || 'Cajero'}
+          onSuccess={() => {
+            if (activeCashTurno?.id) {
+              void cargarFlujoCajaTurno(activeCashTurno.id, tenantId);
+            }
+          }}
+        />
+      )}
+
+      {/* 6. Modal Flujo de Caja de Turno (acceso rápido desde Kanban) */}
+      {showCashFlowModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Flujo de Caja del Turno"
+            data-testid="kanban-cashflow-modal"
+            className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+          >
+            <div className="bg-slate-950 border border-white/15 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
+              <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between bg-slate-900/90">
+                <div className="flex items-center gap-2.5">
+                  <Wallet className="w-5 h-5 text-cyan-400" />
+                  <h2 className="text-base font-extrabold text-white">Flujo de Caja del Turno</h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCashFlowModal(false)}
+                  aria-label="Cerrar Flujo de Caja"
+                  className="p-2 rounded-xl bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-4 sm:p-5 overflow-y-auto flex-1">
+                <CashFlowPanel
+                  turnoActivo={activeCashTurno}
+                  tenantId={tenantId}
+                  userRole={(userRole || currentUser?.rol || appUser?.rol) as string}
+                  onOpenRegistrarSalida={() => {
+                    setShowCashFlowModal(false);
+                    setShowOutflowModal(true);
+                  }}
+                />
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
