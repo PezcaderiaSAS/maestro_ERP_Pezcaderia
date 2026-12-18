@@ -30,7 +30,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import type { Prefactura, EstadoPrefactura, MetodoPagoPrefactura } from '../../../types/prefactura.types';
-import { useCashierKanbanStore } from '../../../stores/useCashierKanbanStore';
+import { useCashierKanbanStore } from '../../../store/useCashierKanbanStore';
 import { useAuthStore } from '../../../store/useAuthStore';
 import { useCashStore } from '../../../store/useCashStore';
 import { useWarehouseStore } from '../../../store/useWarehouseStore';

@@ -4,7 +4,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useInventoryStore } from '../../store/useInventoryStore';
 import { useCashStore } from '../../store/useCashStore';
 import { useWarehouseStore } from '../../store/useWarehouseStore';
-import { useOutboxSyncStore } from '../../stores/useOutboxSyncStore';
+import { useOutboxSyncStore } from '../../store/useOutboxSyncStore';
 import { cashService } from '../../services/cashService';
 import { saleLifecycleService } from '../../services/saleLifecycleService';
 import { filterProductsForTenant } from '../../services/b2bPricingHelper';

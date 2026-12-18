@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { usePosStore } from '../../stores/usePosStore';
+import { usePosStore } from '../../store/usePosStore';
 
 export const RestockModal: React.FC = () => {
   const { state } = usePosStore();

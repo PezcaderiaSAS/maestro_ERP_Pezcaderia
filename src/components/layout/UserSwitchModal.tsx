@@ -5,9 +5,9 @@ import { UserCheck, KeyRound, ArrowLeft, Delete, X, ShieldAlert, LogOut } from '
 import { useAppStore } from '../../store/useAppStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useEmployeeStore } from '../../store/useEmployeeStore';
-import { useMultiVendorPosStore } from '../../stores/useMultiVendorPosStore';
+import { useMultiVendorPosStore } from '../../store/useMultiVendorPosStore';
 import { useMostradorStore } from '../../store/useMostradorStore';
-import { useCashierKanbanStore } from '../../stores/useCashierKanbanStore';
+import { useCashierKanbanStore } from '../../store/useCashierKanbanStore';
 import { useDriverDeliveryPwaStore } from '../../store/useDriverDeliveryPwaStore';
 import { authService } from '../../services/authService';
 import { superAdminService } from '../../services/superAdminService';

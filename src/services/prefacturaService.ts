@@ -37,7 +37,7 @@ import {
 import { useWarehouseStore } from '../store/useWarehouseStore';
 import { useMovementStore } from '../store/useMovementStore';
 import { useAuthStore } from '../store/useAuthStore';
-import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
+import { useOutboxSyncStore } from '../store/useOutboxSyncStore';
 import { registrarMovimientoKardex } from './inventoryService';
 import {
   getNetAvailableStock,

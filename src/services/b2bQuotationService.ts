@@ -10,8 +10,8 @@ import type {
 import type { Prefactura, ItemPrefacturaInput } from '../types/prefactura.types';
 import { prefacturaService } from './prefacturaService';
 import { supabaseRealtimePreventasService } from './supabaseRealtimePreventasService';
-import { useCashierKanbanStore } from '../stores/useCashierKanbanStore';
-import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
+import { useCashierKanbanStore } from '../store/useCashierKanbanStore';
+import { useOutboxSyncStore } from '../store/useOutboxSyncStore';
 import { getSupabaseClient } from '../lib/supabase';
 import { isValidUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
 import * as localDb from './localDb';

@@ -1,5 +1,5 @@
 import React from 'react';
-import { usePosStore } from '../../stores/usePosStore';
+import { usePosStore } from '../../store/usePosStore';
 
 export const PosHeaderActions: React.FC = () => {
   const { state, openSession, closeSession } = usePosStore();

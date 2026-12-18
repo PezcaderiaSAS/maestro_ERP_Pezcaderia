@@ -3,7 +3,7 @@
 
 import React, { useState } from 'react';
 import { Monitor, User, ChevronDown, Check, ShieldAlert } from 'lucide-react';
-import { useMultiVendorPosStore } from '../../../stores/useMultiVendorPosStore';
+import { useMultiVendorPosStore } from '../../../store/useMultiVendorPosStore';
 
 const TERMINALES_DISPONIBLES = [
   'TERM-01',

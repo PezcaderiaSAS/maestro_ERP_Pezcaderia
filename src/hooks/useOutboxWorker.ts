@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useEventStore, type SyncJob } from '../store/useEventStore';
-import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
+import { useOutboxSyncStore } from '../store/useOutboxSyncStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { OutboxSyncService } from '../services/outboxSyncService';
 import { getSupabaseClient } from '../lib/supabase';
