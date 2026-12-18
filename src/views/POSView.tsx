@@ -68,6 +68,7 @@ import { useResolucionStore } from '../store/useResolucionStore.ts';
 import { siigoPayloadMapper } from '../services/siigoPayloadMapper.ts';
 import type { FacturaElectronicaRegistro } from '../types/resoluciones.types.ts';
 import { useAuthStore } from '../store/useAuthStore';
+import { getTenantConfig } from '../config/tenantConfig';
 import { UnifiedPaymentModal } from './pos/components/payment/UnifiedPaymentModal.tsx';
 import { saleLifecycleService } from '../services/saleLifecycleService.ts';
 import { resolveWarehouseKey, resolveWarehouseStockBucket } from '../utils/warehouseKeyResolver.ts';
@@ -108,6 +109,7 @@ export default function POSView({
   const currentUser = useAppStore((s) => s.currentUser);
   const setCurrentView = useAppStore((s) => s.setCurrentView);
   const activeTenant = useAuthStore((s) => s.activeTenant);
+  const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
   const isFerreteria = activeTenant?.id === 'tenant-03' || activeTenant?.razonSocial?.toLowerCase().includes('josase');
   const [selectedVendorJosase, setSelectedVendorJosase] = useState<string>('user-josase-01');
   const posSellers = useMemo(
@@ -2169,7 +2171,7 @@ export default function POSView({
               <input type="number" step="any" min="0.01" id="swal-add-item-qty" class="swal2-input" value="1" style="margin: 4px 0 0 0; width: 100%; height: 38px; box-sizing: border-box;" />
             </div>
             <div>
-              <label style="font-size: 12px; font-weight: 700; color: #475569;">Peso Real (Cuarto Frío) *</label>
+              <label style="font-size: 12px; font-weight: 700; color: #475569;">${tenantCfg.hasFishingModules ? 'Peso Real (Cuarto Frío)' : 'Cantidad Real (Bodega)'} *</label>
               <input type="number" step="any" min="0" id="swal-add-item-real-qty" class="swal2-input" value="1" style="margin: 4px 0 0 0; width: 100%; height: 38px; box-sizing: border-box;" />
             </div>
           </div>
@@ -3749,7 +3751,9 @@ export default function POSView({
                        <FileText size={40} style={{ margin: '0 auto 12px auto', opacity: 0.5, color: '#3B82F6' }} />
                        <p style={{ fontSize: '14px', fontWeight: 600 }}>No hay pedidos B2B {b2bFilter === 'Listo' ? 'listos' : 'pendientes'}.</p>
                        <p style={{ fontSize: '12px', color: '#94A3B8', marginTop: '4px' }}>
-                         {b2bFilter === 'Listo' ? 'Los pedidos deben completarse en Cuarto Frío.' : 'Use la opción "Crear Pedido" para ingresar uno nuevo.'}
+                         {b2bFilter === 'Listo'
+                           ? (tenantCfg.hasFishingModules ? 'Los pedidos deben completarse en Cuarto Frío.' : 'Los pedidos deben completarse en Bodega / Almacén.')
+                           : 'Use la opción "Crear Pedido" para ingresar uno nuevo.'}
                        </p>
                      </div>
                    );
@@ -3860,7 +3864,9 @@ export default function POSView({
                     <div>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
                         <h4 style={{ fontSize: '14px', fontWeight: 800, color: '#0F172A', margin: 0 }}>
-                          {quote.estado === 'Listo' ? '1. Pesos Reales del Cuarto Frío' : 'Ítems del Pedido para Alistamiento'}
+                          {quote.estado === 'Listo'
+                            ? (tenantCfg.hasFishingModules ? '1. Pesos Reales del Cuarto Frío' : '1. Cantidades Reales de Bodega')
+                            : 'Ítems del Pedido para Alistamiento'}
                         </h4>
                         {quote.estado !== 'Listo' && (
                           <button
@@ -4181,7 +4187,9 @@ export default function POSView({
                             <span>Alistamiento en Progreso ({quote.estado})</span>
                           </div>
                           <p style={{ fontSize: '13px', color: '#475569', margin: 0 }}>
-                            Por favor ingrese los kilos/cantidades reales preparados en el Cuarto Frío para cada ítem. Al terminar, haga clic en "Completar Alistamiento".
+                            {tenantCfg.hasFishingModules
+                              ? 'Por favor ingrese los kilos/cantidades reales preparados en el Cuarto Frío para cada ítem. Al terminar, haga clic en "Completar Alistamiento".'
+                              : 'Por favor ingrese las cantidades reales preparadas en Bodega / Almacén para cada ítem. Al terminar, haga clic en "Completar Alistamiento".'}
                           </p>
                         </div>
 
@@ -4231,7 +4239,11 @@ export default function POSView({
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', color: '#64748B', padding: '48px 0', flex: 1 }}>
                 <FileText size={48} style={{ opacity: 0.5, marginBottom: '16px', color: '#94A3B8' }} />
                 <h3 style={{ fontSize: '16px', fontWeight: 700 }}>Seleccione un pedido</h3>
-                <p style={{ fontSize: '13px', marginTop: '4px' }}>El sistema cargará los pesos reales del cuarto frío y permitirá aplicar saldos de devolución.</p>
+                <p style={{ fontSize: '13px', marginTop: '4px' }}>
+                  {tenantCfg.hasFishingModules
+                    ? 'El sistema cargará los pesos reales del cuarto frío y permitirá aplicar saldos de devolución.'
+                    : 'El sistema cargará las cantidades reales de bodega y permitirá aplicar saldos de devolución.'}
+                </p>
               </div>
             )}
           </div>

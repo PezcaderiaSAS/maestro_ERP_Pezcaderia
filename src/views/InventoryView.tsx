@@ -68,6 +68,7 @@ import { useAppStore } from '../store/useAppStore';
 import { useSupplierStore } from '../store/useSupplierStore';
 import { useWarehouseStore } from '../store/useWarehouseStore';
 import { useAuthStore } from '../store/useAuthStore';
+import { getTenantConfig } from '../config/tenantConfig';
 import {
   getWarehouseStockQuantity,
   resolveWarehouseKey,
@@ -118,6 +119,8 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
   const { isLoading: isProductsLoading } = useProductsQuery();
   const proveedores = useSupplierStore((s) => s.proveedores);
   const bodegas = useWarehouseStore((s) => s.bodegas);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+  const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
   const [activeBodega, setActiveBodega] = useState('Bodega Principal');
   const [historyTab, setHistoryTab] = useState<'movimientos' | 'compras'>('movimientos');
   const [viewMode, setViewMode] = useState<
@@ -1738,7 +1741,9 @@ export default function InventoryView({ initialViewMode = 'operaciones' }: Inven
                 </span>
               )}
             </div>
-            <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5">Cuarto Frío Picking</span>
+            <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5">
+              {tenantCfg.hasFishingModules ? 'Cuarto Frío Picking' : 'Alistamiento en Bodega'}
+            </span>
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-950/60 p-3.5 rounded-xl border border-slate-200/80 dark:border-white/10 hover:border-rose-500/30 transition-colors">
