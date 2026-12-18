@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { usePosStore } from '../../stores/usePosStore';
+import { usePosStore } from '../../store/usePosStore';
 
 export const BlindCountModal: React.FC = () => {
   const { state, closeSession, isLoading, error } = usePosStore();

@@ -9,7 +9,7 @@ import { useMostradorKeyboard } from '../../hooks/useMostradorKeyboard';
 import { SearchEngineCore } from '../../workers/searchEngineCore';
 import { prefacturaService } from '../../services/prefacturaService';
 import { supabaseRealtimePreventasService } from '../../services/supabaseRealtimePreventasService';
-import { useCashierKanbanStore } from '../../stores/useCashierKanbanStore';
+import { useCashierKanbanStore } from '../../store/useCashierKanbanStore';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useAppStore } from '../../store/useAppStore';
 import { useInventoryStore } from '../../store/useInventoryStore';

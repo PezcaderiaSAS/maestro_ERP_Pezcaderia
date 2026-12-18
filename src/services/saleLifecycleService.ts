@@ -18,8 +18,8 @@ import {
 import * as localDb from './localDb';
 import { prefacturaService } from './prefacturaService';
 import { PosDraftService } from './posDraftService';
-import { useOutboxSyncStore } from '../stores/useOutboxSyncStore';
-import { useCashierKanbanStore } from '../stores/useCashierKanbanStore';
+import { useOutboxSyncStore } from '../store/useOutboxSyncStore';
+import { useCashierKanbanStore } from '../store/useCashierKanbanStore';
 import {
   useInventoryStore,
   broadcastL1StockMutation,

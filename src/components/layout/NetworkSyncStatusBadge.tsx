@@ -7,7 +7,7 @@ import { BackgroundSyncWorker } from '../../services/backgroundSyncWorker';
 import { useNetworkHeartbeat } from '../../hooks/useNetworkHeartbeat';
 import { getSupabaseClient } from '../../lib/supabase';
 import Swal from 'sweetalert2';
-import { useOutboxSyncStore } from '../../stores/useOutboxSyncStore';
+import { useOutboxSyncStore } from '../../store/useOutboxSyncStore';
 
 export type NetworkSyncState = 'online' | 'degraded' | 'offline' | 'syncing';
 

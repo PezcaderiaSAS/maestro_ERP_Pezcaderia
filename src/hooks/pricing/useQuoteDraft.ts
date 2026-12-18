@@ -9,7 +9,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { useOrderStore } from '../../store/useOrderStore';
 import { useCashStore } from '../../store/useCashStore';
 import { useWarehouseStore } from '../../store/useWarehouseStore';
-import { useOutboxSyncStore } from '../../stores/useOutboxSyncStore';
+import { useOutboxSyncStore } from '../../store/useOutboxSyncStore';
 import * as localDb from '../../services/localDb';
 import { cashService } from '../../services/cashService';
 import { saleLifecycleService } from '../../services/saleLifecycleService';
