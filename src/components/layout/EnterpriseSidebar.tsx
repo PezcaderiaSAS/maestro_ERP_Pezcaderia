@@ -132,6 +132,19 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
   const isCashOpen = turnoActivo?.estado === 'ABIERTO';
   const isLightMode = theme === 'pezcaderia-light';
   const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
+  const brandTitle =
+    tenantCfg.vertical === 'seafood'
+      ? 'La Pezcadería ERP'
+      : activeTenant?.razonSocial || activeTenant?.nombre || 'Maestro ERP';
+  const brandInitials =
+    tenantCfg.vertical === 'seafood'
+      ? 'LP'
+      : brandTitle
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map((w) => w[0]?.toUpperCase() || '')
+          .join('') || 'ERP';
 
   const updateCollapsedTooltipPos = (key: string, target: HTMLElement) => {
     if (isOpen) return;
@@ -220,7 +233,7 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
   const handleLogoutClick = () => {
     Swal.fire({
       title: '¿Cerrar sesión?',
-      text: '¿Deseas salir del sistema ERP La Pezcadería?',
+      text: `¿Deseas salir del sistema ${brandTitle}?`,
       icon: 'question',
       showCancelButton: true,
       confirmButtonColor: '#EF4444',
@@ -272,11 +285,11 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
           {isOpen ? (
             <div data-testid="sidebar-brand-header" className="flex items-center gap-2.5 min-w-0">
               <div className="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-400 font-bold shrink-0 shadow-xs">
-                <span className="text-xs font-black tracking-tight">LP</span>
+                <span className="text-xs font-black tracking-tight">{brandInitials}</span>
               </div>
               <div className="flex flex-col min-w-0">
                 <span className={`text-xs font-bold tracking-wide truncate ${isLightMode ? 'text-slate-900' : 'text-white'}`}>
-                  La Pezcadería ERP
+                  {brandTitle}
                 </span>
                 <span className={`text-[10px] font-medium truncate ${isLightMode ? 'text-slate-600' : 'text-slate-400'}`}>
                   {tenantCfg.displayName}
@@ -287,9 +300,9 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
             <div
               data-testid="sidebar-brand-header"
               className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-sky-400 font-bold shrink-0 shadow-xs"
-              title={`La Pezcadería ERP · ${tenantCfg.displayName}`}
+              title={`${brandTitle} · ${tenantCfg.displayName}`}
             >
-              <span className="text-xs font-black tracking-tight">LP</span>
+              <span className="text-xs font-black tracking-tight">{brandInitials}</span>
             </div>
           )}
 

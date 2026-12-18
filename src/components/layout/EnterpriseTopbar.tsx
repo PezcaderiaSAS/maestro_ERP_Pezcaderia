@@ -16,6 +16,7 @@ import { getRouteBreadcrumbs, AppRouteId, isLogisticsOrWmsRoute } from '../../ro
 import { NetworkSyncStatusBadge } from './NetworkSyncStatusBadge';
 import { useAppStore } from '../../store/useAppStore';
 import { useAuthStore } from '../../store/useAuthStore';
+import { getTenantConfig } from '../../config/tenantConfig';
 import { getInitials } from '../../utils/roleMapper';
 import { UserSwitchModal } from './UserSwitchModal';
 import { useGlobalKeybindings } from '../../hooks/useGlobalKeybindings';
@@ -94,10 +95,12 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
 
   const currentUser = useAppStore((s) => s.currentUser);
   const authUser = useAuthStore((s) => s.currentUser);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+  const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
   const displayRole = authUser?.rol || currentUser?.rolRbac || currentUser?.rol || 'vendedor';
 
   const currentThemeConfig = THEMES_CONFIG.find((t) => t.id === theme) || THEMES_CONFIG[0];
-  const breadcrumb = getRouteBreadcrumbs(currentView as AppRouteId);
+  const breadcrumb = getRouteBreadcrumbs(currentView as AppRouteId, tenantCfg);
   const hidePosShortcuts = isLogisticsOrWmsRoute(currentView);
 
   const isPosActive = currentView === 'pos' || (currentView as string) === (AppRouteId.MOSTRADOR as string);

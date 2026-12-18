@@ -744,10 +744,19 @@ export function isRouteAllowedForRole(routeId: AppRouteId, role: UserRole | stri
 /**
  * Obtiene la configuración de breadcrumbs de una ruta respetando el Ubiquitous Language.
  */
-export function getRouteBreadcrumbs(routeId: AppRouteId): { domain: string; sub: string } {
+export function getRouteBreadcrumbs(
+  routeId: AppRouteId,
+  tenantConfig?: { hasWeighingScale?: boolean; hasFishingModules?: boolean }
+): { domain: string; sub: string } {
   const meta = APP_ROUTES_METADATA[routeId] || APP_ROUTES_METADATA[AppRouteId.DASHBOARD];
+  let subtitle = meta.subtitle;
+  if (routeId === AppRouteId.POS && tenantConfig?.hasWeighingScale === false) {
+    subtitle = 'Venta Mostrador y Facturación';
+  } else if (routeId === AppRouteId.WAREHOUSE_CONFIG && tenantConfig?.hasFishingModules === false) {
+    subtitle = 'Configuración de Bodegas y Sedes';
+  }
   return {
     domain: meta.breadcrumbDomain ?? meta.domain,
-    sub: `${meta.title} (${meta.subtitle})`,
+    sub: `${meta.title} (${subtitle})`,
   };
 }

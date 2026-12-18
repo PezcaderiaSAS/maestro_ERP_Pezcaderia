@@ -21,6 +21,8 @@ import {
 import { useInventoryStore } from '../../../store/useInventoryStore';
 import { useClientStore } from '../../../store/useClientStore';
 import { useAppStore } from '../../../store/useAppStore';
+import { useAuthStore } from '../../../store/useAuthStore';
+import { getTenantConfig } from '../../../config/tenantConfig';
 import { PosDraftService } from '../../../services/posDraftService';
 import { getSupabaseClient } from '../../../lib/supabase';
 import Swal from 'sweetalert2';
@@ -41,6 +43,8 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
   const clientes = useClientStore((s) => s.clientes);
   const theme = useAppStore((s) => s.theme);
   const toggleTheme = useAppStore((s) => s.toggleTheme);
+  const activeTenant = useAuthStore((s) => s.activeTenant);
+  const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
 
   const allActions: OmniboxAction[] = useMemo(() => {
     const list: OmniboxAction[] = [
@@ -52,7 +56,9 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
         title: 'Punto de Venta (POS)',
         category: 'Navegación',
         icon: ShoppingCart,
-        detail: 'Caja rápida, balanza digital, teclado numérico y cobro',
+        detail: tenantCfg.hasWeighingScale
+          ? 'Caja rápida, balanza digital, teclado numérico y cobro'
+          : 'Caja rápida, búsqueda de productos, teclado numérico y cobro',
         badge: 'MÓDULO',
         badgeVariant: 'cyan',
         onSelect: () => {
@@ -65,7 +71,9 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
         title: 'Bodegas & WMS',
         category: 'Navegación',
         icon: Warehouse,
-        detail: 'Existencias multibodega, Kardex NIIF, lotes perecederos FEFO y stock',
+        detail: tenantCfg.hasFishingModules
+          ? 'Existencias multibodega, Kardex NIIF, lotes perecederos FEFO y stock'
+          : 'Existencias multibodega, Kardex NIIF y control de stock',
         badge: 'MÓDULO',
         badgeVariant: 'cyan',
         onSelect: () => {
@@ -75,10 +83,14 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
       },
       {
         id: 'nav-config-bodegas',
-        title: 'Gestión y Creación de Bodegas (Cuartos Fríos)',
+        title: tenantCfg.hasFishingModules
+          ? 'Gestión y Creación de Bodegas (Cuartos Fríos)'
+          : 'Gestión y Creación de Bodegas',
         category: 'Navegación',
         icon: Building2,
-        detail: 'Crear nueva bodega, configurar cuartos fríos y capacidades',
+        detail: tenantCfg.hasFishingModules
+          ? 'Crear nueva bodega, configurar cuartos fríos y capacidades'
+          : 'Crear nueva bodega, configurar sedes y capacidades',
         badge: 'MÓDULO',
         badgeVariant: 'cyan',
         onSelect: () => {
@@ -112,32 +124,36 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
           onClose();
         },
       },
-      {
-        id: 'nav-muelle',
-        title: 'Compras de Muelle & Pescadores',
-        category: 'Navegación',
-        icon: Fish,
-        detail: 'Recepción sensorial, tallas y liquidación',
-        badge: 'MÓDULO',
-        badgeVariant: 'cyan',
-        onSelect: () => {
-          onNavigate('compras_muelle' as ERPViewKey);
-          onClose();
-        },
-      },
-      {
-        id: 'nav-despiece',
-        title: 'Producción & Rendimiento de Fileteo',
-        category: 'Navegación',
-        icon: Sparkles,
-        detail: 'Yield KPI, despiece y costeo por absorción',
-        badge: 'MÓDULO',
-        badgeVariant: 'cyan',
-        onSelect: () => {
-          onNavigate('despiece' as ERPViewKey);
-          onClose();
-        },
-      },
+      ...(tenantCfg.hasFishingModules
+        ? [
+            {
+              id: 'nav-muelle',
+              title: 'Compras de Muelle & Pescadores',
+              category: 'Navegación' as const,
+              icon: Fish,
+              detail: 'Recepción sensorial, tallas y liquidación',
+              badge: 'MÓDULO',
+              badgeVariant: 'cyan' as const,
+              onSelect: () => {
+                onNavigate('compras_muelle' as ERPViewKey);
+                onClose();
+              },
+            },
+            {
+              id: 'nav-despiece',
+              title: 'Producción & Rendimiento de Fileteo',
+              category: 'Navegación' as const,
+              icon: Sparkles,
+              detail: 'Yield KPI, despiece y costeo por absorción',
+              badge: 'MÓDULO',
+              badgeVariant: 'cyan' as const,
+              onSelect: () => {
+                onNavigate('despiece' as ERPViewKey);
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: 'nav-alistamiento',
         title: 'Alistamiento de Pedidos B2B (Picking)',
@@ -216,19 +232,23 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
           onClose();
         },
       },
-      {
-        id: 'nav-3pl',
-        title: 'Alquiler Cuarto Frío (3PL)',
-        category: 'Navegación',
-        icon: Snowflake,
-        detail: 'Posiciones de estiba y contratos externos',
-        badge: 'MÓDULO',
-        badgeVariant: 'cyan',
-        onSelect: () => {
-          onNavigate('alquiler_cf' as ERPViewKey);
-          onClose();
-        },
-      },
+      ...(tenantCfg.hasFishingModules && !tenantCfg.hiddenNavKeys.includes('alquiler_cf')
+        ? [
+            {
+              id: 'nav-3pl',
+              title: 'Alquiler Cuarto Frío (3PL)',
+              category: 'Navegación' as const,
+              icon: Snowflake,
+              detail: 'Posiciones de estiba y contratos externos',
+              badge: 'MÓDULO',
+              badgeVariant: 'cyan' as const,
+              onSelect: () => {
+                onNavigate('alquiler_cf' as ERPViewKey);
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: 'nav-contabilidad',
         title: 'Contabilidad NIIF & Libro Mayor',
@@ -264,7 +284,9 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
         title: 'Nueva Factura en POS Mostrador',
         category: 'Acciones',
         icon: ShoppingCart,
-        detail: 'Iniciar venta inmediata en terminal POS con balanza',
+        detail: tenantCfg.hasWeighingScale
+          ? 'Iniciar venta inmediata en terminal POS con balanza'
+          : 'Iniciar venta inmediata en terminal POS',
         badge: 'ACCIÓN',
         badgeVariant: 'amber',
         onSelect: () => {
@@ -377,7 +399,7 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
     (products || []).forEach((prod: any) => {
       const precio = prod.precio_venta_pos || prod.precioVenta || 0;
       const stock = Number(prod.stock || 0);
-      const unidad = prod.unidadMedida || 'kg';
+      const unidad = prod.unidadMedida || (tenantCfg.hasWeighingScale ? 'kg' : 'und');
       const precioFormatted = `$${precio.toLocaleString('es-CO')}`;
 
       let stockBadge = 'DISPONIBLE';
@@ -406,7 +428,7 @@ export function useOmniboxData({ onNavigate, onClose }: UseOmniboxDataProps): Om
     });
 
     return list;
-  }, [onNavigate, onClose, clientes, products, theme, toggleTheme]);
+  }, [onNavigate, onClose, clientes, products, theme, toggleTheme, tenantCfg.hasWeighingScale, tenantCfg.hasFishingModules, tenantCfg.hiddenNavKeys]);
 
   return allActions;
 }
