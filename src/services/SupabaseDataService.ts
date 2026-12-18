@@ -283,7 +283,7 @@ const ADAPTER_LIST: TableAdapterConfig[] = [
   {
     logicalName: 'ventas',
     tableName: 'pedidos',
-    hasDeletedAt: true,
+    hasDeletedAt: false,
     hasLegacyId: true,
     orderColumn: 'creado_en',
     tenantColumn: 'tenant_id',
@@ -369,7 +369,7 @@ const ADAPTER_LIST: TableAdapterConfig[] = [
   {
     logicalName: 'pedidos',
     tableName: 'pedidos',
-    hasDeletedAt: true,
+    hasDeletedAt: false,
     hasLegacyId: true,
     orderColumn: 'creado_en',
     tenantColumn: 'tenant_id',
@@ -484,7 +484,7 @@ const ADAPTER_LIST: TableAdapterConfig[] = [
   {
     logicalName: 'cotizaciones',
     tableName: 'cotizaciones',
-    hasDeletedAt: true,
+    hasDeletedAt: false,
     hasLegacyId: true,
     orderColumn: 'creado_en',
     tenantColumn: 'tenant_id',
