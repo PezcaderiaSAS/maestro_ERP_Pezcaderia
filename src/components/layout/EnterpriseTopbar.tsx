@@ -162,7 +162,11 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
           <span aria-hidden="true" className="text-slate-500 hidden xl:inline shrink-0">/</span>
           <span
             data-testid="topbar-breadcrumb-current"
-            className="text-white font-black whitespace-nowrap truncate max-w-[100px] sm:max-w-[180px] md:max-w-[220px] lg:max-w-[260px] xl:max-w-[320px] min-w-0"
+            className={`text-white font-black whitespace-nowrap truncate min-w-0 ${
+              isPosActive
+                ? 'max-w-[140px] sm:max-w-[240px] md:max-w-[280px] lg:max-w-[360px] xl:max-w-none'
+                : 'max-w-[100px] sm:max-w-[180px] md:max-w-[220px] lg:max-w-[260px] xl:max-w-[320px]'
+            }`}
             title={breadcrumb.sub}
           >
             {breadcrumb.sub}
@@ -179,13 +183,15 @@ export const EnterpriseTopbar: React.FC<EnterpriseTopbarProps> = ({
           type="button"
           data-testid="topbar-global-search-btn"
           onClick={onOpenOmnibox}
-          className="flex items-center justify-between gap-2 w-[144px] 2xl:w-[260px] px-2.5 2xl:px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 hover:text-white transition-all cursor-pointer shadow-xs font-medium whitespace-nowrap"
-          title="Buscador Universal Omnibox (F8 / Ctrl+K)"
-          aria-label="Buscar"
+          className={`flex items-center justify-between gap-2 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-slate-300 hover:text-white transition-all cursor-pointer shadow-xs font-medium whitespace-nowrap ${
+            isPosActive ? 'w-auto px-2' : 'w-[144px] 2xl:w-[260px] px-2.5 2xl:px-3'
+          }`}
+          title="Buscador Universal Omnibox (Ctrl+K)"
+          aria-label={isPosActive ? 'Buscador global' : 'Buscar'}
         >
           <span className="flex items-center gap-2 min-w-0">
             <Search size={14} className="text-cyan-400 shrink-0" />
-            <span className="truncate font-medium">Buscar...</span>
+            {!isPosActive && <span className="truncate font-medium">Buscar...</span>}
           </span>
           <kbd className="px-1.5 py-0.5 text-[10px] font-mono bg-white/10 rounded border border-white/10 text-slate-300 font-bold shrink-0">
             ⌘K

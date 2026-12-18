@@ -12,7 +12,7 @@ describe('TASK-035-06: EnterpriseSidebar RBAC Navigation Filtering Suite', () =>
     onChangeRole: vi.fn(),
   };
 
-  it('1. El rol "admin" debe visualizar todos los módulos incluyendo SuperAdmin', () => {
+  it('1. El rol "admin" debe visualizar todos los módulos de los 5 dominios incluyendo Usuarios/Roles, Sedes y Ajustes', () => {
     render(<EnterpriseSidebar {...defaultProps} userRole="admin" />);
 
     // Verificar presencia de módulos clave de todos los departamentos
@@ -20,8 +20,9 @@ describe('TASK-035-06: EnterpriseSidebar RBAC Navigation Filtering Suite', () =>
     expect(screen.getByTestId('nav-inventario')).toBeInTheDocument();
     expect(screen.getByTestId('nav-caja')).toBeInTheDocument();
     expect(screen.getByTestId('nav-contabilidad')).toBeInTheDocument();
-    expect(screen.getByTestId('nav-rrhh')).toBeInTheDocument();
     expect(screen.getByTestId('nav-superadmin')).toBeInTheDocument();
+    expect(screen.getByTestId('nav-configuracion-bodegas')).toBeInTheDocument();
+    expect(screen.getByTestId('nav-ajustes')).toBeInTheDocument();
   });
 
   it('2. El rol "vendedor" solo debe visualizar módulos comerciales y no WMS, Caja ni Contabilidad', () => {
@@ -57,32 +58,33 @@ describe('TASK-035-06: EnterpriseSidebar RBAC Navigation Filtering Suite', () =>
     expect(screen.queryByTestId('nav-superadmin')).not.toBeInTheDocument();
   });
 
-  it('4. El rol "bodeguero" (o "bodega") solo debe visualizar operaciones WMS, Muelle y Despachos', () => {
+  it('4. El rol "bodeguero" (o "bodega") solo debe visualizar operaciones WMS, Muelle, Despachos y Sedes', () => {
     render(<EnterpriseSidebar {...defaultProps} userRole="bodega" />);
 
     // Módulos visibles para bodega
     expect(screen.getByTestId('nav-inventario')).toBeInTheDocument();
     expect(screen.getByTestId('nav-compras-muelle')).toBeInTheDocument();
-    expect(screen.getByTestId('nav-despiece')).toBeInTheDocument();
     expect(screen.getByTestId('nav-alistamiento')).toBeInTheDocument();
     expect(screen.getByTestId('nav-despachos')).toBeInTheDocument();
+    expect(screen.getByTestId('nav-configuracion-bodegas')).toBeInTheDocument();
 
     // Módulos que deben estar estrictamente ocultos para bodega
     expect(screen.queryByTestId('nav-pos')).not.toBeInTheDocument();
     expect(screen.queryByTestId('nav-caja')).not.toBeInTheDocument();
     expect(screen.queryByTestId('nav-contabilidad')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('nav-rrhh')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('nav-ajustes')).not.toBeInTheDocument();
     expect(screen.queryByTestId('nav-superadmin')).not.toBeInTheDocument();
   });
 
-  it('5. El rol "supervisor" visualiza POS, WMS, Despachos, Cajas y Métricas OTIF', () => {
+  it('5. El rol "supervisor" visualiza POS, WMS, Despachos, Cajas, Reportes y Sedes', () => {
     render(<EnterpriseSidebar {...defaultProps} userRole="supervisor" />);
 
     expect(screen.getByTestId('nav-pos')).toBeInTheDocument();
     expect(screen.getByTestId('nav-inventario')).toBeInTheDocument();
     expect(screen.getByTestId('nav-despachos')).toBeInTheDocument();
     expect(screen.getByTestId('nav-caja')).toBeInTheDocument();
-    expect(screen.getByTestId('nav-metricas-otif')).toBeInTheDocument();
+    expect(screen.getByTestId('nav-dashboard')).toBeInTheDocument();
+    expect(screen.getByTestId('nav-configuracion-bodegas')).toBeInTheDocument();
 
     // SuperAdmin y Contabilidad profunda no son visibles
     expect(screen.queryByTestId('nav-superadmin')).not.toBeInTheDocument();

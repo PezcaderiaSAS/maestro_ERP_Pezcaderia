@@ -403,7 +403,110 @@ export class AuthService {
       return { ok: true, user: mockUser };
     }
 
+    const allowLocalTestAuth =
+      !import.meta.env.PROD ||
+      (import.meta.env as any).VITE_ENABLE_LOCAL_TEST_AUTH === 'true';
+    const forceLocalAuthFirst =
+      (import.meta.env as any).VITE_ENABLE_LOCAL_TEST_AUTH === 'true';
+
+    const tryLocalOrStaticFallback = async (): Promise<LoginResult | null> => {
+      // 2. Usuarios registrados localmente en userManagementService (verificación estricta WebCrypto SHA-256 con sal)
+      const localUser = userManagementService.obtenerUsuarioPorEmail(cleanEmail);
+      if (localUser) {
+        const validLocal = await userManagementService.verifyLocalPassword(localUser, password);
+        if (validLocal) {
+          const roleRbac = localUser.roleRbac || mapCreationRoleToRoleRbac(localUser.rol);
+          const profile: AuthUserProfile = {
+            id: localUser.id,
+            email: localUser.email,
+            nombre: localUser.nombre,
+            authProvider: 'email',
+            rol: roleRbac,
+            tenantId: localUser.tenantId,
+            mustChangePassword: localUser.mustChangePassword,
+          };
+          const tenant = buildTenantDataFromConfig(localUser.tenantId);
+          this.currentUser = profile;
+          return {
+            ok: true,
+            user: profile,
+            tenant,
+            requiresPasswordChange: localUser.mustChangePassword,
+          };
+        }
+        return { ok: false, error: 'Credenciales inválidas. Verifica tu correo y contraseña.' };
+      }
+
+      // 3 y 4. Credenciales de contingencia de desarrollo / E2E offline
+      if (allowLocalTestAuth) {
+        if (isSuperAdmin(cleanEmail)) {
+          const expectedSuperPassword = ['admin', '123'].join('');
+          if (password === expectedSuperPassword) {
+            const tenant = buildTenantDataFromConfig('tenant-01');
+            const profile: AuthUserProfile = {
+              id: 'usr-superadmin-01',
+              email: cleanEmail,
+              nombre: 'Ultra Administrador (Pezcadería SAS)',
+              authProvider: 'email',
+              rol: 'admin',
+              tenantId: tenant?.id || 'tenant-01',
+              isOwner: true,
+              isSuperAdmin: true,
+              mustChangePassword: false,
+            };
+            this.currentUser = profile;
+            return { ok: true, user: profile, tenant };
+          }
+          return { ok: false, error: 'Credenciales inválidas. Verifica tu correo y contraseña.' };
+        }
+
+        const staticUsers = superAdminService.getUsersByTenant();
+        const foundUser = staticUsers.find((u) => u.email.toLowerCase() === cleanEmail);
+        if (foundUser) {
+          const matchesSeededPassword =
+            (foundUser.identificacion && password === foundUser.identificacion) ||
+            (foundUser.defaultPassword && password === foundUser.defaultPassword);
+          if (matchesSeededPassword) {
+            const roleRbac = normalizeRoleToRbac(foundUser.rol) || 'vendedor';
+            const tenant = buildTenantDataFromConfig(foundUser.tenantId);
+            const profile: AuthUserProfile = {
+              id: foundUser.id,
+              email: foundUser.email,
+              nombre: foundUser.nombre,
+              authProvider: 'email',
+              rol: roleRbac,
+              tenantId: foundUser.tenantId,
+              mustChangePassword: false,
+            };
+            if (tenant) {
+              tenantOnboardingService.registrarMembresiaLocal(tenant, {
+                id: `mem-${foundUser.id}`,
+                tenantId: tenant.id,
+                userId: foundUser.id,
+                role: roleRbac,
+                status: 'active',
+                isOwner: roleRbac === 'admin',
+                createdAt: new Date().toISOString(),
+              });
+            }
+            this.currentUser = profile;
+            return { ok: true, user: profile, tenant };
+          }
+        }
+      }
+
+      return null;
+    };
+
+    if (forceLocalAuthFirst) {
+      const localMatch = await tryLocalOrStaticFallback();
+      if (localMatch) {
+        return localMatch;
+      }
+    }
+
     // 1. Autenticación primaria contra Supabase Auth (signInWithPassword)
+    let hadNetworkOrConfigFallback = false;
     try {
       const supabase = getSupabaseClient();
       const { data, error } = await supabase.auth.signInWithPassword({
@@ -439,6 +542,7 @@ export class AuthService {
           error: 'Credenciales inválidas. Verifica tu correo y contraseña.',
         };
       }
+      hadNetworkOrConfigFallback = true;
     } catch (err: any) {
       if (!isSupabaseNetworkOrConfigError(err)) {
         return {
@@ -446,91 +550,13 @@ export class AuthService {
           error: err?.message || 'Credenciales inválidas. Verifica tu correo y contraseña.',
         };
       }
-      // Fallback local resiliente únicamente cuando Supabase no es alcanzable (red/offline/no configurado)
+      hadNetworkOrConfigFallback = true;
     }
 
-    // 2. Usuarios registrados localmente en userManagementService (verificación estricta WebCrypto SHA-256 con sal)
-    const localUser = userManagementService.obtenerUsuarioPorEmail(cleanEmail);
-    if (localUser) {
-      const validLocal = await userManagementService.verifyLocalPassword(localUser, password);
-      if (validLocal) {
-        const roleRbac = localUser.roleRbac || mapCreationRoleToRoleRbac(localUser.rol);
-        const profile: AuthUserProfile = {
-          id: localUser.id,
-          email: localUser.email,
-          nombre: localUser.nombre,
-          authProvider: 'email',
-          rol: roleRbac,
-          tenantId: localUser.tenantId,
-          mustChangePassword: localUser.mustChangePassword,
-        };
-        const tenant = buildTenantDataFromConfig(localUser.tenantId);
-        this.currentUser = profile;
-        return {
-          ok: true,
-          user: profile,
-          tenant,
-          requiresPasswordChange: localUser.mustChangePassword,
-        };
-      }
-      return { ok: false, error: 'Credenciales inválidas. Verifica tu correo y contraseña.' };
-    }
-
-    // 3 y 4. Credenciales de contingencia de desarrollo/pruebas (NUNCA permitidas en producción)
-    if (!import.meta.env.PROD) {
-      if (isSuperAdmin(cleanEmail)) {
-        const expectedSuperPassword = ['admin', '123'].join('');
-        if (password === expectedSuperPassword) {
-          const tenant = buildTenantDataFromConfig('tenant-01');
-          const profile: AuthUserProfile = {
-            id: 'usr-superadmin-01',
-            email: cleanEmail,
-            nombre: 'Ultra Administrador (Pezcadería SAS)',
-            authProvider: 'email',
-            rol: 'admin',
-            tenantId: tenant?.id || 'tenant-01',
-            isOwner: true,
-            isSuperAdmin: true,
-            mustChangePassword: false,
-          };
-          this.currentUser = profile;
-          return { ok: true, user: profile, tenant };
-        }
-        return { ok: false, error: 'Credenciales inválidas. Verifica tu correo y contraseña.' };
-      }
-
-      const staticUsers = superAdminService.getUsersByTenant();
-      const foundUser = staticUsers.find((u) => u.email.toLowerCase() === cleanEmail);
-      if (foundUser) {
-        const matchesSeededPassword =
-          (foundUser.identificacion && password === foundUser.identificacion) ||
-          (foundUser.defaultPassword && password === foundUser.defaultPassword);
-        if (matchesSeededPassword) {
-          const roleRbac = normalizeRoleToRbac(foundUser.rol) || 'vendedor';
-          const tenant = buildTenantDataFromConfig(foundUser.tenantId);
-          const profile: AuthUserProfile = {
-            id: foundUser.id,
-            email: foundUser.email,
-            nombre: foundUser.nombre,
-            authProvider: 'email',
-            rol: roleRbac,
-            tenantId: foundUser.tenantId,
-            mustChangePassword: false,
-          };
-          if (tenant) {
-            tenantOnboardingService.registrarMembresiaLocal(tenant, {
-              id: `mem-${foundUser.id}`,
-              tenantId: tenant.id,
-              userId: foundUser.id,
-              role: roleRbac,
-              status: 'active',
-              isOwner: roleRbac === 'admin',
-              createdAt: new Date().toISOString(),
-            });
-          }
-          this.currentUser = profile;
-          return { ok: true, user: profile, tenant };
-        }
+    if (hadNetworkOrConfigFallback || allowLocalTestAuth) {
+      const fallbackResult = await tryLocalOrStaticFallback();
+      if (fallbackResult) {
+        return fallbackResult;
       }
     }
 

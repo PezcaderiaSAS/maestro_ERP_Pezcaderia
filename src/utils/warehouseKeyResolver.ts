@@ -36,6 +36,8 @@ const CANONICAL_WAREHOUSE_PRESETS: readonly CanonicalWarehousePreset[] = [
       'principal',
       'bodega-josase-01',
       'josase-principal',
+      'bodega principal josase',
+      'bodega-principal-josase',
     ],
   },
   {

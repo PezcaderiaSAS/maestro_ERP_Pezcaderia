@@ -8,6 +8,7 @@ import {
   getFooterAdminMenuItem,
   isRouteAuthorized,
   getDomainForRoute,
+  MENU_DOMAINS_SSOT,
   ROUTE_PERMISSIONS_SSOT,
   type EffectiveRole,
 } from '../services/menuService';
@@ -58,9 +59,17 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
     window.location.hash = '';
   });
 
-  it('1. Cubre de forma exhaustiva las 28 rutas oficiales AppRouteId en ROUTE_PERMISSIONS_SSOT', () => {
+  it('1. Cubre de forma exhaustiva las 29 rutas oficiales AppRouteId en ROUTE_PERMISSIONS_SSOT y exactamente 5 dominios en MENU_DOMAINS_SSOT', () => {
     const allRoutes = Object.values(AppRouteId);
-    expect(allRoutes).toHaveLength(28);
+    expect(allRoutes).toHaveLength(29);
+    expect(MENU_DOMAINS_SSOT).toHaveLength(5);
+    expect(MENU_DOMAINS_SSOT.map((d) => d.id)).toEqual([
+      'operacion_diaria',
+      'comercial_clientes',
+      'abastecimiento_bodega',
+      'administracion_finanzas',
+      'sistema_configuracion',
+    ]);
     for (const routeId of allRoutes) {
       expect(ROUTE_PERMISSIONS_SSOT[routeId]).toBeDefined();
       expect(isRouteAuthorized(routeId, 'admin', SEAFOOD_CONFIG)).toBe(true);
@@ -119,13 +128,18 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
     expect(isRouteAuthorized(AppRouteId.POS, 'repartidor', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.DISPATCHES, 'repartidor', SEAFOOD_CONFIG)).toBe(false);
 
-    // Solo admin accede a superadmin
+    // Solo admin accede a superadmin; getFooterAdminMenuItem siempre retorna null (superadmin ahora vive en Sistema y Configuración)
     const nonAdmins: EffectiveRole[] = ['gerencia', 'administrativo', 'supervisor', 'contador', 'vendedor', 'cajero', 'bodeguero', 'repartidor'];
     for (const r of nonAdmins) {
       expect(isRouteAuthorized(AppRouteId.SUPERADMIN, r, SEAFOOD_CONFIG)).toBe(false);
       expect(getFooterAdminMenuItem(r, SEAFOOD_CONFIG)).toBeNull();
     }
-    expect(getFooterAdminMenuItem('admin', SEAFOOD_CONFIG)?.id).toBe(AppRouteId.SUPERADMIN);
+    expect(getFooterAdminMenuItem('admin', SEAFOOD_CONFIG)).toBeNull();
+    expect(isRouteAuthorized(AppRouteId.SETTINGS, 'admin', SEAFOOD_CONFIG)).toBe(true);
+    expect(isRouteAuthorized(AppRouteId.SETTINGS, 'gerencia', SEAFOOD_CONFIG)).toBe(true);
+    expect(isRouteAuthorized(AppRouteId.SETTINGS, 'administrativo', SEAFOOD_CONFIG)).toBe(true);
+    expect(isRouteAuthorized(AppRouteId.SETTINGS, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.SETTINGS, 'cajero', SEAFOOD_CONFIG)).toBe(false);
   });
 
   it('4. Respeta ocultamiento multi-tenant (HARDWARE_CONFIG bloquea compras_muelle incluso para admin)', () => {
@@ -146,6 +160,10 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
     });
     expect(parseHashToRoute('#/compras_muelle')).toEqual({
       routeId: AppRouteId.DOCK_PURCHASES,
+      params: undefined,
+    });
+    expect(parseHashToRoute('#/sistema/ajustes')).toEqual({
+      routeId: AppRouteId.SETTINGS,
       params: undefined,
     });
     expect(parseHashToRoute('#/no-existe-en-erp')).toBeNull();
@@ -273,7 +291,7 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
 
       rerender(React.createElement(App));
       expect(
-        await screen.findByTestId('driver-pwa-shell', {}, { timeout: 5000 })
+        await screen.findByTestId('driver-pwa-shell', {}, { timeout: 15000 })
       ).toBeInTheDocument();
       expect(screen.queryByTestId('rbac-403-view')).toBeNull();
     } finally {

@@ -74,6 +74,8 @@ export interface POSMultivendorViewProps {
   onOpenComandasQueue?: () => void;
   isModoCajero?: boolean;
   onToggleModoCajero?: () => void;
+  onOpenCashControl?: () => void;
+  onNavigateCaja?: () => void;
   onOpenScaleModal?: (product: Product) => void;
   notasDespacho?: string;
   onNotasDespachoChange?: (val: string) => void;
@@ -119,6 +121,8 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
   onOpenComandasQueue,
   isModoCajero = false,
   onToggleModoCajero,
+  onOpenCashControl,
+  onNavigateCaja,
   onOpenScaleModal,
   notasDespacho = '',
   onNotasDespachoChange,
@@ -531,6 +535,14 @@ export const POSMultivendorView: React.FC<POSMultivendorViewProps> = ({
         onOpenComandasQueue={onOpenComandasQueue}
         isModoCajero={isModoCajero}
         onToggleModoCajero={onToggleModoCajero}
+        onOpenCashControl={onOpenCashControl}
+        onNavigateCaja={onNavigateCaja}
+        onClearFilters={() => {
+          setSearchQuery('');
+          setBarcodeInput('');
+        }}
+        onClearCart={onClearCart}
+        cartCount={cartItems.length}
         suggestions={autocompleteSuggestions}
         onSelectSuggestion={handleSelectAutocomplete}
         stockMap={netStockMap}

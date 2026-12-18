@@ -7,7 +7,11 @@ import {
   Receipt, 
   ChevronDown, 
   X, 
-  ClipboardList 
+  ClipboardList,
+  Wallet,
+  Calculator,
+  RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import type { Product } from '../../../types/erp.types';
 import { useAuthStore } from '../../../store/useAuthStore';
@@ -41,6 +45,11 @@ export interface POSMultivendorLightHeaderProps {
   isModoCajero?: boolean;
   onToggleModoCajero?: () => void;
   onOpenManualProduct?: () => void;
+  onOpenCashControl?: () => void;
+  onNavigateCaja?: () => void;
+  onClearFilters?: () => void;
+  onClearCart?: () => void;
+  cartCount?: number;
   suggestions?: Product[];
   onSelectSuggestion?: (product: Product) => void;
   stockMap?: Record<string, number>;
@@ -66,6 +75,11 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
   isModoCajero = false,
   onToggleModoCajero,
   onOpenManualProduct,
+  onOpenCashControl,
+  onNavigateCaja,
+  onClearFilters,
+  onClearCart,
+  cartCount = 0,
   suggestions = [],
   onSelectSuggestion,
   stockMap,
@@ -77,7 +91,11 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
   const barcodeInputRef = useRef<HTMLInputElement>(null);
   const internalSearchInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = externalSearchInputRef || internalSearchInputRef;
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [isTenantMenuOpen, setIsTenantMenuOpen] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [moreMenuPos, setMoreMenuPos] = useState<{ left: number; top: number } | null>(null);
   const [isSearchFocused, setIsSearchFocused] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [dropdownRect, setDropdownRect] = useState<{ left: number; top: number; width: number } | null>(null);
@@ -139,6 +157,45 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [searchInputRef]);
 
+  // Posicionamiento y cierre limpio para menú portal "Más" (sin transform inline)
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+    const updateMorePos = () => {
+      if (!moreButtonRef.current) return;
+      const rect = moreButtonRef.current.getBoundingClientRect();
+      const menuWidth = 224;
+      const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const left = Math.max(8, Math.min(rect.right - menuWidth, viewportW - menuWidth - 8));
+      setMoreMenuPos({ left, top: rect.bottom + 6 });
+    };
+    updateMorePos();
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        moreButtonRef.current?.contains(target) ||
+        moreMenuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setIsMoreMenuOpen(false);
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('resize', updateMorePos);
+    window.addEventListener('scroll', updateMorePos, true);
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('resize', updateMorePos);
+      window.removeEventListener('scroll', updateMorePos, true);
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [isMoreMenuOpen]);
+
   const handleBarcodeKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -184,7 +241,7 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
   return (
     <header 
       data-testid="pos-multivendor-light-header"
-      className="h-14 sm:h-16 px-2 sm:px-3 bg-slate-900 text-white flex items-center justify-between gap-1.5 sm:gap-2 shadow-md shrink-0 select-none z-20 border-b border-slate-800 w-full min-w-0 overflow-hidden"
+      className="min-h-14 h-auto sm:min-h-16 py-1.5 sm:py-0 px-2 sm:px-3 bg-slate-900 text-white flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 shadow-md shrink-0 select-none z-20 border-b border-slate-800 w-full min-w-0"
     >
       {/* SECCIÓN 1: Identidad Corporativa y Selector Acordeón de Asesor Mostrador */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
@@ -200,10 +257,10 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
             <div className="w-8 h-8 rounded-lg bg-slate-800 flex items-center justify-center font-black text-white text-sm shadow-inner shrink-0">
               {isFerreteria ? '🔧' : '🐟'}
             </div>
-            <div className="hidden lg:block leading-tight min-w-0 lg:max-w-[120px] xl:max-w-[155px]">
+            <div className="hidden lg:block leading-tight min-w-0 lg:max-w-[220px] xl:max-w-none">
               <span 
                 data-testid="pos-header-tenant-name"
-                className="text-[11px] font-black uppercase tracking-wider text-slate-100 block truncate"
+                className="text-[11px] font-black uppercase tracking-wider text-slate-100 block truncate whitespace-nowrap"
                 title={tenantRazonSocial}
               >
                 {tenantRazonSocial}
@@ -352,15 +409,96 @@ export const POSMultivendorLightHeader: React.FC<POSMultivendorLightHeaderProps>
         {/* Dropdown de Más Acciones (SPEC-043 / M2) */}
         <div data-testid="pos-more-actions-dropdown" className="relative shrink-0">
           <button
+            ref={moreButtonRef}
             type="button"
+            data-testid="pos-more-actions-trigger"
+            aria-haspopup="menu"
+            aria-expanded={isMoreMenuOpen}
+            onClick={() => setIsMoreMenuOpen((prev) => !prev)}
             className="min-h-[44px] px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold border border-slate-700/80 flex items-center gap-1 cursor-pointer transition-all shadow-xs active:scale-95"
             title="Más Opciones del POS"
           >
             <span className="hidden sm:inline">Más</span>
-            <ChevronDown size={13} className="text-slate-300" />
+            <ChevronDown size={13} className={`text-slate-300 transition-transform ${isMoreMenuOpen ? 'rotate-180' : ''}`} />
           </button>
         </div>
       </div>
+
+      {isMoreMenuOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={moreMenuRef}
+            role="menu"
+            data-testid="pos-more-actions-menu"
+            style={{
+              position: 'fixed',
+              left: moreMenuPos ? `${moreMenuPos.left}px` : '16px',
+              top: moreMenuPos ? `${moreMenuPos.top}px` : '68px',
+              width: '224px',
+              zIndex: 80,
+            }}
+            className="rounded-xl bg-slate-900 border border-slate-700/80 shadow-2xl p-1.5 text-slate-100 flex flex-col gap-0.5"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="pos-more-action-cash-control"
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                onOpenCashControl?.();
+              }}
+              className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-100 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+            >
+              <Calculator size={14} className="text-cyan-400 shrink-0" />
+              <span>Abrir / Arqueo de Caja</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="pos-more-action-go-caja"
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                onNavigateCaja?.();
+              }}
+              className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-100 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+            >
+              <Wallet size={14} className="text-emerald-400 shrink-0" />
+              <span>Ir a Caja (CAJ)</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="pos-more-action-clear-filters"
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                onBarcodeChange('');
+                onSearchChange('');
+                onClearFilters?.();
+              }}
+              className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-slate-100 hover:bg-slate-800 flex items-center gap-2 cursor-pointer"
+            >
+              <RotateCcw size={14} className="text-amber-400 shrink-0" />
+              <span>Limpiar Búsqueda y Filtros</span>
+            </button>
+            {cartCount > 0 && onClearCart && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="pos-more-action-clear-cart"
+                onClick={() => {
+                  setIsMoreMenuOpen(false);
+                  onClearCart();
+                }}
+                className="w-full px-3 py-2 rounded-lg text-left text-xs font-semibold text-rose-300 hover:bg-rose-500/15 flex items-center gap-2 cursor-pointer border-t border-slate-800 mt-0.5 pt-2"
+              >
+                <Trash2 size={14} className="text-rose-400 shrink-0" />
+                <span>Vaciar Carrito</span>
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
 
       {showAutocomplete &&
         typeof document !== 'undefined' &&

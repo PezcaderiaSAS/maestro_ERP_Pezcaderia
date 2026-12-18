@@ -187,13 +187,29 @@ export function useDataBootstrapper() {
     loadDevoluciones();
     loadLogIntegracion();
     loadParametros();
-    loadStock();
+    if (activeTenantId !== 'tenant-03') {
+      loadStock();
+    }
     loadOrdenesCompra();
     loadMovimientos();
     loadEvents();
     loadSyncQueue();
     loadLastClientPrices();
-    useCashStore.getState().loadCajas();
+
+    const cashStore = useCashStore.getState();
+    Promise.resolve(cashStore.loadCajas())
+      .then(() => {
+        const firstCajaId = useCashStore.getState().cajas?.[0]?.id || 'caja-1';
+        return useCashStore.getState().loadTurnoActivo(firstCajaId);
+      })
+      .then(() => {
+        if (!useCashStore.getState().turnoActivo) {
+          useCashStore.getState().syncTurnoFromService();
+        }
+      })
+      .catch(() => {
+        useCashStore.getState().syncTurnoFromService();
+      });
   }, [
     activeTenantId,
     authStatus,
@@ -282,15 +298,18 @@ export function useDataBootstrapper() {
       return p;
     });
 
-    // Migrar Products
-    const migratedProducts = productsCatalog.map((p: any) => {
-      const newNombre = toTitleCase(p.nombre);
-      if (p.nombre !== newNombre) {
-        migrated = true;
-        return { ...p, nombre: newNombre };
-      }
-      return p;
-    });
+    // Migrar Products (no reescribir catálogo masivo de tenant-03)
+    const migratedProducts =
+      activeTenantId === 'tenant-03'
+        ? productsCatalog
+        : productsCatalog.map((p: any) => {
+            const newNombre = toTitleCase(p.nombre);
+            if (p.nombre !== newNombre) {
+              migrated = true;
+              return { ...p, nombre: newNombre };
+            }
+            return p;
+          });
 
     // Migrar Empleados de forma inmutable (sin mutar objetos en sitio)
     const migratedEmpleados = empleados.map((e: any) => {
@@ -322,12 +341,14 @@ export function useDataBootstrapper() {
       hasMigratedRef.current = true;
       setClientes(migratedClientes);
       setProveedores(migratedProveedores);
-      setProductsCatalog(migratedProducts);
+      if (activeTenantId !== 'tenant-03') {
+        setProductsCatalog(migratedProducts);
+      }
       setEmpleados(migratedEmpleados);
     } else if (clientes.length > 0 || proveedores.length > 0) {
       hasMigratedRef.current = true;
     }
-  }, [clientes, proveedores, productsCatalog, empleados, setClientes, setProveedores, setProductsCatalog, setEmpleados]);
+  }, [activeTenantId, clientes, proveedores, productsCatalog, empleados, setClientes, setProveedores, setProductsCatalog, setEmpleados]);
 
   // 5. Sincronizar stock según catálogo actual y bodegas activas (reutilizando cubetas canónicas sin duplicar alias)
   useEffect(() => {

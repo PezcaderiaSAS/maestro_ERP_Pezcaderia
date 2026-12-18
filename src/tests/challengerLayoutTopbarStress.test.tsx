@@ -175,7 +175,7 @@ describe('CHALLENGER 1: Adversarial Stress Test Harness for Layout (R1) & Topbar
       for (const text of extremeBreadcrumbs) {
         // Mock route metadata return by mocking currentView or verifying breadcrumb container
         const { container, unmount } = render(
-          <EnterpriseTopbar {...defaultProps} currentView="pos" />
+          <EnterpriseTopbar {...defaultProps} currentView="dashboard" />
         );
 
         const breadcrumbSpan = container.querySelector('.truncate.max-w-\\[100px\\]');
@@ -248,7 +248,7 @@ describe('CHALLENGER 1: Adversarial Stress Test Harness for Layout (R1) & Topbar
       expect(profileDetails?.className).not.toContain('lg:flex'); // Was removed
 
       // 4. Breadcrumb domain: hidden on viewports < 1280px (hidden xl:inline)
-      const domainSpan = screen.getByText('Ventas & Comercial');
+      const domainSpan = screen.getByText('Operación Diaria');
       expect(domainSpan?.className).toContain('hidden');
       expect(domainSpan?.className).toContain('xl:inline');
       expect(domainSpan?.className).not.toContain('md:inline'); // Was removed

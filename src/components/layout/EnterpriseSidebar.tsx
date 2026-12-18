@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   type LucideIcon,
   ShoppingBag,
@@ -27,18 +27,19 @@ import {
   LayoutDashboard,
   Briefcase,
   UserCog,
+  Settings,
 } from 'lucide-react';
 import Swal from 'sweetalert2';
 
 import { AppRouteId, type ERPViewKey } from '../../routes/AppRoute';
 import { useAuthStore } from '../../store/useAuthStore';
 import { useAppStore } from '../../store/useAppStore';
+import { useCashStore } from '../../store/useCashStore';
 import { getTenantConfig } from '../../config/tenantConfig';
 import { TenantDropdownPopover } from './TenantDropdownPopover';
 import { canPerformAdminClientAction } from '../../utils/clientRbacGuard';
 import {
   getAllowedMenu,
-  getFooterAdminMenuItem,
   resolveEffectiveRole,
   type MenuIconKey,
 } from '../../services/menuService';
@@ -65,6 +66,8 @@ const SIDEBAR_ICON_MAP: Record<MenuIconKey, LucideIcon> = {
   UserCog,
   LayoutDashboard,
   Shield,
+  Building2,
+  Settings,
 };
 
 export type { ERPViewKey };
@@ -115,12 +118,33 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
   onCloseSession,
 }) => {
   const [isTenantSelectorOpen, setIsTenantSelectorOpen] = useState(false);
+  const [collapsedTooltipPos, setCollapsedTooltipPos] = useState<{
+    key: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
+
   const activeTenant = useAuthStore((s) => s.activeTenant);
   const authUser = useAuthStore((s) => s.currentUser);
-  const appUser = useAppStore((s) => s.currentUser);
   const theme = useAppStore((s) => s.theme);
+  const turnoActivo = useCashStore((s) => s.turnoActivo);
+  const isCashOpen = turnoActivo?.estado === 'ABIERTO';
   const isLightMode = theme === 'pezcaderia-light';
   const tenantCfg = getTenantConfig(activeTenant?.id, (activeTenant as any)?.rubro);
+
+  const updateCollapsedTooltipPos = (key: string, target: HTMLElement) => {
+    if (isOpen) return;
+    const btnRect = target.getBoundingClientRect();
+    const asideRect = asideRef.current?.getBoundingClientRect();
+    if (asideRect && btnRect.height > 0) {
+      setCollapsedTooltipPos({
+        key,
+        top: btnRect.top - asideRect.top + btnRect.height / 2,
+        left: asideRect.width + 10,
+      });
+    }
+  };
 
   // Atajo de teclado: Ctrl+B o Cmd+B para alternar colapso/expansión
   useEffect(() => {
@@ -136,15 +160,8 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
 
   // Respeta el prop explícito userRole en tests unitarios o cae a authUser?.rol
   const normalizedRole = resolveEffectiveRole(userRole, authUser?.rol);
-  const activeUserNombre =
-    (authUser as any)?.nombre ||
-    (authUser as any)?.name ||
-    (appUser as any)?.nombre ||
-    (appUser as any)?.name ||
-    '';
-  const activeUserRole = (authUser as any)?.rol || (appUser as any)?.rol || normalizedRole;
 
-  // SSOT centralizado de 6 dominios, RBAC granular (9 roles) y aislamiento multi-tenant (TASK-067-03)
+  // SSOT centralizado de 5 dominios, RBAC granular (9 roles) y aislamiento multi-tenant
   const visibleCategories: NavCategory[] = getAllowedMenu(normalizedRole, tenantCfg, {
     includeFooterItems: false,
   }).map((domain) => ({
@@ -195,8 +212,29 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
       ? ''
       : visibleCategories[0]?.id || '';
 
-  const footerAdminItem = getFooterAdminMenuItem(normalizedRole, tenantCfg);
-  const isSuperAdminActive = currentView === AppRouteId.SUPERADMIN;
+  const cashStatusLabel = isCashOpen ? 'Caja Abierta' : 'Caja Cerrada';
+  const cashStatusTooltip = isCashOpen
+    ? 'Caja Abierta — Turno activo'
+    : 'Caja Cerrada — Sin turno activo';
+
+  const handleLogoutClick = () => {
+    Swal.fire({
+      title: '¿Cerrar sesión?',
+      text: '¿Deseas salir del sistema ERP La Pezcadería?',
+      icon: 'question',
+      showCancelButton: true,
+      confirmButtonColor: '#EF4444',
+      cancelButtonColor: '#64748B',
+      confirmButtonText: 'Sí, salir',
+      cancelButtonText: 'Cancelar',
+      background: '#0F172A',
+      color: '#F8FAFC',
+    }).then(async (result) => {
+      if (result.isConfirmed && onCloseSession) {
+        onCloseSession();
+      }
+    });
+  };
 
   return (
     <>
@@ -212,6 +250,7 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
 
       {/* Tarjeta Flotante Glassmorphism (SPEC-030 & SPEC-037: Rail Ultra-Compacto 64px con Leyes de UX) */}
       <aside
+        ref={asideRef}
         id="enterprise-sidebar"
         aria-label="Barra lateral de navegación"
         className={`fixed top-3 bottom-3 z-50 will-change-transform flex flex-col backdrop-blur-2xl border rounded-3xl select-none transition-all duration-300 ease-in-out ${
@@ -256,19 +295,25 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
 
           {isOpen ? (
             <button
+              type="button"
+              data-testid="sidebar-btn-collapse"
               onClick={onToggleOpen}
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer shrink-0"
               title="Colapsar menú (Ctrl+B)"
               aria-label="Colapsar menú"
+              aria-expanded={isOpen}
             >
               <PanelLeftClose size={16} strokeWidth={1.5} />
             </button>
           ) : (
             <button
+              type="button"
+              data-testid="sidebar-btn-expand"
               onClick={onToggleOpen}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors hidden lg:flex items-center justify-center cursor-pointer shrink-0"
-              title="Expandir menú (Ctrl+B)"
-              aria-label="Expandir menú"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors flex items-center justify-center cursor-pointer shrink-0"
+              title="Expandir menú lateral (Ctrl+B)"
+              aria-label="Expandir menú lateral"
+              aria-expanded={isOpen}
             >
               <PanelLeftOpen size={16} strokeWidth={1.5} />
             </button>
@@ -347,7 +392,7 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
           )}
         </div>
 
-        {/* Lista de Navegación por 6 Dominios con Scroll Vertical Visible (CH-LAY-07 & TASK-067-09 Teclado) */}
+        {/* Lista de Navegación por 5 Dominios con Scroll Vertical Visible (CH-LAY-07 & TASK-067-09 Teclado) */}
         <nav
           data-testid="sidebar-nav-scroll"
           aria-label="Navegación principal del ERP"
@@ -426,6 +471,8 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
                       data-testid={item.testId}
                       id={item.testId}
                       onClick={() => onSelectView(item.key)}
+                      onMouseEnter={(e) => updateCollapsedTooltipPos(item.key, e.currentTarget)}
+                      onFocus={(e) => updateCollapsedTooltipPos(item.key, e.currentTarget)}
                       aria-current={isActive ? 'page' : undefined}
                       className={`transition-all duration-200 cursor-pointer relative group flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                         isOpen
@@ -478,11 +525,16 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
                         </span>
                       )}
 
-                      {/* Tooltip Flotante Translúcido (Progressive Disclosure en modo Rail 64px) */}
+                      {/* Tooltip Flotante Translúcido (Progressive Disclosure sin clipping de scroll) */}
                       {!isOpen && (
                         <div
                           role="tooltip"
-                          className="sidebar-tooltip opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 -translate-x-2 transition-all duration-150 absolute left-full ml-3 px-3 py-1.5 bg-slate-900/95 text-white border border-white/10 rounded-xl text-xs font-semibold whitespace-nowrap shadow-2xl shadow-black/80 z-50 flex items-center gap-2"
+                          style={
+                            collapsedTooltipPos?.key === item.key
+                              ? { top: `${collapsedTooltipPos.top}px`, left: `${collapsedTooltipPos.left}px` }
+                              : { left: '72px' }
+                          }
+                          className="sidebar-tooltip fixed opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 group-focus-within:opacity-100 -translate-x-2 -translate-y-1/2 transition-all duration-150 px-3 py-1.5 bg-slate-900/95 text-white border border-white/10 rounded-xl text-xs font-semibold whitespace-nowrap shadow-2xl shadow-black/80 z-50 flex items-center gap-2"
                         >
                           <span>{item.label}</span>
                           {item.badge !== undefined && (
@@ -501,7 +553,7 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
           })}
         </nav>
 
-        {/* Sticky Footer Glassmorphism (mt-auto TASK-067-07) */}
+        {/* Sticky Footer Estricto de 3 Elementos: Estado de Caja, Cerrar Sesión, v3.2 */}
         {isOpen ? (
           <div
             data-testid="sidebar-footer"
@@ -509,166 +561,126 @@ export const EnterpriseSidebar: React.FC<EnterpriseSidebarProps> = ({
               isLightMode ? 'border-[var(--border-color)] text-slate-600' : 'border-white/10 text-slate-400'
             }`}
           >
-            {footerAdminItem && (
-              <button
-                type="button"
-                data-testid={footerAdminItem.testId}
-                id={footerAdminItem.testId}
-                onClick={() => onSelectView(footerAdminItem.id)}
-                aria-current={isSuperAdminActive ? 'page' : undefined}
-                title={footerAdminItem.label}
-                aria-label={footerAdminItem.label}
-                className={`w-full h-9 gap-2.5 px-3 rounded-xl text-xs flex items-center transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
-                  isSuperAdminActive
-                    ? isLightMode
-                      ? 'border-l-4 border-l-[#0EA5E9] bg-sky-50 text-[#0369A1] font-bold border border-sky-300/60'
-                      : 'border-l-4 border-l-[#0EA5E9] bg-sky-500/15 text-white font-bold border border-sky-400/25'
-                    : isLightMode
-                    ? 'border-l-4 border-l-transparent text-slate-700 hover:text-slate-900 hover:bg-slate-100 font-medium'
-                    : 'border-l-4 border-l-transparent text-slate-300 hover:text-white hover:bg-white/10 font-medium'
-                }`}
-              >
-                <Shield
-                  size={16}
-                  strokeWidth={1.5}
-                  className={`shrink-0 ${
-                    isSuperAdminActive
-                      ? 'text-[#0EA5E9]'
-                      : isLightMode
-                      ? 'text-slate-600'
-                      : 'text-slate-400'
-                  }`}
-                />
-                <span className="truncate flex-1 text-left">{footerAdminItem.label}</span>
-                {footerAdminItem.badgeText && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-black font-mono shrink-0 ${
-                      isSuperAdminActive
-                        ? 'bg-white text-sky-600'
-                        : isLightMode
-                        ? 'bg-slate-200 text-slate-700'
-                        : 'bg-white/10 text-white border border-white/10'
-                    }`}
-                  >
-                    {footerAdminItem.badgeText}
-                  </span>
-                )}
-              </button>
-            )}
-
-            <div
-              data-testid="sidebar-footer-user"
-              className={`px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 border ${
-                isLightMode
-                  ? 'bg-slate-100/80 border-[var(--border-color)] text-slate-700'
-                  : 'bg-white/5 border-white/10 text-slate-300'
+            <button
+              type="button"
+              data-testid="sidebar-footer-cash-status"
+              onClick={() => onSelectView('caja')}
+              aria-label={cashStatusTooltip}
+              title={cashStatusTooltip}
+              className={`w-full py-1.5 px-2.5 rounded-xl border flex items-center justify-between gap-2 text-xs font-bold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                isCashOpen
+                  ? isLightMode
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                  : isLightMode
+                  ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-300 hover:bg-amber-500/20'
               }`}
             >
-              <span className="truncate text-[11px] font-semibold">
-                {activeUserNombre || 'Sesión Activa'}
+              <span className="flex items-center gap-2 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    isCashOpen ? 'bg-emerald-400' : 'bg-amber-400'
+                  }`}
+                />
+                <span className="truncate">{cashStatusLabel}</span>
               </span>
-              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase bg-sky-500/15 text-sky-400 shrink-0">
-                {String(activeUserRole).toUpperCase()}
-              </span>
-            </div>
+            </button>
 
             <button
               type="button"
               id="sidebar-btn-logout"
-              onClick={() => {
-                Swal.fire({
-                  title: '¿Cerrar sesión?',
-                  text: '¿Deseas salir del sistema ERP La Pezcadería?',
-                  icon: 'question',
-                  showCancelButton: true,
-                  confirmButtonColor: '#EF4444',
-                  cancelButtonColor: '#64748B',
-                  confirmButtonText: 'Sí, salir',
-                  cancelButtonText: 'Cancelar',
-                  background: '#0F172A',
-                  color: '#F8FAFC',
-                }).then(async (result) => {
-                  if (result.isConfirmed) {
-                    if (onCloseSession) {
-                      onCloseSession();
-                    }
-                  }
-                });
-              }}
-              className="w-full py-1.5 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 flex items-center justify-center gap-2 text-xs font-bold transition-all cursor-pointer active:scale-95"
-              title="Cerrar sesión activa"
+              data-testid="sidebar-btn-logout"
+              onClick={handleLogoutClick}
+              aria-label="Cerrar Sesión"
+              title="Cerrar Sesión"
+              className="w-full py-1.5 px-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 flex items-center justify-center gap-2 text-xs font-bold transition-all cursor-pointer active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
               <LogOut size={14} strokeWidth={1.5} />
               <span>Cerrar Sesión</span>
             </button>
-            <div className="flex items-center justify-end">
-              <span className="font-mono text-slate-400/80 font-bold">v3.2.0</span>
+
+            <div
+              data-testid="sidebar-footer-version"
+              tabIndex={0}
+              aria-label="Versión v3.2"
+              title="Versión v3.2"
+              className="flex items-center justify-end px-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            >
+              <span className="font-mono text-slate-400/80 font-bold">v3.2</span>
             </div>
           </div>
         ) : (
           <div
             data-testid="sidebar-footer"
-            className="mt-auto shrink-0 p-2 mb-2 flex flex-col items-center gap-2"
+            className={`mt-auto shrink-0 p-2 mb-2 border-t flex flex-col items-center gap-2 ${
+              isLightMode ? 'border-[var(--border-color)]' : 'border-white/10'
+            }`}
           >
-            {footerAdminItem && (
-              <button
-                type="button"
-                data-testid={footerAdminItem.testId}
-                id={footerAdminItem.testId}
-                onClick={() => onSelectView(footerAdminItem.id)}
-                aria-current={isSuperAdminActive ? 'page' : undefined}
-                title={footerAdminItem.label}
-                aria-label={footerAdminItem.label}
-                className={`w-10 h-10 rounded-2xl flex items-center justify-center transition-all cursor-pointer ${
-                  isSuperAdminActive
-                    ? 'border-l-4 border-l-[#0EA5E9] bg-sky-500/15 text-[#0EA5E9] border border-sky-400/25'
-                    : 'text-slate-400 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Shield size={16} strokeWidth={1.5} />
-              </button>
-            )}
-            <div
-              data-testid="sidebar-footer-user"
-              title={activeUserNombre ? `${activeUserNombre} (${activeUserRole})` : `Rol: ${activeUserRole}`}
-              className="px-1.5 py-0.5 rounded-md text-[9px] font-mono font-bold uppercase bg-white/5 text-slate-300 border border-white/10"
+            <button
+              type="button"
+              data-testid="sidebar-footer-cash-status"
+              onClick={() => onSelectView('caja')}
+              aria-label={cashStatusTooltip}
+              title={cashStatusTooltip}
+              className={`relative group w-9 h-9 rounded-xl border flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                isCashOpen
+                  ? isLightMode
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                    : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20'
+                  : isLightMode
+                  ? 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                  : 'bg-amber-500/10 border-amber-500/25 text-amber-300 hover:bg-amber-500/20'
+              }`}
             >
-              {String(activeUserRole).slice(0, 3).toUpperCase()}
-            </div>
+              <span
+                aria-hidden="true"
+                className={`w-2.5 h-2.5 rounded-full ${
+                  isCashOpen ? 'bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              <div
+                role="tooltip"
+                className="sidebar-tooltip opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 group-focus-within:opacity-100 -translate-x-2 transition-all duration-150 absolute left-full ml-3 px-3 py-1.5 bg-slate-900/95 text-white border border-white/10 rounded-xl text-xs font-semibold whitespace-nowrap shadow-2xl shadow-black/80 z-50"
+              >
+                {cashStatusTooltip}
+              </div>
+            </button>
+
             <button
               type="button"
               id="sidebar-btn-logout"
-              onClick={() => {
-                Swal.fire({
-                  title: '¿Cerrar sesión?',
-                  text: '¿Deseas salir del sistema ERP La Pezcadería?',
-                  icon: 'question',
-                  showCancelButton: true,
-                  confirmButtonColor: '#EF4444',
-                  cancelButtonColor: '#64748B',
-                  confirmButtonText: 'Sí, salir',
-                  cancelButtonText: 'Cancelar',
-                  background: '#0F172A',
-                  color: '#F8FAFC',
-                }).then(async (result) => {
-                  if (result.isConfirmed) {
-                    if (onCloseSession) {
-                      onCloseSession();
-                    }
-                  }
-                });
-              }}
-              className="w-8 h-8 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 flex items-center justify-center transition-all cursor-pointer"
+              data-testid="sidebar-btn-logout"
+              onClick={handleLogoutClick}
+              aria-label="Cerrar Sesión"
               title="Cerrar Sesión"
+              className="relative group w-9 h-9 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 flex items-center justify-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
               <LogOut size={14} strokeWidth={1.5} />
+              <div
+                role="tooltip"
+                className="sidebar-tooltip opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 group-focus-within:opacity-100 -translate-x-2 transition-all duration-150 absolute left-full ml-3 px-3 py-1.5 bg-slate-900/95 text-white border border-white/10 rounded-xl text-xs font-semibold whitespace-nowrap shadow-2xl shadow-black/80 z-50"
+              >
+                Cerrar Sesión
+              </div>
             </button>
-            <span
-              className="text-[9px] font-mono text-slate-500 font-bold"
-              title="La Pezcadería ERP v3.2.0"
+
+            <div
+              data-testid="sidebar-footer-version"
+              tabIndex={0}
+              aria-label="Versión v3.2"
+              title="Versión v3.2"
+              className="relative group px-1.5 py-0.5 rounded text-[9px] font-mono text-slate-400 font-bold cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
             >
-              v3.2
-            </span>
+              <span>v3.2</span>
+              <div
+                role="tooltip"
+                className="sidebar-tooltip opacity-0 pointer-events-none group-hover:opacity-100 group-hover:translate-x-0 group-focus-visible:opacity-100 group-focus-visible:translate-x-0 group-focus-within:opacity-100 -translate-x-2 transition-all duration-150 absolute left-full ml-3 top-1/2 -translate-y-1/2 px-3 py-1.5 bg-slate-900/95 text-white border border-white/10 rounded-xl text-xs font-semibold whitespace-nowrap shadow-2xl shadow-black/80 z-50"
+              >
+                Versión v3.2
+              </div>
+            </div>
           </div>
         )}
       </aside>

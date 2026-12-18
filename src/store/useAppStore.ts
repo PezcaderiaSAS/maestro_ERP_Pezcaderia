@@ -43,8 +43,24 @@ const initialTheme: ThemeMode = validThemes.includes(rawSavedTheme as ThemeMode)
   ? (rawSavedTheme as ThemeMode)
   : 'pezcaderia-glass';
 
+const POS_COLLAPSED_HASHES = new Set([
+  '#/pos',
+  '#/mostrador',
+  '#/pos-offline',
+  '#/ventas/pos',
+  '#/ventas/mostrador',
+  '#/ventas/pos-offline',
+]);
+
 export function getInitialSidebarOpen(): boolean {
-  return typeof window !== 'undefined' ? window.innerWidth >= 1024 : true;
+  if (typeof window === 'undefined') return true;
+  if (window.innerWidth < 1024) return false;
+  const rawHash = (window.location.hash || '').trim().toLowerCase().split('?')[0];
+  const normalizedHash = rawHash.endsWith('/') && rawHash.length > 2 ? rawHash.slice(0, -1) : rawHash;
+  if (POS_COLLAPSED_HASHES.has(normalizedHash)) {
+    return false;
+  }
+  return true;
 }
 
 export const useAppStore = create<AppState>()(
@@ -79,7 +95,7 @@ export const useAppStore = create<AppState>()(
       currentView: view,
       currentRouteParams: params,
       sidebarOpen:
-        view === 'pos'
+        view === 'pos' || view === 'mostrador' || view === 'pos_offline'
           ? false
           : typeof window !== 'undefined' && window.innerWidth < 1024
           ? false

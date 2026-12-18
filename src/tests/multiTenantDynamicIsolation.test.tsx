@@ -177,9 +177,8 @@ describe('SPEC-066: Milestone 1 — Marco Global & Shell Hardening Suite', () =>
       );
 
       expect(screen.getByTestId('nav-compras-muelle')).toBeDefined();
-      expect(screen.getByTestId('nav-alquiler-cf')).toBeDefined();
-      expect(screen.getByTestId('nav-despiece')).toBeDefined();
-      expect(screen.getByTestId('nav-portal-b2b')).toBeDefined();
+      expect(screen.getByTestId('nav-inventario')).toBeDefined();
+      expect(screen.getByTestId('nav-ventas-b2b')).toBeDefined();
     });
 
     it('3. ExecutiveTrafficLightWidget adapta etiquetas dinámicamente según el vertical y no fuga términos de pesca en Josase', () => {

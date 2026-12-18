@@ -2,7 +2,9 @@
 // Suite de Integración Operativa: Ferretería Josase en el POS & Venta Concurrente
 // Valida el catálogo de 5.351 ítems, stock = 100, 9.538 clientes y conmutación multi-tenant
 
+import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { ferreteriaJosaseService } from '../services/ferreteriaJosaseService';
 import { useInventoryStore } from '../store/useInventoryStore';
 import { useClientStore } from '../store/useClientStore';
@@ -10,6 +12,7 @@ import { useAuthStore } from '../store/useAuthStore';
 import { superAdminService } from '../services/superAdminService';
 import { prefacturaService } from '../services/prefacturaService';
 import { isSuperAdmin, SUPER_ADMIN_EMAIL } from '../types/auth.types';
+import { POSMultivendorCatalog } from '../views/pos/components/POSMultivendorCatalog';
 
 describe('Integración Operativa POS — Ferretería Josase (tenant-03)', () => {
   beforeEach(async () => {
@@ -163,5 +166,38 @@ describe('Integración Operativa POS — Ferretería Josase (tenant-03)', () => 
     expect(user?.isSuperAdmin).toBe(true);
     expect(user?.isOwner).toBe(true);
     expect(useAuthStore.getState().activeTenant?.id).toBe('tenant-03');
+  });
+
+  it('7. Renderiza página 1 de POSMultivendorCatalog para tenant-03 solo con productos facturables (precio > 0 y stock = 100)', async () => {
+    const tenantJosase = superAdminService.getTenants().find((t) => t.id === 'tenant-03')!;
+    useAuthStore.getState().switchTenant({
+      id: tenantJosase.id,
+      nombre: tenantJosase.nombre,
+      razonSocial: tenantJosase.razonSocial,
+      nit: tenantJosase.nit,
+      ciudad: 'Bucaramanga',
+      telefono: tenantJosase.contactoTelefono,
+      rubro: 'FERRETERIA',
+      activo: true,
+    });
+
+    await ferreteriaJosaseService.applyToStores();
+    const inv = useInventoryStore.getState();
+    const stockMap = inv.stock['Bodega Principal'] || {};
+
+    render(
+      <POSMultivendorCatalog
+        products={inv.products as any}
+        stockMap={stockMap}
+        onAddToCart={vi.fn()}
+        searchFilter=""
+      />
+    );
+
+    expect(screen.getByTestId('btn-pos-only-billable')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('product-card-0000')).toBeInTheDocument();
+    expect(screen.getByTestId('product-card-#125478')).toBeInTheDocument();
+    expect(screen.queryByText(/No facturable/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\$0 \/ Sin precio/i)).not.toBeInTheDocument();
   });
 });

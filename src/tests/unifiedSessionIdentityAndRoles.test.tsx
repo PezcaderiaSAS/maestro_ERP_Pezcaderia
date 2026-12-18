@@ -46,7 +46,7 @@ describe('TASK-066-31 / ERP-UX-031 / CH-CPY-03: Unificación de Identidad de Usu
     expect(screen.queryByText('Yu')).not.toBeInTheDocument();
   });
 
-  it('2. EnterpriseSidebar renombra el módulo administrativo a "Configuración & Roles" y erradica el badge "GOD"', () => {
+  it('2. EnterpriseSidebar muestra Usuarios/Roles con badge ADMIN y erradica el badge "GOD"', () => {
     render(
       <EnterpriseSidebar
         currentView="dashboard"
@@ -62,7 +62,7 @@ describe('TASK-066-31 / ERP-UX-031 / CH-CPY-03: Unificación de Identidad de Usu
     expect(navSuperAdmin).toBeInTheDocument();
 
     // Textos profesionales limpios
-    expect(within(navSuperAdmin).getByText('Configuración & Roles')).toBeInTheDocument();
+    expect(within(navSuperAdmin).getByText('Usuarios/Roles')).toBeInTheDocument();
     expect(within(navSuperAdmin).queryByText(/Master Super Admin/i)).not.toBeInTheDocument();
     expect(within(navSuperAdmin).queryByText('GOD')).not.toBeInTheDocument();
     expect(within(navSuperAdmin).getByText('ADMIN')).toBeInTheDocument();

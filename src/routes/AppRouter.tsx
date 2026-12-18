@@ -49,6 +49,9 @@ const B2BCustomerPortalView = lazy(() =>
 const SuperAdminMasterView = lazy(() =>
   import('../views/admin/SuperAdminMasterView').then((m) => ({ default: m.SuperAdminMasterView }))
 );
+const ResolucionesConfigView = lazy(() =>
+  import('../views/settings/ResolucionesConfigView').then((m) => ({ default: m.ResolucionesConfigView }))
+);
 const MostradorView = lazy(() =>
   import('../views/mostrador/MostradorView').then((m) => ({ default: m.MostradorView }))
 );
@@ -63,7 +66,7 @@ export interface AppRouterProps {
 
 /**
  * Enrutador declarativo de vistas del ERP.
- * Despacha de forma exhaustiva las 28 pantallas según `currentView` en `useAppStore`
+ * Despacha de forma exhaustiva las 29 pantallas según `currentView` en `useAppStore`
  * con guardia RBAC/Multi-Tenant universal HTTP 403 (`isRouteAuthorized`).
  */
 export function AppRouter({ handleCancelarPedidoDigital, handleAprobarPedidoManual }: AppRouterProps) {
@@ -161,6 +164,8 @@ export function AppRouter({ handleCancelarPedidoDigital, handleAprobarPedidoManu
         return <DriverPortalView />;
       case 'superadmin':
         return <SuperAdminMasterView />;
+      case 'ajustes':
+        return <ResolucionesConfigView />;
       case 'mostrador':
         return <MostradorView />;
       default:

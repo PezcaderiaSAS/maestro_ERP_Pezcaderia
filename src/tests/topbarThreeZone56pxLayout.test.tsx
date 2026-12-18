@@ -67,7 +67,7 @@ describe('TASK-066-15 / ERP-UX-015: EnterpriseTopbar 56px (h-14) en 3 Zonas', ()
     const currentEl = screen.getByTestId('topbar-breadcrumb-current');
 
     expect(zoneLeft).toContainElement(breadcrumb);
-    expect(domainEl).toHaveTextContent('Ventas & Comercial');
+    expect(domainEl).toHaveTextContent('Operación Diaria');
     expect(domainEl.className).toContain('whitespace-nowrap');
     expect(domainEl.className).toContain('truncate');
 
@@ -77,8 +77,8 @@ describe('TASK-066-15 / ERP-UX-015: EnterpriseTopbar 56px (h-14) en 3 Zonas', ()
     expect(currentEl).toHaveAttribute('title', expect.stringContaining('Punto de Venta (POS)'));
   });
 
-  it('4. Zona Centro: Buscador Global con atajo <kbd>⌘K</kbd> dispara onOpenOmnibox', () => {
-    render(<EnterpriseTopbar {...defaultProps} />);
+  it('4. Zona Centro: Buscador Global compacto en POS (sin "Buscar...") y expandido fuera de POS con atajo <kbd>⌘K</kbd>', () => {
+    const { rerender } = render(<EnterpriseTopbar {...defaultProps} currentView="pos" />);
 
     const zoneCenter = screen.getByTestId('topbar-zone-center');
     const zoneRight = screen.getByTestId('topbar-zone-right');
@@ -86,6 +86,9 @@ describe('TASK-066-15 / ERP-UX-015: EnterpriseTopbar 56px (h-14) en 3 Zonas', ()
 
     expect(zoneCenter).toContainElement(searchBtn);
     expect(zoneRight).not.toContainElement(searchBtn);
+    expect(searchBtn.className).toContain('w-auto');
+    expect(screen.queryByText('Buscar...')).toBeNull();
+    expect(searchBtn.getAttribute('title')).not.toContain('F8');
 
     const kbd = searchBtn.querySelector('kbd');
     expect(kbd).not.toBeNull();
@@ -93,6 +96,11 @@ describe('TASK-066-15 / ERP-UX-015: EnterpriseTopbar 56px (h-14) en 3 Zonas', ()
 
     fireEvent.click(searchBtn);
     expect(onOpenOmnibox).toHaveBeenCalledTimes(1);
+
+    rerender(<EnterpriseTopbar {...defaultProps} currentView="dashboard" />);
+    const expandedBtn = screen.getByTestId('topbar-global-search-btn');
+    expect(expandedBtn.className).toContain('w-[144px]');
+    expect(screen.getByText('Buscar...')).toBeInTheDocument();
   });
 
   it('5. Zona Derecha: Accesos rápidos y Perfil único con shrink-0 flex-nowrap, sin botones destructivos ni duplicados', () => {
@@ -114,20 +122,20 @@ describe('TASK-066-15 / ERP-UX-015: EnterpriseTopbar 56px (h-14) en 3 Zonas', ()
     expect(container.querySelector('#topbar-btn-toggle-demo-tenant')).toBeNull();
   });
 
-  it('6. TASK-067-10 (ERP-UX-101): muestra "Compras & Logística" sin truncamiento estrecho (max-w-[168px]) en vistas logísticas', () => {
+  it('6. TASK-067-10 (ERP-UX-101): muestra dominios de abastecimiento y reportes sin truncamiento estrecho (max-w-[168px])', () => {
     const logisticsViews = [
-      'alistamiento',
-      'despachos',
-      'compras_muelle',
-      'compras',
-      'metricas_otif',
+      { view: 'alistamiento', domain: 'Abastecimiento y Bodega' },
+      { view: 'despachos', domain: 'Abastecimiento y Bodega' },
+      { view: 'compras_muelle', domain: 'Abastecimiento y Bodega' },
+      { view: 'compras', domain: 'Abastecimiento y Bodega' },
+      { view: 'metricas_otif', domain: 'Administración y Finanzas' },
     ] as const;
 
     const { rerender } = render(<EnterpriseTopbar {...defaultProps} currentView="alistamiento" />);
-    for (const view of logisticsViews) {
+    for (const { view, domain } of logisticsViews) {
       rerender(<EnterpriseTopbar {...defaultProps} currentView={view} />);
       const domainEl = screen.getByTestId('topbar-breadcrumb-domain');
-      expect(domainEl).toHaveTextContent('Compras & Logística');
+      expect(domainEl).toHaveTextContent(domain);
       expect(domainEl.className).toContain('max-w-[168px]');
       expect(domainEl.className).not.toContain('max-w-[84px]');
     }

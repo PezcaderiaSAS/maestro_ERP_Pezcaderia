@@ -51,23 +51,24 @@ describe('TASK-037-03: EnterpriseSidebar UX Laws & Compact Rail Suite', () => {
     expect(onToggleOpen).toHaveBeenCalled();
   });
 
-  it('5. Muestra los dominios canónicos estructurados según la Ley de Miller (<= 7 opciones por dominio) y acordeón excluyente', () => {
+  it('5. Muestra los 5 dominios canónicos estructurados según la Ley de Miller (<= 7 opciones por dominio) y acordeón excluyente', () => {
     render(<EnterpriseSidebar {...defaultProps} isOpen={true} userRole="vendedor" />);
     // Verificar que los encabezados de dominio visibles para vendedor estén presentes
-    expect(screen.getByText('VENTAS & CAJA')).toBeInTheDocument();
-    expect(screen.getByText('CLIENTES & CRM')).toBeInTheDocument();
-    expect(screen.getByText('CONTROL & SISTEMA')).toBeInTheDocument();
-    // Con currentView="pos", solo VENTAS & CAJA está expandido (3 botones coincidentes visibles)
-    expect(screen.getAllByRole('button', { name: /Punto de Venta|Ventas B2B|Cotizaciones|Directorio/ })).toHaveLength(3);
-    // Al expandir CLIENTES & CRM, se muestra Directorio y se colapsa VENTAS & CAJA (máx 1 abierto)
-    fireEvent.click(screen.getByTestId('sidebar-accordion-toggle-clientes_crm'));
-    expect(screen.getByRole('button', { name: /Directorio/ })).toBeVisible();
+    expect(screen.getByText('Operación Diaria')).toBeInTheDocument();
+    expect(screen.getByText('Comercial y Clientes')).toBeInTheDocument();
+    expect(screen.getByText('Administración y Finanzas')).toBeInTheDocument();
+    // Con currentView="pos", solo Operación Diaria está expandido (Punto de Venta (POS) y Comandas)
+    expect(screen.getAllByRole('button', { name: /Punto de Venta|Comandas/ })).toHaveLength(2);
+    // Al expandir Comercial y Clientes, se muestra Clientes y se colapsa Operación Diaria (máx 1 abierto)
+    fireEvent.click(screen.getByTestId('sidebar-accordion-toggle-comercial_clientes'));
+    expect(screen.getByTestId('nav-clientes')).toBeVisible();
     expect(screen.queryByRole('button', { name: /Punto de Venta/ })).not.toBeInTheDocument();
   });
 });
 
-describe('TASK-067-01 (ERP-UX-055): Expansión por defecto en Escritorio (>= 1024px) y Colapso con Tooltips', () => {
+describe('TASK-067-01 (ERP-UX-055) & M3: Expansión por defecto en Escritorio (>= 1024px) y Colapso por defecto en #/pos', () => {
   const originalInnerWidth = window.innerWidth;
+  const originalHash = window.location.hash;
 
   afterEach(() => {
     Object.defineProperty(window, 'innerWidth', {
@@ -75,9 +76,11 @@ describe('TASK-067-01 (ERP-UX-055): Expansión por defecto en Escritorio (>= 102
       configurable: true,
       value: originalInnerWidth,
     });
+    window.location.hash = originalHash;
   });
 
-  it('1. getInitialSidebarOpen() retorna true en escritorio (>= 1024px: 1366px y 1024px)', () => {
+  it('1. getInitialSidebarOpen() retorna true en escritorio (>= 1024px: 1366px y 1024px) fuera de #/pos', () => {
+    window.location.hash = '#/dashboard';
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1366 });
     expect(getInitialSidebarOpen()).toBe(true);
 
@@ -85,11 +88,24 @@ describe('TASK-067-01 (ERP-UX-055): Expansión por defecto en Escritorio (>= 102
     expect(getInitialSidebarOpen()).toBe(true);
   });
 
-  it('2. getInitialSidebarOpen() retorna false en móvil/tablet (< 1024px: 375px y 1023px)', () => {
+  it('2. getInitialSidebarOpen() retorna false en móvil/tablet (< 1024px: 375px y 1023px) y en rutas POS (#/pos, #/mostrador, #/pos-offline) incluso en desktop', () => {
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 375 });
     expect(getInitialSidebarOpen()).toBe(false);
 
     Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1023 });
+    expect(getInitialSidebarOpen()).toBe(false);
+
+    Object.defineProperty(window, 'innerWidth', { writable: true, configurable: true, value: 1440 });
+    window.location.hash = '#/pos';
+    expect(getInitialSidebarOpen()).toBe(false);
+
+    window.location.hash = '#/pos?quoteId=123';
+    expect(getInitialSidebarOpen()).toBe(false);
+
+    window.location.hash = '#/mostrador';
+    expect(getInitialSidebarOpen()).toBe(false);
+
+    window.location.hash = '#/pos-offline';
     expect(getInitialSidebarOpen()).toBe(false);
   });
 
@@ -107,13 +123,13 @@ describe('TASK-067-01 (ERP-UX-055): Expansión por defecto en Escritorio (>= 102
 
     const aside = container.querySelector('aside');
     expect(aside?.className).toContain('w-64');
-    expect(screen.getByText('Panel de Control')).toBeVisible();
+    expect(screen.getByText('Reportes')).toBeVisible();
     expect(screen.getByLabelText('Colapsar menú')).toBeInTheDocument();
   });
 });
 
 describe('TASK-067-06 (ERP-UX-060): Estandarización Lucide strokeWidth=1.5 y Unicidad de Íconos', () => {
-  it('1. Todos los íconos Lucide del Sidebar usan stroke-width="1.5" y ventas_b2b/rrhh tienen íconos únicos', () => {
+  it('1. Todos los íconos Lucide del Sidebar usan stroke-width="1.5" y los módulos de 5 dominios tienen íconos únicos', () => {
     const { container } = render(
       <EnterpriseSidebar
         currentView={'pos' as any}
@@ -132,9 +148,9 @@ describe('TASK-067-06 (ERP-UX-060): Estandarización Lucide strokeWidth=1.5 y Un
     }
 
     expect(screen.getByTestId('nav-ventas-b2b').querySelector('svg')).toHaveClass('lucide-briefcase');
-    expect(screen.getByTestId('nav-portal-b2b').querySelector('svg')).toHaveClass('lucide-store');
-    expect(screen.getByTestId('nav-rrhh').querySelector('svg')).toHaveClass('lucide-user-cog');
     expect(screen.getByTestId('nav-clientes').querySelector('svg')).toHaveClass('lucide-users');
+    expect(screen.getByTestId('nav-configuracion-bodegas').querySelector('svg')).toHaveClass('lucide-building2');
+    expect(screen.getByTestId('nav-ajustes').querySelector('svg')).toHaveClass('lucide-settings');
   });
 });
 
@@ -152,30 +168,30 @@ describe('TASK-067-09 (ERP-UX-064): Navegación por Teclado (ArrowUp/Down, Home/
     );
 
     const nav = screen.getByTestId('sidebar-nav-scroll');
-    const toggleVentas = screen.getByTestId('sidebar-accordion-toggle-ventas_caja');
+    const toggleOperacion = screen.getByTestId('sidebar-accordion-toggle-operacion_diaria');
     const navPos = screen.getByTestId('nav-pos');
-    const navKanban = screen.getByTestId('nav-comandas-kanban');
-    const toggleControl = screen.getByTestId('sidebar-accordion-toggle-control_sistema');
+    const navComandas = screen.getByTestId('nav-comandas-kanban');
+    const toggleSistema = screen.getByTestId('sidebar-accordion-toggle-sistema_configuracion');
 
-    expect(toggleVentas.className).toContain('focus-visible:ring-sky-400');
+    expect(toggleOperacion.className).toContain('focus-visible:ring-sky-400');
     expect(navPos.className).toContain('focus-visible:ring-sky-400');
 
-    toggleVentas.focus();
-    expect(document.activeElement).toBe(toggleVentas);
+    toggleOperacion.focus();
+    expect(document.activeElement).toBe(toggleOperacion);
 
     fireEvent.keyDown(nav, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(navPos);
 
     fireEvent.keyDown(nav, { key: 'ArrowDown' });
-    expect(document.activeElement).toBe(navKanban);
+    expect(document.activeElement).toBe(navComandas);
 
     fireEvent.keyDown(nav, { key: 'End' });
-    expect(document.activeElement).toBe(toggleControl);
+    expect(document.activeElement).toBe(toggleSistema);
 
     fireEvent.keyDown(nav, { key: 'Home' });
-    expect(document.activeElement).toBe(toggleVentas);
+    expect(document.activeElement).toBe(toggleOperacion);
 
     fireEvent.keyDown(nav, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(toggleControl);
+    expect(document.activeElement).toBe(toggleSistema);
   });
 });

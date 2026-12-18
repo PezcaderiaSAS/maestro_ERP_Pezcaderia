@@ -11,6 +11,7 @@ import { fastItemSearchEngine } from './fastItemSearchEngine';
 import type { LocalIndexedDbProduct, LocalIndexedDbClient } from '../types/indexedDb.types';
 import * as localDb from './localDb';
 import { getTenantConfig } from '../config/tenantConfig';
+import { applyFerreteriaJosaseE2EBatch } from '../data/ferreteriaJosaseE2EBatch';
 
 export interface ProductoFerreteria extends Producto {
   tenantId?: string;
@@ -45,9 +46,10 @@ export class FerreteriaJosaseService {
       import('../data/stock_ferreteria_josase.json'),
     ]);
 
+    const rawItems = itemsMod.default as unknown as ProductoFerreteria[];
     return {
       clientes: clientesMod.default as any[],
-      items: itemsMod.default as unknown as ProductoFerreteria[],
+      items: applyFerreteriaJosaseE2EBatch(rawItems),
       stock: stockMod.default as Record<string, Record<string, number>>,
     };
   }
@@ -72,7 +74,7 @@ export class FerreteriaJosaseService {
 
     await dbService.init(tenantId);
 
-    // Mapear productos al contrato estricto de IndexedDB
+    // Mapear productos al contrato estricto de IndexedDB (preservando unidadMedida)
     const mappedProducts: LocalIndexedDbProduct[] = data.items.map((item, index) => ({
       sku: item.sku || item.id,
       tenantId,
@@ -81,9 +83,14 @@ export class FerreteriaJosaseService {
       categoria: item.categoria || 'Ferretería General',
       precioDetal: item.precio_venta_pos || 0,
       precioMayorista: item.precio_venta_mayorista || 0,
+      precioRestaurante: item.precio_venta_restaurante || item.precio_venta_pos || 0,
       cantidadMinimaMayorista: 1,
+      costoBase: item.precio_compra || 0,
       stockDisponible: item.stockInicial ?? 100,
       esParetoTop100: index < 100,
+      tarifaIva: item.iva ?? 0,
+      ivaIncluido: item.ivaIncluido ?? true,
+      unidadMedida: item.unidadMedida || 'und',
       activo: item.activo ?? true,
       updatedAt: new Date().toISOString(),
     }));
@@ -245,6 +252,7 @@ export class FerreteriaJosaseService {
         const josaseStock: Record<string, Record<string, number>> = {
           ...data.stock,
           'Bodega Principal': { ...stockJosase },
+          'Bodega Principal Josase': { ...stockJosase },
           'Bodega Secundaria': { ...stockJosase },
           'b-1': { ...stockJosase },
           'bodega-josase-01': { ...stockJosase },
@@ -289,6 +297,9 @@ export class FerreteriaJosaseService {
           localDb.saveForTenant('clientes', targetTenantId, data.clientes.slice(0, 50));
           localDb.saveForTenant('productsCatalog', targetTenantId, enrichedItems.slice(0, 50));
           localDb.saveForTenant('productPricings', targetTenantId, pricings.slice(0, 50));
+          if (!skipDefaultStock && Object.keys(finalStock).length > 0) {
+            localDb.saveForTenant('stock', targetTenantId, finalStock);
+          }
         } catch (quotaErr) {
           console.warn('LocalStorage saturado, continuando con IndexedDB como fuente primaria:', quotaErr);
         }

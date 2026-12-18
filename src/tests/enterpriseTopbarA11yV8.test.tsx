@@ -72,22 +72,30 @@ describe('TASK-039-03: EnterpriseTopbar - Ergonomía, Acotamiento de Breadcrumb 
     it('el dominio del breadcrumb debe ocultarse en viewports menores a 1280px (hidden xl:inline)', () => {
       render(<EnterpriseTopbar {...defaultProps} currentView="pos" />);
 
-      const domainSpan = screen.getByText('Ventas & Comercial');
+      const domainSpan = screen.getByText('Operación Diaria');
       expect(domainSpan).toBeInTheDocument();
       expect(domainSpan.className).toContain('hidden');
       expect(domainSpan.className).toContain('xl:inline');
     });
 
-    it('el texto del subdominio del breadcrumb debe mantener truncado con max-w escalonado iniciando en max-w-[100px]', () => {
-      render(<EnterpriseTopbar {...defaultProps} currentView="pos" />);
+    it('el texto del subdominio del breadcrumb amplía ancho en #/pos (xl:max-w-none sin sm:max-w-none) y mantiene escalonado en otras rutas', () => {
+      const { rerender } = render(<EnterpriseTopbar {...defaultProps} currentView="pos" />);
 
-      const breadcrumbSub = screen.getByText(/Punto de Venta/i);
-      expect(breadcrumbSub.className).toContain('truncate');
-      expect(breadcrumbSub.className).toContain('max-w-[100px]');
-      expect(breadcrumbSub.className).toContain('sm:max-w-[180px]');
-      expect(breadcrumbSub.className).toContain('md:max-w-[220px]');
-      expect(breadcrumbSub.className).toContain('lg:max-w-[260px]');
-      expect(breadcrumbSub.className).toContain('xl:max-w-[320px]');
+      const breadcrumbPos = screen.getByTestId('topbar-breadcrumb-current');
+      expect(breadcrumbPos.className).toContain('truncate');
+      expect(breadcrumbPos.className).toContain('max-w-[140px]');
+      expect(breadcrumbPos.className).toContain('lg:max-w-[360px]');
+      expect(breadcrumbPos.className).toContain('xl:max-w-none');
+      expect(breadcrumbPos.className).not.toContain('sm:max-w-none');
+
+      rerender(<EnterpriseTopbar {...defaultProps} currentView="dashboard" />);
+      const breadcrumbDash = screen.getByTestId('topbar-breadcrumb-current');
+      expect(breadcrumbDash.className).toContain('truncate');
+      expect(breadcrumbDash.className).toContain('max-w-[100px]');
+      expect(breadcrumbDash.className).toContain('sm:max-w-[180px]');
+      expect(breadcrumbDash.className).toContain('md:max-w-[220px]');
+      expect(breadcrumbDash.className).toContain('lg:max-w-[260px]');
+      expect(breadcrumbDash.className).toContain('xl:max-w-[320px]');
     });
 
     it('el selector de empresa / tenant debe estar ausente del Topbar al haberse centralizado en el Sidebar (SPEC-066 / ERP-UX-015)', () => {

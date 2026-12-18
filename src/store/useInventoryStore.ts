@@ -317,8 +317,46 @@ export const useInventoryStore = create<InventoryState>()(
         try {
           const remoteCat = await dataService.getAll<any>('productos_catalogo');
           if (Array.isArray(remoteCat) && remoteCat.length > 0) {
-            catalog = remoteCat;
-            if (tenantId) saveCatalogTenantSafe('productsCatalog', catalog);
+            if (
+              state.productsCatalog.length > 0 &&
+              (tenantId === 'tenant-03' || remoteCat.length < state.productsCatalog.length)
+            ) {
+              // Merge no destructivo: preserva catálogo completo local/curado (ej. 5.351 SKUs de Josase)
+              const remoteBySku = new Map<string, any>();
+              for (const rc of remoteCat) {
+                if (rc?.sku) remoteBySku.set(String(rc.sku), rc);
+                if (rc?.id) remoteBySku.set(String(rc.id), rc);
+              }
+              catalog = state.productsCatalog.map((localItem: any) => {
+                const match = remoteBySku.get(String(localItem.sku)) || remoteBySku.get(String(localItem.id));
+                if (!match) return localItem;
+                return {
+                  ...localItem,
+                  ...match,
+                  id: localItem.id,
+                  unidadMedida: match.unidadMedida || localItem.unidadMedida || (tenantId === 'tenant-03' ? 'und' : 'kg'),
+                  precio_venta_pos:
+                    Number(match.precio_venta_pos || 0) > 0
+                      ? Number(match.precio_venta_pos)
+                      : Number(localItem.precio_venta_pos || 0),
+                  precio_compra:
+                    Number(match.precio_compra || 0) > 0
+                      ? Number(match.precio_compra)
+                      : Number(localItem.precio_compra || 0),
+                  precio_venta_mayorista:
+                    Number(match.precio_venta_mayorista || 0) > 0
+                      ? Number(match.precio_venta_mayorista)
+                      : Number(localItem.precio_venta_mayorista || 0),
+                  precio_venta_restaurante:
+                    Number(match.precio_venta_restaurante || 0) > 0
+                      ? Number(match.precio_venta_restaurante)
+                      : Number(localItem.precio_venta_restaurante || 0),
+                };
+              });
+            } else {
+              catalog = remoteCat;
+              if (tenantId) saveCatalogTenantSafe('productsCatalog', catalog);
+            }
           }
         } catch {
           catalog = [];
@@ -335,7 +373,7 @@ export const useInventoryStore = create<InventoryState>()(
               sku: p.sku,
               nombre: p.nombre,
               categoria: p.categoria,
-              unidadMedida: p.unidadMedida || 'kg',
+              unidadMedida: p.unidadMedida || (tenantId === 'tenant-03' ? 'und' : 'kg'),
               codigo_barras: p.codigoBarras,
               iva: p.tarifaIva ?? 0,
               ivaIncluido: p.ivaIncluido ?? true,
@@ -425,21 +463,42 @@ export const useInventoryStore = create<InventoryState>()(
       }
 
       const unifiedProducts: Producto[] = (catalog || []).map((cat: any) => {
-        const currentPricing = latestPricingMap.get(cat.id);
+        const currentPricing = latestPricingMap.get(cat.id) || latestPricingMap.get(cat.sku);
+        const resolvedPos =
+          Number(currentPricing?.precio_venta_pos || currentPricing?.precio_pos || 0) > 0
+            ? Number(currentPricing?.precio_venta_pos || currentPricing?.precio_pos)
+            : Number(cat.precio_venta_pos ?? 0);
+        const resolvedCompra =
+          Number(currentPricing?.precio_compra || 0) > 0
+            ? Number(currentPricing.precio_compra)
+            : Number(cat.precio_compra ?? 0);
+        const resolvedRest =
+          Number(currentPricing?.precio_venta_restaurante || 0) > 0
+            ? Number(currentPricing.precio_venta_restaurante)
+            : Number(cat.precio_venta_restaurante ?? resolvedPos);
+        const resolvedMay =
+          Number(currentPricing?.precio_venta_mayorista || 0) > 0
+            ? Number(currentPricing.precio_venta_mayorista)
+            : Number(cat.precio_venta_mayorista ?? resolvedPos);
+
         return {
-          precio_compra: cat.precio_compra ?? 0,
-          buffer_seguridad: cat.buffer_seguridad ?? 5,
-          precio_venta_pos: cat.precio_venta_pos ?? 0,
-          precio_venta_restaurante: cat.precio_venta_restaurante ?? cat.precio_venta_pos ?? 0,
-          precio_venta_mayorista: cat.precio_venta_mayorista ?? cat.precio_venta_pos ?? 0,
           ...cat,
-          ...(currentPricing || {}),
-          categoriaABC: cat.categoriaABC || 'C'
+          id: cat.id,
+          buffer_seguridad: currentPricing?.buffer_seguridad ?? cat.buffer_seguridad ?? 5,
+          precio_compra: resolvedCompra,
+          precio_venta_pos: resolvedPos,
+          precio_venta_restaurante: resolvedRest,
+          precio_venta_mayorista: resolvedMay,
+          categoriaABC: cat.categoriaABC || 'C',
         } as Producto;
       });
 
       set({ productsCatalog: catalog, productPricings: pricings, products: unifiedProducts });
     } catch {
+      const currentState = get();
+      if (currentState.productsCatalog.length > 0 && getActiveTenantIdSafe() === 'tenant-03') {
+        return;
+      }
       set({ productsCatalog: [], productPricings: [], products: [] });
     }
   },
@@ -478,12 +537,46 @@ export const useInventoryStore = create<InventoryState>()(
           if (!aggregated[resolved.bodegaNombre]) aggregated[resolved.bodegaNombre] = {};
           aggregated[resolved.bodegaNombre][row.sku] = Number(row.cantidad ?? row.quantity ?? 0);
         }
+
+        // Merge no destructivo para tenant-03 cuando remoto devuelve un subconjunto (ej. 31 SKUs E2E vs 5.351 locales)
+        const currentStateStock = get().stock || {};
+        const localTenantStock = tenantId
+          ? localDb.loadForTenant<Record<string, Record<string, number>> | null>('stock', tenantId, null)
+          : null;
+        const baseStock =
+          Object.keys(currentStateStock).length > 0
+            ? currentStateStock
+            : localTenantStock && Object.keys(localTenantStock).length > 0
+              ? localTenantStock
+              : null;
+
+        const basePrimaryCount = baseStock
+          ? Object.values(baseStock).reduce((m, b) => Math.max(m, Object.keys(b || {}).length), 0)
+          : 0;
+        const remotePrimaryCount = Object.values(aggregated).reduce(
+          (m, b) => Math.max(m, Object.keys(b || {}).length),
+          0
+        );
+
+        let finalMergedStock = aggregated;
+        if (baseStock && (tenantId === 'tenant-03' || basePrimaryCount > remotePrimaryCount)) {
+          finalMergedStock = { ...baseStock };
+          for (const [bKey, skuDict] of Object.entries(aggregated)) {
+            const { matchedKey } = resolveWarehouseStockBucket(finalMergedStock, bKey, bodegas);
+            const targetKey = finalMergedStock[matchedKey] ? matchedKey : bKey;
+            finalMergedStock[targetKey] = {
+              ...(finalMergedStock[targetKey] || {}),
+              ...skuDict,
+            };
+          }
+        }
+
         if (tenantId) {
-          localDb.saveForTenant('stock', tenantId, aggregated);
+          localDb.saveForTenant('stock', tenantId, finalMergedStock);
         }
         set({
-          stock: aggregated,
-          stockFlatMap: buildStockFlatMap(aggregated),
+          stock: finalMergedStock,
+          stockFlatMap: buildStockFlatMap(finalMergedStock),
           ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
         });
         return;
@@ -519,7 +612,7 @@ export const useInventoryStore = create<InventoryState>()(
       const stockState = { ...migrated };
       delete stockState.id;
 
-      // Fallback a caché local namespaced si remoto vino vacío
+      // Fallback a caché local namespaced o stock en memoria si remoto vino vacío
       if (Object.keys(stockState).length === 0 && tenantId) {
         const localTenantStock = localDb.loadForTenant<Record<string, Record<string, number>> | null>('stock', tenantId, null);
         if (localTenantStock && Object.keys(localTenantStock).length > 0) {
@@ -528,6 +621,10 @@ export const useInventoryStore = create<InventoryState>()(
             stockFlatMap: buildStockFlatMap(localTenantStock),
             ...(Object.keys(restoredReserved).length > 0 ? { stockReserved: restoredReserved } : {}),
           });
+          return;
+        }
+        const currentInMemStock = get().stock;
+        if (tenantId === 'tenant-03' && currentInMemStock && Object.keys(currentInMemStock).length > 0) {
           return;
         }
       }

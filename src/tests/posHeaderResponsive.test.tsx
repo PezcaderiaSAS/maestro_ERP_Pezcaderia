@@ -51,5 +51,53 @@ describe('POSMultivendorLightHeader Responsive Layout (TDD)', () => {
     expect(screen.getByTestId('btn-toggle-modo-cajero')).toBeInTheDocument();
     expect(screen.getByTestId('pos-more-actions-dropdown')).toBeInTheDocument();
   });
+
+  it('muestra sede sin truncamiento estrecho en desktop, header sin overflow-hidden y menú portal Más funcional', () => {
+    const onOpenCashControl = vi.fn();
+    const onNavigateCaja = vi.fn();
+    const onClearCart = vi.fn();
+
+    render(
+      <POSMultivendorLightHeader
+        vendedores={dummyVendors}
+        selectedVendorId="v1"
+        onSelectVendor={vi.fn()}
+        barcodeInput=""
+        onBarcodeChange={vi.fn()}
+        onBarcodeSubmit={vi.fn()}
+        searchQuery=""
+        onSearchChange={vi.fn()}
+        onOpenClientModal={vi.fn()}
+        onOpenCashControl={onOpenCashControl}
+        onNavigateCaja={onNavigateCaja}
+        onClearCart={onClearCart}
+        cartCount={2}
+      />
+    );
+
+    const header = screen.getByTestId('pos-multivendor-light-header');
+    expect(header.className).toContain('min-h-14');
+    expect(header.className).not.toContain('overflow-hidden');
+
+    const tenantNameEl = screen.getByTestId('pos-header-tenant-name');
+    expect(tenantNameEl.parentElement?.className).toContain('xl:max-w-none');
+    expect(tenantNameEl.parentElement?.className).not.toContain('xl:max-w-[155px]');
+
+    fireEvent.click(screen.getByTestId('pos-more-actions-trigger'));
+    const portalMenu = screen.getByTestId('pos-more-actions-menu');
+    expect(portalMenu).toBeInTheDocument();
+    expect(portalMenu.style.transform).toBe('');
+
+    fireEvent.click(screen.getByTestId('pos-more-action-cash-control'));
+    expect(onOpenCashControl).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('pos-more-actions-trigger'));
+    fireEvent.click(screen.getByTestId('pos-more-action-go-caja'));
+    expect(onNavigateCaja).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('pos-more-actions-trigger'));
+    fireEvent.click(screen.getByTestId('pos-more-action-clear-cart'));
+    expect(onClearCart).toHaveBeenCalledTimes(1);
+  });
 });
 

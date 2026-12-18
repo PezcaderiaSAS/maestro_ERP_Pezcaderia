@@ -4,6 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { EnterpriseSidebar } from '../components/layout/EnterpriseSidebar';
 import { useAuthStore } from '../store/useAuthStore';
 import { useAppStore } from '../store/useAppStore';
+import { useCashStore } from '../store/useCashStore';
 import {
   deliveryRouteService,
   DELIVERY_ROUTES_UPDATED_EVENT,
@@ -93,8 +94,14 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
     expect(btnPos).toHaveAttribute('aria-label', 'Punto de Venta (POS)');
 
     const btnInventario = screen.getByTestId('nav-inventario');
-    expect(btnInventario).toHaveAttribute('title', 'Bodegas & WMS');
-    expect(btnInventario).toHaveAttribute('aria-label', 'Bodegas & WMS');
+    expect(btnInventario).toHaveAttribute('title', 'Inventario/Stock');
+    expect(btnInventario).toHaveAttribute('aria-label', 'Inventario/Stock');
+
+    const btnExpand = screen.getByTestId('sidebar-btn-expand');
+    expect(btnExpand).toHaveAttribute('aria-label', 'Expandir menú lateral');
+    expect(btnExpand).toHaveAttribute('aria-expanded', 'false');
+    expect(btnExpand.className).toContain('flex');
+    expect(btnExpand.className).not.toContain('hidden');
   });
 
   it('debe invocar onSelectView al hacer clic en los módulos de navegación', () => {
@@ -171,7 +178,9 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
 
       expect(screen.queryByTestId('mac-window-controls')).not.toBeInTheDocument();
       expect(screen.getByTestId('sidebar-brand-header')).toBeInTheDocument();
-      const btnExpand = screen.getByRole('button', { name: /Expandir menú/i });
+      const btnExpand = screen.getByTestId('sidebar-btn-expand');
+      expect(btnExpand).toHaveAttribute('aria-label', 'Expandir menú lateral');
+      expect(btnExpand).toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(btnExpand);
       expect(onToggleOpen).toHaveBeenCalledTimes(1);
     });
@@ -194,7 +203,7 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
       expect(aside?.className).toMatch(/backdrop-blur-2xl|backdrop-blur-xl/);
     });
 
-    it('debe mostrar los 6 dominios canónicos en mayúsculas con alto tracking', () => {
+    it('debe mostrar los 5 dominios canónicos exactos', () => {
       render(
         <EnterpriseSidebar
           currentView="pos"
@@ -206,12 +215,11 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
         />
       );
 
-      expect(screen.getByText('VENTAS & CAJA')).toBeInTheDocument();
-      expect(screen.getByText('BODEGA & WMS')).toBeInTheDocument();
-      expect(screen.getByText('COMPRAS & LOGÍSTICA')).toBeInTheDocument();
-      expect(screen.getByText('CLIENTES & CRM')).toBeInTheDocument();
-      expect(screen.getByText('FINANZAS & PERSONAL')).toBeInTheDocument();
-      expect(screen.getByText('CONTROL & SISTEMA')).toBeInTheDocument();
+      expect(screen.getByText('Operación Diaria')).toBeInTheDocument();
+      expect(screen.getByText('Comercial y Clientes')).toBeInTheDocument();
+      expect(screen.getByText('Abastecimiento y Bodega')).toBeInTheDocument();
+      expect(screen.getByText('Administración y Finanzas')).toBeInTheDocument();
+      expect(screen.getByText('Sistema y Configuración')).toBeInTheDocument();
     });
 
     it('el ítem activo debe aplicar el color primario de marca (#0EA5E9 / sky-500) erradicando el rojo peligro (TASK-066-32 / ERP-UX-032)', () => {
@@ -249,35 +257,29 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
       expect(screen.queryByText('Yurgen Moreno')).not.toBeInTheDocument();
       expect(screen.queryByText('Yu')).not.toBeInTheDocument();
 
-      // Verificamos que el módulo de administración se llame "Configuración & Roles" sin badge "GOD"
+      // Verificamos que el módulo de administración se llame "Usuarios/Roles" sin badge "GOD"
       const navSuperAdmin = screen.getByTestId('nav-superadmin');
-      expect(within(navSuperAdmin).getByText('Configuración & Roles')).toBeInTheDocument();
+      expect(within(navSuperAdmin).getByText('Usuarios/Roles')).toBeInTheDocument();
       expect(within(navSuperAdmin).queryByText('GOD')).not.toBeInTheDocument();
       expect(within(navSuperAdmin).getByText('ADMIN')).toBeInTheDocument();
     });
   });
 
-  describe('TASK-067-07 (ERP-UX-061): Sticky Footer (mt-auto) con Configuración, Usuario Dinámico y Cerrar Sesión', () => {
+  describe('M3 (R3): Sticky Footer Estricto (Estado de Caja, Cerrar Sesión, v3.2)', () => {
     afterEach(() => {
       useAuthStore.setState({ currentUser: null });
       useAppStore.setState({ currentUser: null });
+      useCashStore.setState({ turnoActivo: null });
     });
 
-    it('ubica nav-superadmin y el resumen dinámico de usuario dentro de sidebar-footer con mt-auto shrink-0', () => {
-      useAuthStore.setState({
-        currentUser: {
-          id: 'usr-caj-1',
-          email: 'carlos@pezcaderia.co',
-          nombre: 'Carlos Cajero',
-          authProvider: 'mock',
-          rol: 'admin',
-        },
-      });
+    it('ubica exclusivamente estado de caja, cerrar sesión y v3.2 dentro de sidebar-footer sin perfil ni nav-superadmin', () => {
+      useCashStore.setState({ turnoActivo: null });
+      const onSelectView = vi.fn();
 
       render(
         <EnterpriseSidebar
           currentView="pos"
-          onSelectView={vi.fn()}
+          onSelectView={onSelectView}
           isOpen={true}
           onToggleOpen={vi.fn()}
           userRole="admin"
@@ -288,21 +290,44 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
       const footer = screen.getByTestId('sidebar-footer');
       const navScroll = screen.getByTestId('sidebar-nav-scroll');
       const navSuperAdmin = screen.getByTestId('nav-superadmin');
-      const footerUser = screen.getByTestId('sidebar-footer-user');
 
       expect(footer).toHaveClass('mt-auto', 'shrink-0');
-      expect(footer.contains(navSuperAdmin)).toBe(true);
-      expect(navScroll.contains(navSuperAdmin)).toBe(false);
-      expect(footer.contains(footerUser)).toBe(true);
-      expect(footerUser).toHaveTextContent('Carlos Cajero');
-      expect(screen.queryByTestId('sidebar-user-header')).not.toBeInTheDocument();
+      expect(footer.children).toHaveLength(3);
+      expect(navScroll.contains(navSuperAdmin)).toBe(true);
+      expect(footer.contains(navSuperAdmin)).toBe(false);
+      expect(screen.queryByTestId('sidebar-footer-user')).not.toBeInTheDocument();
+
+      const cashStatus = screen.getByTestId('sidebar-footer-cash-status');
+      expect(cashStatus).toHaveTextContent('Caja Cerrada');
+      fireEvent.click(cashStatus);
+      expect(onSelectView).toHaveBeenCalledWith('caja');
+
+      expect(screen.getByTestId('sidebar-btn-logout')).toHaveTextContent('Cerrar Sesión');
+      expect(screen.getByTestId('sidebar-footer-version')).toHaveTextContent('v3.2');
     });
 
-    it('cuando currentUser es null, sidebar-footer-user no renderiza "Yu" ni "Yurgen Moreno"', () => {
-      useAuthStore.setState({ currentUser: null });
-      useAppStore.setState({ currentUser: null });
+    it('refleja "Caja Abierta" en sidebar-footer-cash-status cuando useCashStore.turnoActivo.estado === "ABIERTO"', () => {
+      useCashStore.setState({
+        turnoActivo: {
+          id: 'trn-1',
+          cajaId: 'caja-1',
+          cajeroId: 'usr-1',
+          fechaApertura: new Date().toISOString(),
+          baseInicial: 100000,
+          estado: 'ABIERTO',
+          totalVentas: 0,
+          totalEfectivo: 0,
+          totalDatafono: 0,
+          totalTransferencias: 0,
+          totalOtros: 0,
+          totalIngresosEfectivo: 0,
+          totalEgresosEfectivo: 0,
+          saldoTeoricoGlobal: 100000,
+          createdAt: new Date().toISOString(),
+        } as any,
+      });
 
-      render(
+      const { rerender } = render(
         <EnterpriseSidebar
           currentView="pos"
           onSelectView={vi.fn()}
@@ -313,20 +338,34 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
         />
       );
 
-      const footerUser = screen.getByTestId('sidebar-footer-user');
-      expect(footerUser).toBeInTheDocument();
-      expect(footerUser).not.toHaveTextContent('Yurgen Moreno');
-      expect(screen.queryByText('Yu')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('nav-superadmin')).not.toBeInTheDocument();
+      expect(screen.getByTestId('sidebar-footer-cash-status')).toHaveTextContent('Caja Abierta');
+
+      rerender(
+        <EnterpriseSidebar
+          currentView="pos"
+          onSelectView={vi.fn()}
+          isOpen={false}
+          onToggleOpen={vi.fn()}
+          userRole="vendedor"
+          onChangeRole={vi.fn()}
+        />
+      );
+
+      const collapsedCash = screen.getByTestId('sidebar-footer-cash-status');
+      expect(collapsedCash.querySelector('[role="tooltip"]')).toHaveTextContent('Caja Abierta — Turno activo');
+      const collapsedLogout = screen.getByTestId('sidebar-btn-logout');
+      expect(collapsedLogout.querySelector('[role="tooltip"]')).toHaveTextContent('Cerrar Sesión');
+      const collapsedVersion = screen.getByTestId('sidebar-footer-version');
+      expect(collapsedVersion.querySelector('[role="tooltip"]')).toHaveTextContent('Versión v3.2');
     });
   });
 
-  describe('TASK-067-12 (ERP-UX-063 / ERP-UX-103): Etiquetas Simplificadas y activeRoutesCount Vivo', () => {
+  describe('TASK-067-12 (ERP-UX-063 / ERP-UX-103): Etiquetas Simplificadas de 5 Dominios y activeRoutesCount Vivo', () => {
     afterEach(() => {
       save('delivery_route_manifests', []);
     });
 
-    it('renderiza etiquetas simplificadas Preventas (Kanban), Ventas B2B y Portal HORECA sin alterar AppRoute', () => {
+    it('renderiza etiquetas simplificadas Comandas, Ventas B2B, Sedes y Ajustes sin alterar AppRoute', () => {
       render(
         <EnterpriseSidebar
           currentView="pos"
@@ -338,9 +377,10 @@ describe('EnterpriseSidebar Saneamiento Visual & Regla del Niño de 12 Años (DT
         />
       );
 
-      expect(within(screen.getByTestId('nav-comandas-kanban')).getByText('Preventas (Kanban)')).toBeInTheDocument();
+      expect(within(screen.getByTestId('nav-comandas-kanban')).getByText('Comandas')).toBeInTheDocument();
       expect(within(screen.getByTestId('nav-ventas-b2b')).getByText('Ventas B2B')).toBeInTheDocument();
-      expect(within(screen.getByTestId('nav-portal-b2b')).getByText('Portal HORECA')).toBeInTheDocument();
+      expect(within(screen.getByTestId('nav-configuracion-bodegas')).getByText('Sedes')).toBeInTheDocument();
+      expect(within(screen.getByTestId('nav-ajustes')).getByText('Ajustes')).toBeInTheDocument();
     });
 
     it('deliveryRouteService emite delivery-routes-updated y calcula obtenerConteoRutasActivas() solo para PLANIFICADA y EN_RUTA', () => {

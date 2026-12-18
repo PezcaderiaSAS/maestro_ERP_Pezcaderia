@@ -13,12 +13,11 @@ export type EffectiveRole =
   | 'repartidor';
 
 export type MenuDomainId =
-  | 'ventas_caja'
-  | 'wms_planta'
-  | 'compras_logistica'
-  | 'clientes_crm'
-  | 'finanzas_personal'
-  | 'control_sistema';
+  | 'operacion_diaria'
+  | 'comercial_clientes'
+  | 'abastecimiento_bodega'
+  | 'administracion_finanzas'
+  | 'sistema_configuracion';
 
 export type MenuIconKey =
   | 'ShoppingBag'
@@ -41,7 +40,9 @@ export type MenuIconKey =
   | 'BookOpen'
   | 'UserCog'
   | 'LayoutDashboard'
-  | 'Shield';
+  | 'Shield'
+  | 'Building2'
+  | 'Settings';
 
 export interface MenuItemContract {
   id: AppRouteId;
@@ -110,109 +111,88 @@ const ALL_OPERATIONAL_ROLES: readonly EffectiveRole[] = [
 
 export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
   {
-    id: 'ventas_caja',
-    title: 'VENTAS & CAJA',
+    id: 'operacion_diaria',
+    title: 'Operación Diaria',
     items: [
       {
         id: AppRouteId.POS,
         testId: 'nav-pos',
         label: 'Punto de Venta (POS)',
         iconKey: 'ShoppingBag',
-        domainId: 'ventas_caja',
-        activeKeys: [AppRouteId.POS, AppRouteId.MOSTRADOR],
+        domainId: 'operacion_diaria',
+        activeKeys: [AppRouteId.POS, AppRouteId.MOSTRADOR, AppRouteId.POS_OFFLINE],
         allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
       },
       {
         id: AppRouteId.CASHIER_KANBAN,
         testId: 'nav-comandas-kanban',
-        label: 'Preventas (Kanban)',
+        label: 'Comandas',
         iconKey: 'Layers',
-        domainId: 'ventas_caja',
+        domainId: 'operacion_diaria',
+        activeKeys: [AppRouteId.CASHIER_KANBAN, AppRouteId.ORDERS_KANBAN],
         allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor', 'cajero'],
+      },
+      {
+        id: AppRouteId.CASH_DESK,
+        testId: 'nav-caja',
+        label: 'Caja (CAJ)',
+        iconKey: 'Database',
+        domainId: 'operacion_diaria',
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'cajero'],
+      },
+    ],
+  },
+  {
+    id: 'comercial_clientes',
+    title: 'Comercial y Clientes',
+    items: [
+      {
+        id: AppRouteId.CLIENTS,
+        testId: 'nav-clientes',
+        label: 'Clientes',
+        iconKey: 'Users',
+        domainId: 'comercial_clientes',
+        activeKeys: [AppRouteId.CLIENTS, AppRouteId.CRM],
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
       },
       {
         id: AppRouteId.B2B_EXTERNAL_SALES,
         testId: 'nav-ventas-b2b',
         label: 'Ventas B2B',
         iconKey: 'Briefcase',
-        domainId: 'ventas_caja',
+        domainId: 'comercial_clientes',
+        activeKeys: [AppRouteId.B2B_EXTERNAL_SALES, AppRouteId.B2B_PORTAL],
         allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
       },
       {
         id: AppRouteId.PRICES,
         testId: 'nav-precios',
-        label: 'Cotizaciones B2B',
+        label: 'Cotizaciones/Precios',
         iconKey: 'DollarSign',
-        domainId: 'ventas_caja',
+        domainId: 'comercial_clientes',
         allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador', 'vendedor'],
       },
-      {
-        id: AppRouteId.CASH_DESK,
-        testId: 'nav-caja',
-        label: 'Control de Cajas',
-        iconKey: 'Database',
-        domainId: 'ventas_caja',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'cajero'],
-      },
     ],
   },
   {
-    id: 'wms_planta',
-    title: 'BODEGA & WMS',
-    items: [
-      {
-        id: AppRouteId.INVENTORY,
-        testId: 'nav-inventario',
-        label: 'Bodegas & WMS',
-        iconKey: 'Warehouse',
-        domainId: 'wms_planta',
-        activeKeys: [AppRouteId.INVENTORY, AppRouteId.WAREHOUSE_CONFIG, AppRouteId.KARDEX],
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
-      },
-      {
-        id: AppRouteId.MEAT_CUTTING,
-        testId: 'nav-despiece',
-        label: 'Producción & Yield',
-        iconKey: 'Scissors',
-        domainId: 'wms_planta',
-        allowedRoles: ['admin', 'gerencia', 'bodeguero'],
-      },
-      {
-        id: AppRouteId.COLD_STORAGE_RENTAL,
-        testId: 'nav-alquiler-cf',
-        label: 'Alquiler Cuarto Frío',
-        iconKey: 'Snowflake',
-        domainId: 'wms_planta',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'bodeguero'],
-      },
-    ],
-  },
-  {
-    id: 'compras_logistica',
-    title: 'COMPRAS & LOGÍSTICA',
+    id: 'abastecimiento_bodega',
+    title: 'Abastecimiento y Bodega',
     items: [
       {
         id: AppRouteId.DOCK_PURCHASES,
         testId: 'nav-compras-muelle',
-        label: 'Compras en Muelle',
+        label: 'Compras/Muelle',
         iconKey: 'Anchor',
-        domainId: 'compras_logistica',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'bodeguero'],
-      },
-      {
-        id: AppRouteId.SUPPLIERS,
-        testId: 'nav-compras',
-        label: 'Órdenes de Compra',
-        iconKey: 'ShoppingCart',
-        domainId: 'compras_logistica',
+        domainId: 'abastecimiento_bodega',
+        activeKeys: [AppRouteId.DOCK_PURCHASES, AppRouteId.SUPPLIERS],
         allowedRoles: ['admin', 'gerencia', 'administrativo', 'bodeguero'],
       },
       {
         id: AppRouteId.ORDER_PICKING,
         testId: 'nav-alistamiento',
-        label: 'Alistamiento B2B',
+        label: 'Alistamiento',
         iconKey: 'PackageCheck',
-        domainId: 'compras_logistica',
+        domainId: 'abastecimiento_bodega',
         badgeKey: 'pendingPrepCount',
         badgeVariant: 'cyan',
         allowedRoles: ['admin', 'gerencia', 'bodeguero'],
@@ -220,106 +200,91 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
       {
         id: AppRouteId.DISPATCHES,
         testId: 'nav-despachos',
-        label: 'Despachos & Rutas',
+        label: 'Despachos/Rutas',
         iconKey: 'Truck',
-        domainId: 'compras_logistica',
+        domainId: 'abastecimiento_bodega',
+        activeKeys: [AppRouteId.DISPATCHES, AppRouteId.DRIVER_PORTAL],
         badgeKey: 'activeRoutesCount',
         badgeVariant: 'amber',
         allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
       },
       {
-        id: AppRouteId.OTIF_DASHBOARD,
-        testId: 'nav-metricas-otif',
-        label: 'Métricas OTIF & SLA',
-        iconKey: 'BarChart3',
-        domainId: 'compras_logistica',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador'],
+        id: AppRouteId.INVENTORY,
+        testId: 'nav-inventario',
+        label: 'Inventario/Stock',
+        iconKey: 'Warehouse',
+        domainId: 'abastecimiento_bodega',
+        activeKeys: [
+          AppRouteId.INVENTORY,
+          AppRouteId.KARDEX,
+          AppRouteId.MEAT_CUTTING,
+          AppRouteId.COLD_STORAGE_RENTAL,
+        ],
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
       },
     ],
   },
   {
-    id: 'clientes_crm',
-    title: 'CLIENTES & CRM',
-    items: [
-      {
-        id: AppRouteId.CLIENTS,
-        testId: 'nav-clientes',
-        label: 'Directorio Clientes',
-        iconKey: 'Users',
-        domainId: 'clientes_crm',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
-      },
-      {
-        id: AppRouteId.CRM,
-        testId: 'nav-crm',
-        label: 'CRM Comercial',
-        iconKey: 'PieChart',
-        domainId: 'clientes_crm',
-        allowedRoles: ['admin', 'gerencia', 'vendedor'],
-      },
-      {
-        id: AppRouteId.B2B_PORTAL,
-        testId: 'nav-portal-b2b',
-        label: 'Portal HORECA',
-        iconKey: 'Store',
-        domainId: 'clientes_crm',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'vendedor'],
-      },
-    ],
-  },
-  {
-    id: 'finanzas_personal',
-    title: 'FINANZAS & PERSONAL',
+    id: 'administracion_finanzas',
+    title: 'Administración y Finanzas',
     items: [
       {
         id: AppRouteId.ACCOUNTS_RECEIVABLE,
         testId: 'nav-cartera',
-        label: 'Cartera & Cobranzas',
+        label: 'Cartera',
         iconKey: 'Wallet',
-        domainId: 'finanzas_personal',
+        domainId: 'administracion_finanzas',
         allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'cajero'],
       },
       {
         id: AppRouteId.ACCOUNTING,
         testId: 'nav-contabilidad',
-        label: 'Contabilidad NIIF',
+        label: 'Facturación',
         iconKey: 'BookOpen',
-        domainId: 'finanzas_personal',
+        domainId: 'administracion_finanzas',
+        activeKeys: [AppRouteId.ACCOUNTING, AppRouteId.HR, AppRouteId.PAYROLL],
         allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador'],
       },
       {
-        id: AppRouteId.HR,
-        testId: 'nav-rrhh',
-        label: 'Personal & Nómina',
-        iconKey: 'UserCog',
-        domainId: 'finanzas_personal',
-        activeKeys: [AppRouteId.HR, AppRouteId.PAYROLL],
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador'],
+        id: AppRouteId.DASHBOARD,
+        testId: 'nav-dashboard',
+        label: 'Reportes',
+        iconKey: 'LayoutDashboard',
+        domainId: 'administracion_finanzas',
+        activeKeys: [AppRouteId.DASHBOARD, AppRouteId.OTIF_DASHBOARD],
+        allowedRoles: ALL_OPERATIONAL_ROLES,
       },
     ],
   },
   {
-    id: 'control_sistema',
-    title: 'CONTROL & SISTEMA',
+    id: 'sistema_configuracion',
+    title: 'Sistema y Configuración',
     items: [
-      {
-        id: AppRouteId.DASHBOARD,
-        testId: 'nav-dashboard',
-        label: 'Panel de Control',
-        iconKey: 'LayoutDashboard',
-        domainId: 'control_sistema',
-        allowedRoles: ALL_OPERATIONAL_ROLES,
-      },
       {
         id: AppRouteId.SUPERADMIN,
         testId: 'nav-superadmin',
-        label: 'Configuración & Roles',
+        label: 'Usuarios/Roles',
         iconKey: 'Shield',
-        domainId: 'control_sistema',
+        domainId: 'sistema_configuracion',
         badgeText: 'ADMIN',
         badgeVariant: 'amber',
-        isFooterItem: true,
         allowedRoles: ['admin'],
+      },
+      {
+        id: AppRouteId.WAREHOUSE_CONFIG,
+        testId: 'nav-configuracion-bodegas',
+        label: 'Sedes',
+        iconKey: 'Building2',
+        domainId: 'sistema_configuracion',
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
+      },
+      {
+        id: AppRouteId.SETTINGS,
+        testId: 'nav-ajustes',
+        label: 'Ajustes',
+        iconKey: 'Settings',
+        domainId: 'sistema_configuracion',
+        allowedRoles: ['admin', 'gerencia', 'administrativo'],
       },
     ],
   },
@@ -328,143 +293,148 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
 export const ROUTE_PERMISSIONS_SSOT: Record<AppRouteId, RoutePermissionEntry> = {
   [AppRouteId.DASHBOARD]: {
     id: AppRouteId.DASHBOARD,
-    domainId: 'control_sistema',
+    domainId: 'administracion_finanzas',
     allowedRoles: ALL_OPERATIONAL_ROLES,
   },
   [AppRouteId.POS]: {
     id: AppRouteId.POS,
-    domainId: 'ventas_caja',
+    domainId: 'operacion_diaria',
     allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
   },
   [AppRouteId.POS_OFFLINE]: {
     id: AppRouteId.POS_OFFLINE,
-    domainId: 'ventas_caja',
+    domainId: 'operacion_diaria',
     allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
   },
   [AppRouteId.MOSTRADOR]: {
     id: AppRouteId.MOSTRADOR,
-    domainId: 'ventas_caja',
+    domainId: 'operacion_diaria',
     allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
   },
   [AppRouteId.CASHIER_KANBAN]: {
     id: AppRouteId.CASHIER_KANBAN,
-    domainId: 'ventas_caja',
+    domainId: 'operacion_diaria',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor', 'cajero'],
   },
   [AppRouteId.ORDERS_KANBAN]: {
     id: AppRouteId.ORDERS_KANBAN,
-    domainId: 'ventas_caja',
+    domainId: 'operacion_diaria',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor', 'bodeguero'],
   },
   [AppRouteId.B2B_EXTERNAL_SALES]: {
     id: AppRouteId.B2B_EXTERNAL_SALES,
-    domainId: 'ventas_caja',
+    domainId: 'comercial_clientes',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
   },
   [AppRouteId.PRICES]: {
     id: AppRouteId.PRICES,
-    domainId: 'ventas_caja',
+    domainId: 'comercial_clientes',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador', 'vendedor'],
   },
   [AppRouteId.CASH_DESK]: {
     id: AppRouteId.CASH_DESK,
-    domainId: 'ventas_caja',
+    domainId: 'operacion_diaria',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'cajero'],
   },
   [AppRouteId.INVENTORY]: {
     id: AppRouteId.INVENTORY,
-    domainId: 'wms_planta',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
   },
   [AppRouteId.WAREHOUSE_CONFIG]: {
     id: AppRouteId.WAREHOUSE_CONFIG,
-    domainId: 'wms_planta',
+    domainId: 'sistema_configuracion',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
   },
   [AppRouteId.KARDEX]: {
     id: AppRouteId.KARDEX,
-    domainId: 'wms_planta',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'bodeguero'],
   },
   [AppRouteId.MEAT_CUTTING]: {
     id: AppRouteId.MEAT_CUTTING,
-    domainId: 'wms_planta',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'bodeguero'],
   },
   [AppRouteId.COLD_STORAGE_RENTAL]: {
     id: AppRouteId.COLD_STORAGE_RENTAL,
-    domainId: 'wms_planta',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'bodeguero'],
   },
   [AppRouteId.DOCK_PURCHASES]: {
     id: AppRouteId.DOCK_PURCHASES,
-    domainId: 'compras_logistica',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'bodeguero'],
   },
   [AppRouteId.SUPPLIERS]: {
     id: AppRouteId.SUPPLIERS,
-    domainId: 'compras_logistica',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'bodeguero'],
   },
   [AppRouteId.ORDER_PICKING]: {
     id: AppRouteId.ORDER_PICKING,
-    domainId: 'compras_logistica',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'bodeguero'],
   },
   [AppRouteId.DISPATCHES]: {
     id: AppRouteId.DISPATCHES,
-    domainId: 'compras_logistica',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
   },
   [AppRouteId.OTIF_DASHBOARD]: {
     id: AppRouteId.OTIF_DASHBOARD,
-    domainId: 'compras_logistica',
+    domainId: 'administracion_finanzas',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador'],
   },
   [AppRouteId.DRIVER_PORTAL]: {
     id: AppRouteId.DRIVER_PORTAL,
-    domainId: 'compras_logistica',
+    domainId: 'abastecimiento_bodega',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero', 'repartidor'],
   },
   [AppRouteId.CLIENTS]: {
     id: AppRouteId.CLIENTS,
-    domainId: 'clientes_crm',
+    domainId: 'comercial_clientes',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
   },
   [AppRouteId.CRM]: {
     id: AppRouteId.CRM,
-    domainId: 'clientes_crm',
+    domainId: 'comercial_clientes',
     allowedRoles: ['admin', 'gerencia', 'vendedor'],
   },
   [AppRouteId.B2B_PORTAL]: {
     id: AppRouteId.B2B_PORTAL,
-    domainId: 'clientes_crm',
+    domainId: 'comercial_clientes',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'vendedor'],
   },
   [AppRouteId.ACCOUNTS_RECEIVABLE]: {
     id: AppRouteId.ACCOUNTS_RECEIVABLE,
-    domainId: 'finanzas_personal',
+    domainId: 'administracion_finanzas',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'cajero'],
   },
   [AppRouteId.ACCOUNTING]: {
     id: AppRouteId.ACCOUNTING,
-    domainId: 'finanzas_personal',
+    domainId: 'administracion_finanzas',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador'],
   },
   [AppRouteId.HR]: {
     id: AppRouteId.HR,
-    domainId: 'finanzas_personal',
+    domainId: 'administracion_finanzas',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador'],
   },
   [AppRouteId.PAYROLL]: {
     id: AppRouteId.PAYROLL,
-    domainId: 'finanzas_personal',
+    domainId: 'administracion_finanzas',
     allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador'],
   },
   [AppRouteId.SUPERADMIN]: {
     id: AppRouteId.SUPERADMIN,
-    domainId: 'control_sistema',
+    domainId: 'sistema_configuracion',
     allowedRoles: ['admin'],
+  },
+  [AppRouteId.SETTINGS]: {
+    id: AppRouteId.SETTINGS,
+    domainId: 'sistema_configuracion',
+    allowedRoles: ['admin', 'gerencia', 'administrativo'],
   },
 };
 
@@ -492,17 +462,10 @@ export function getAllowedMenu(
 }
 
 export function getFooterAdminMenuItem(
-  role: EffectiveRole | string,
-  tenantConfig?: TenantFeatureConfig
+  _role: EffectiveRole | string,
+  _tenantConfig?: TenantFeatureConfig
 ): MenuItemContract | null {
-  const effectiveRole = resolveEffectiveRole(role);
-  const hiddenKeys = tenantConfig?.hiddenNavKeys ?? [];
-  const controlDomain = MENU_DOMAINS_SSOT.find((d) => d.id === 'control_sistema');
-  const superAdminItem = controlDomain?.items.find((i) => i.id === AppRouteId.SUPERADMIN);
-  if (!superAdminItem) return null;
-  if (hiddenKeys.includes(superAdminItem.id)) return null;
-  if (!superAdminItem.allowedRoles.includes(effectiveRole)) return null;
-  return superAdminItem;
+  return null;
 }
 
 export function isRouteAuthorized(

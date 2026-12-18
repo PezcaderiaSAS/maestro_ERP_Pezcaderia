@@ -22,6 +22,10 @@ import {
   deduplicateCategories,
   normalizeSearchText,
 } from '../../../services/productSearchService';
+import {
+  prioritizeBillableProducts,
+  countCatalogBillability,
+} from '../posCatalogFilter.utils';
 
 export interface POSMultivendorCatalogProps {
   products: Product[];
@@ -49,6 +53,7 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('TODOS');
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
+  const [onlyBillableMode, setOnlyBillableMode] = useState<'auto' | 'on' | 'off'>('auto');
   const [canScrollLeft, setCanScrollLeft] = useState<boolean>(false);
   const [canScrollRight, setCanScrollRight] = useState<boolean>(true);
   const categoryContainerRef = useRef<HTMLDivElement>(null);
@@ -143,12 +148,55 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
     setCurrentPage(1);
   }, [searchFilter]);
 
-  // Filtrar productos por búsqueda indexada y categoría
+  // Resetear modo "Solo facturables" a automático al conmutar de tenant
+  useEffect(() => {
+    setOnlyBillableMode('auto');
+    setCurrentPage(1);
+  }, [activeTenant?.id]);
+
+  // Estadísticas de facturabilidad sobre el catálogo deduplicado
+  const billabilityStats = useMemo(() => {
+    return countCatalogBillability(deduplicatedProducts, stockMap, warehouseStockMap);
+  }, [deduplicatedProducts, stockMap, warehouseStockMap]);
+
+  const autoOnlyBillable = billabilityStats.billableCount > 0 && billabilityStats.zeroPriceCount > 0;
+  const isOnlyBillableActive =
+    onlyBillableMode === 'on'
+      ? true
+      : onlyBillableMode === 'off'
+        ? false
+        : autoOnlyBillable;
+
+  // Filtrar productos por búsqueda indexada y categoría, priorizando siempre facturables (precio > 0 y stock > 0)
   const filteredProducts = useMemo(() => {
-    return searchIndexedProducts(productSearchIndex, searchFilter, {
+    const matched = searchIndexedProducts(productSearchIndex, searchFilter, {
       category: selectedCategory,
     });
-  }, [productSearchIndex, searchFilter, selectedCategory]);
+    const hasExplicitSearch = searchFilter.trim().length > 0;
+    const shouldFilterOnlyBillable =
+      onlyBillableMode === 'on'
+        ? true
+        : onlyBillableMode === 'off'
+          ? false
+          : autoOnlyBillable && !hasExplicitSearch;
+
+    return prioritizeBillableProducts(matched, stockMap, warehouseStockMap, {
+      onlyBillable: shouldFilterOnlyBillable,
+    });
+  }, [
+    productSearchIndex,
+    searchFilter,
+    selectedCategory,
+    onlyBillableMode,
+    autoOnlyBillable,
+    stockMap,
+    warehouseStockMap,
+  ]);
+
+  const handleToggleOnlyBillable = () => {
+    setOnlyBillableMode(isOnlyBillableActive ? 'off' : 'on');
+    setCurrentPage(1);
+  };
 
   // Paginación
   const totalPages = Math.max(1, Math.ceil(filteredProducts.length / ITEMS_PER_PAGE));
@@ -174,7 +222,7 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
   };
 
   const getProductUnit = (p: Product) => {
-    return p.unidadMedida || (p as any).unidad || 'kg';
+    return p.unidadMedida || (p as any).unidad || (isFerreteria ? 'und' : 'kg');
   };
 
   const getProductStockInfo = (product: Product) => {
@@ -312,11 +360,41 @@ export const POSMultivendorCatalog: React.FC<POSMultivendorCatalogProps> = ({
         )}
       </div>
 
-      {/* 2. BARRA DE HERRAMIENTAS Y VISTA (Conmutador Grilla / Tabla Densa >= 44px y Conteo) */}
-      <div className="min-h-[52px] py-1 px-3 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
-        <span className="font-semibold text-[11px] text-slate-600">
-          Mostrando {paginatedProducts.length} de {filteredProducts.length} productos
-        </span>
+      {/* 2. BARRA DE HERRAMIENTAS Y VISTA (Conmutador Solo Facturables + Grilla / Tabla Densa >= 44px y Conteo) */}
+      <div className="min-h-[52px] py-1 px-3 bg-slate-100/90 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold text-[11px] text-slate-600">
+            Mostrando {paginatedProducts.length} de {filteredProducts.length} productos
+          </span>
+          {billabilityStats.billableCount > 0 && (
+            <button
+              type="button"
+              data-testid="btn-pos-only-billable"
+              aria-pressed={isOnlyBillableActive}
+              onClick={handleToggleOnlyBillable}
+              title={
+                isOnlyBillableActive
+                  ? 'Mostrando únicamente productos facturables (precio > 0 y stock disponible). Clic para ver todo el catálogo.'
+                  : 'Mostrando todo el catálogo (incluye agotados o sin precio). Clic para filtrar solo facturables.'
+              }
+              className={`min-h-[44px] px-3 py-1 rounded-lg text-[11px] font-bold flex items-center gap-1.5 border transition-all cursor-pointer whitespace-nowrap ${
+                isOnlyBillableActive
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 shadow-2xs'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isOnlyBillableActive ? 'bg-emerald-600' : 'bg-slate-400'
+                }`}
+              />
+              <span>Solo facturables</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/80 border border-slate-200/80 text-slate-700">
+                {billabilityStats.billableCount}
+              </span>
+            </button>
+          )}
+        </div>
         <div className="flex items-center gap-1 bg-white p-0.5 rounded-lg border border-slate-200 shadow-2xs">
           <button
             type="button"

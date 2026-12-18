@@ -2860,6 +2860,15 @@ export default function POSView({
           onOpenComandasQueue={() => setShowComandasDrawer(true)}
           isModoCajero={isModoCajero}
           onToggleModoCajero={() => setIsModoCajero((prev) => !prev)}
+          onOpenCashControl={() => {
+            if (!isTurnoAbierto) {
+              setShowAperturaModal(true);
+            } else {
+              setArqueoTurnoSnapshot(turnoActivo);
+              setShowArqueoModal(true);
+            }
+          }}
+          onNavigateCaja={() => setCurrentView('caja')}
           modoCajeroWorkspace={
             <div
               data-testid="modo-cajero-workspace"

@@ -215,15 +215,65 @@ export function loadEnvConfig() {
   return { ...envBase, ...envLocal, ...process.env };
 }
 
+export function extractProjectRefFromUrl(url) {
+  if (!url || typeof url !== 'string') return null;
+  const match = url.trim().match(/^https?:\/\/([a-z0-9-]+)\.supabase\.co/i);
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function extractProjectRefFromJwt(jwt) {
+  if (!jwt || typeof jwt !== 'string') return null;
+  const parts = jwt.trim().split('.');
+  if (parts.length < 2) return null;
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+    const payload = JSON.parse(Buffer.from(b64 + pad, 'base64').toString('utf8'));
+    return typeof payload?.ref === 'string' ? payload.ref.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function validateSupabaseUrlAndKeyPair(supabaseUrl, serviceRoleKey) {
+  const urlRef = extractProjectRefFromUrl(supabaseUrl);
+  const jwtRef = extractProjectRefFromJwt(serviceRoleKey);
+  if (urlRef && jwtRef && urlRef !== jwtRef) {
+    throw new Error(
+      `Split-brain Supabase detectado: la URL apunta a "${urlRef}" pero la service_role key pertenece a "${jwtRef}". Alinea .env.local al proyecto canónico.`
+    );
+  }
+  return { urlRef, jwtRef };
+}
+
+export function resolveSupabaseAdminCredentials(env) {
+  const supabaseUrl =
+    env.MAESTRO_ERP_PEZCA_SUPABASE_URL ||
+    env.NEXT_PUBLIC_MAESTRO_ERP_PEZCA_SUPABASE_URL ||
+    env.SUPABASE_URL ||
+    env.VITE_SUPABASE_URL ||
+    '';
+  const serviceRoleKey =
+    env.MAESTRO_ERP_PEZCA_SUPABASE_SERVICE_ROLE_KEY ||
+    env.MAESTRO_ERP_PEZCA_SERVICE_ROLE_KEY ||
+    env.SUPABASE_SERVICE_ROLE_KEY ||
+    '';
+  return { supabaseUrl, serviceRoleKey };
+}
+
 export async function provisionRbacUsers({ dryRun = false } = {}) {
   const env = loadEnvConfig();
-  const supabaseUrl = env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_MAESTRO_ERP_PEZCA_SUPABASE_URL || '';
-  const serviceRoleKey = env.MAESTRO_ERP_PEZCA_SERVICE_ROLE_KEY || env.SUPABASE_SERVICE_ROLE_KEY || '';
+  const { supabaseUrl, serviceRoleKey } = resolveSupabaseAdminCredentials(env);
 
   if (dryRun) {
+    const refCheck =
+      supabaseUrl && serviceRoleKey
+        ? validateSupabaseUrlAndKeyPair(supabaseUrl, serviceRoleKey)
+        : { urlRef: extractProjectRefFromUrl(supabaseUrl), jwtRef: extractProjectRefFromJwt(serviceRoleKey) };
     return {
       ok: true,
       dryRun: true,
+      projectRef: refCheck.urlRef || refCheck.jwtRef || null,
       tenants: CANONICAL_TENANT_SEEDS.map((t) => ({ slug: t.slug, id: t.id, razon_social: t.razon_social })),
       accounts: CANONICAL_RBAC_ROLE_ACCOUNTS.map((a) => ({
         email: a.email,
@@ -235,9 +285,11 @@ export async function provisionRbacUsers({ dryRun = false } = {}) {
 
   if (!supabaseUrl || !serviceRoleKey) {
     throw new Error(
-      'Faltan variables VITE_SUPABASE_URL y MAESTRO_ERP_PEZCA_SERVICE_ROLE_KEY en .env.local para aprovisionar usuarios.'
+      'Faltan variables MAESTRO_ERP_PEZCA_SUPABASE_URL y MAESTRO_ERP_PEZCA_SUPABASE_SERVICE_ROLE_KEY en .env.local para aprovisionar usuarios.'
     );
   }
+
+  validateSupabaseUrlAndKeyPair(supabaseUrl, serviceRoleKey);
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },

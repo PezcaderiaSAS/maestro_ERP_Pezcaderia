@@ -90,22 +90,36 @@ const ADAPTER_LIST: TableAdapterConfig[] = [
         codigo_barras: input.codigo_barras,
         iva: input.iva,
         iva_incluido: input.iva_incluido ?? input.ivaIncluido,
-        control_inventario: input.control_inventario,
+        control_inventario: input.control_inventario ?? input.controlInventario,
         produccion: input.produccion,
         categoria_abc: input.categoria_abc ?? input.categoriaABC,
         activo: input.activo,
         metadata: input.metadata,
       }),
-    fromDb: (row) =>
-      pickDefined({
+    fromDb: (row) => {
+      const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+      const rawPos = row.precio_venta_pos ?? meta.precio_venta_pos;
+      const rawCompra = row.precio_compra ?? meta.precio_compra;
+      const rawRest = row.precio_venta_restaurante ?? meta.precio_venta_restaurante;
+      const rawMay = row.precio_venta_mayorista ?? meta.precio_venta_mayorista;
+      const rawBuffer = row.buffer_seguridad ?? meta.buffer_seguridad;
+      return pickDefined({
         ...row,
         id: row.legacy_id || row.id,
         uuid: row.id,
-        tenantId: row.tenant_id,
-        unidadMedida: row.unidad_medida,
-        ivaIncluido: row.iva_incluido,
-        categoriaABC: row.categoria_abc,
-      }),
+        tenantId: row.tenant_id ?? row.empresa_id,
+        unidadMedida: row.unidad_medida ?? row.unidadMedida,
+        ivaIncluido: row.iva_incluido ?? row.ivaIncluido,
+        categoriaABC: row.categoria_abc ?? row.categoriaABC,
+        control_inventario: row.control_inventario ?? row.controlInventario,
+        iva: row.iva !== undefined ? Number(row.iva) : undefined,
+        precio_venta_pos: rawPos !== undefined ? Number(rawPos) : undefined,
+        precio_compra: rawCompra !== undefined ? Number(rawCompra) : undefined,
+        precio_venta_restaurante: rawRest !== undefined ? Number(rawRest) : undefined,
+        precio_venta_mayorista: rawMay !== undefined ? Number(rawMay) : undefined,
+        buffer_seguridad: rawBuffer !== undefined ? Number(rawBuffer) : undefined,
+      });
+    },
   },
   {
     logicalName: 'productos_catalogo',
@@ -114,6 +128,55 @@ const ADAPTER_LIST: TableAdapterConfig[] = [
     hasLegacyId: true,
     orderColumn: 'creado_en',
     tenantColumn: 'tenant_id',
+    fieldToDb: {
+      tenantId: 'tenant_id',
+      unidadMedida: 'unidad_medida',
+      ivaIncluido: 'iva_incluido',
+      categoriaABC: 'categoria_abc',
+      creadoEn: 'creado_en',
+    },
+    toDb: (input, ctx) =>
+      pickDefined({
+        ...mapLegacyAndUuidIdToDb(input, ctx.tableName, true),
+        ...mapTenantFieldToDb(input, 'tenant_id', ctx.tenantUuid),
+        sku: input.sku,
+        nombre: input.nombre,
+        categoria: input.categoria,
+        unidad_medida: input.unidad_medida ?? input.unidadMedida,
+        imagen: input.imagen,
+        codigo_barras: input.codigo_barras,
+        iva: input.iva,
+        iva_incluido: input.iva_incluido ?? input.ivaIncluido,
+        control_inventario: input.control_inventario ?? input.controlInventario,
+        produccion: input.produccion,
+        categoria_abc: input.categoria_abc ?? input.categoriaABC,
+        activo: input.activo,
+        metadata: input.metadata,
+      }),
+    fromDb: (row) => {
+      const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+      const rawPos = row.precio_venta_pos ?? meta.precio_venta_pos;
+      const rawCompra = row.precio_compra ?? meta.precio_compra;
+      const rawRest = row.precio_venta_restaurante ?? meta.precio_venta_restaurante;
+      const rawMay = row.precio_venta_mayorista ?? meta.precio_venta_mayorista;
+      const rawBuffer = row.buffer_seguridad ?? meta.buffer_seguridad;
+      return pickDefined({
+        ...row,
+        id: row.legacy_id || row.id,
+        uuid: row.id,
+        tenantId: row.tenant_id ?? row.empresa_id,
+        unidadMedida: row.unidad_medida ?? row.unidadMedida,
+        ivaIncluido: row.iva_incluido ?? row.ivaIncluido,
+        categoriaABC: row.categoria_abc ?? row.categoriaABC,
+        control_inventario: row.control_inventario ?? row.controlInventario,
+        iva: row.iva !== undefined ? Number(row.iva) : undefined,
+        precio_venta_pos: rawPos !== undefined ? Number(rawPos) : undefined,
+        precio_compra: rawCompra !== undefined ? Number(rawCompra) : undefined,
+        precio_venta_restaurante: rawRest !== undefined ? Number(rawRest) : undefined,
+        precio_venta_mayorista: rawMay !== undefined ? Number(rawMay) : undefined,
+        buffer_seguridad: rawBuffer !== undefined ? Number(rawBuffer) : undefined,
+      });
+    },
   },
   {
     logicalName: 'productos_precios',

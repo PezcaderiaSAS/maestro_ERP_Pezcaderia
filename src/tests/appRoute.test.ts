@@ -18,15 +18,15 @@ import {
 import type { UserRole } from '../store/useAppStore';
 
 describe('AppRoute — Arquitectura Central de Rutas SDD', () => {
-  it('debe contener exactamente las 28 rutas oficiales del ERP sin duplicados', () => {
+  it('debe contener exactamente las 29 rutas oficiales del ERP sin duplicados', () => {
     const routeValues = Object.values(AppRouteId);
-    expect(routeValues.length).toBe(28);
+    expect(routeValues.length).toBe(29);
 
     const uniqueValues = new Set(routeValues);
-    expect(uniqueValues.size).toBe(28);
+    expect(uniqueValues.size).toBe(29);
   });
 
-  it('debe tener metadatos completos y válidos para cada AppRouteId, incluyendo OTIF_DASHBOARD, B2B_PORTAL y MOSTRADOR', () => {
+  it('debe tener metadatos completos y válidos para cada AppRouteId, incluyendo OTIF_DASHBOARD, B2B_PORTAL, MOSTRADOR y SETTINGS', () => {
     expect(AppRouteId.OTIF_DASHBOARD).toBe('metricas_otif');
     const otifMeta = APP_ROUTES_METADATA[AppRouteId.OTIF_DASHBOARD];
     expect(otifMeta).toBeDefined();
@@ -44,6 +44,13 @@ describe('AppRoute — Arquitectura Central de Rutas SDD', () => {
     expect(mostradorMeta).toBeDefined();
     expect(mostradorMeta.path).toBe('/ventas/mostrador');
     expect(mostradorMeta.domain).toBe(RouteDomain.COMMERCIAL);
+
+    expect(AppRouteId.SETTINGS).toBe('ajustes');
+    const settingsMeta = APP_ROUTES_METADATA[AppRouteId.SETTINGS];
+    expect(settingsMeta).toBeDefined();
+    expect(settingsMeta.path).toBe('/sistema/ajustes');
+    expect(settingsMeta.domain).toBe(RouteDomain.ADMIN);
+    expect(settingsMeta.breadcrumbDomain).toBe('Sistema y Configuración');
 
     Object.values(AppRouteId).forEach((routeId) => {
       const meta = APP_ROUTES_METADATA[routeId];
@@ -67,9 +74,9 @@ describe('AppRoute — Arquitectura Central de Rutas SDD', () => {
       ...ADMIN_ROUTES,
     ];
 
-    expect(allCategorized.length).toBe(28);
+    expect(allCategorized.length).toBe(29);
     const uniqueCategorized = new Set(allCategorized);
-    expect(uniqueCategorized.size).toBe(28);
+    expect(uniqueCategorized.size).toBe(29);
 
     // Verificar correspondencia de dominio en metadatos
     COMMERCIAL_ROUTES.forEach((id) => {
@@ -158,27 +165,33 @@ describe('AppRoute — Arquitectura Central de Rutas SDD', () => {
       expect(isRouteAllowedForRole(AppRouteId.ACCOUNTING, bodegaRole)).toBe(false);
     });
 
-    it('debe generar breadcrumbs consistentes con Ubiquitous Language', () => {
+    it('debe generar breadcrumbs consistentes con los 5 dominios del Sidebar', () => {
       const posCrumbs = getRouteBreadcrumbs(AppRouteId.POS);
-      expect(posCrumbs.domain).toBe(RouteDomain.COMMERCIAL);
+      expect(posCrumbs.domain).toBe('Operación Diaria');
       expect(posCrumbs.sub).toContain('Punto de Venta (POS)');
 
       const kardexCrumbs = getRouteBreadcrumbs(AppRouteId.KARDEX);
-      expect(kardexCrumbs.domain).toBe(RouteDomain.WMS);
+      expect(kardexCrumbs.domain).toBe('Abastecimiento y Bodega');
       expect(kardexCrumbs.sub).toContain('Kardex Contable (NIIF)');
+
+      const settingsCrumbs = getRouteBreadcrumbs(AppRouteId.SETTINGS);
+      expect(settingsCrumbs.domain).toBe('Sistema y Configuración');
+      expect(settingsCrumbs.sub).toContain('Ajustes');
     });
 
-    it('TASK-067-10 (ERP-UX-101): sincroniza breadcrumbDomain a "Compras & Logística" en las 5 rutas logísticas preservando RouteDomain', () => {
+    it('sincroniza breadcrumbDomain 1:1 con los 5 dominios operativos preservando RouteDomain arquitectónico', () => {
       const logisticsRoutes = [
         AppRouteId.DOCK_PURCHASES,
         AppRouteId.SUPPLIERS,
         AppRouteId.ORDER_PICKING,
         AppRouteId.DISPATCHES,
-        AppRouteId.OTIF_DASHBOARD,
       ];
       for (const routeId of logisticsRoutes) {
-        expect(getRouteBreadcrumbs(routeId).domain).toBe('Compras & Logística');
+        expect(getRouteBreadcrumbs(routeId).domain).toBe('Abastecimiento y Bodega');
       }
+      expect(getRouteBreadcrumbs(AppRouteId.OTIF_DASHBOARD).domain).toBe('Administración y Finanzas');
+      expect(getRouteBreadcrumbs(AppRouteId.CLIENTS).domain).toBe('Comercial y Clientes');
+      expect(getRouteBreadcrumbs(AppRouteId.SUPERADMIN).domain).toBe('Sistema y Configuración');
       expect(APP_ROUTES_METADATA[AppRouteId.ORDER_PICKING].domain).toBe(RouteDomain.WMS);
       expect(APP_ROUTES_METADATA[AppRouteId.SUPPLIERS].domain).toBe(RouteDomain.ADMIN);
     });
