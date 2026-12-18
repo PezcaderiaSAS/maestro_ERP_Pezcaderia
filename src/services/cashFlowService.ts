@@ -613,9 +613,14 @@ export async function registrarCajaMovimiento(
           }
         } else if (rpcRes && typeof rpcRes === 'object') {
           if ((rpcRes as any).ok === false) {
-            return { ok: false, error: (rpcRes as any).error || 'Error al registrar movimiento en servidor' };
-          }
-          if ((rpcRes as any).movimiento?.id) {
+            if ((rpcRes as any).codigoError === 'CAJA_CERRADA' && isTurnoOpen(turno)) {
+              console.warn(
+                '[cashFlowService] Turno abierto localmente no reflejado aún en remoto; respaldando movimiento en persistencia local.'
+              );
+            } else {
+              return { ok: false, error: (rpcRes as any).error || 'Error al registrar movimiento en servidor' };
+            }
+          } else if ((rpcRes as any).movimiento?.id) {
             nuevoMovimiento = mapDbRowToCajaMovimiento((rpcRes as any).movimiento, cleanTenant);
           }
         }
