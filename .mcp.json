@@ -104,6 +104,9 @@
       "headers": {
         "Authorization": "Bearer ${HINDSIGHT_API_KEY}"
       }
+    },
+    "upstash": {
+      "url": "https://mcp.upstash.com/mcp"
     }
   }
 }

@@ -1,160 +1,265 @@
 {
-  "version": 1,
   "skills": {
     "accessibility": {
+      "computedHash": "",
       "source": "addyosmani/web-quality-skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "bffe3d08cfe92ebad63699f74ce29e35c19850ebfbf474c1463183cfe34d6a09"
+      "sourceType": "autoskills-registry"
     },
     "agent-reach": {
-      "source": "Panniantong/Agent-Reach",
-      "sourceType": "github",
+      "computedHash": "2ef0d5a041199ed65252f8e35fafae14ca705781fe7c898980e78a24ff3b64e0",
       "skillPath": "agent_reach/skill/SKILL.md",
-      "computedHash": "e363fdbbe24627e59df4e15b360bbb656532b61938a131bd0391d353f49b13ae"
+      "source": "Panniantong/Agent-Reach",
+      "sourceType": "github"
     },
     "bash-defensive-patterns": {
+      "computedHash": "",
       "source": "wshobson/agents",
-      "sourceType": "autoskills-registry",
-      "computedHash": "1f566c2d9c3b50a784b05d08f6b08ebfeb31f038e4d4173f2d488484edb058a6"
+      "sourceType": "autoskills-registry"
     },
     "composition-patterns": {
+      "computedHash": "",
       "source": "vercel-labs/agent-skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "c124390cc3441844903ada94cb5820b23d922f2d0ad34e01e029e410197c8a32"
+      "sourceType": "autoskills-registry"
     },
     "design-lab": {
-      "source": "0xdesign/design-plugin",
-      "sourceType": "github",
+      "computedHash": "e7361154d290d1ed92620c38d8572608e8539a6c547d958d47b697739408833d",
       "skillPath": "design-and-refine/skills/design-lab/SKILL.md",
-      "computedHash": "8879d318fcedccbae872a06b3d9a4ed3c5e75340a96d9c6baf765a4b19593c25"
+      "source": "0xdesign/design-plugin",
+      "sourceType": "github"
     },
     "frontend-design": {
+      "computedHash": "",
       "source": "anthropics/skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "82fb11a63fb1e35ee2469516ed02d54695f783115b1540c0e783197af4240a3a"
+      "sourceType": "autoskills-registry"
     },
     "nodejs-backend-patterns": {
+      "computedHash": "",
       "source": "wshobson/agents",
-      "sourceType": "autoskills-registry",
-      "computedHash": "710a5e6f83c46e8f6c43356df55c143a7375c4414559a581654ce51709138c55"
+      "sourceType": "autoskills-registry"
     },
     "nodejs-best-practices": {
+      "computedHash": "",
       "source": "sickn33/antigravity-awesome-skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "7361ab02fb6b09913e3bdd9cf61c629ed6c17de9485e6a781054e5d437ccfc29"
+      "sourceType": "autoskills-registry"
     },
     "playwright-best-practices": {
+      "computedHash": "",
       "source": "currents-dev/playwright-best-practices-skill",
-      "sourceType": "autoskills-registry",
-      "computedHash": "dcc414410b81cfcc5c56490a7e450e664b11d170f3c336fe475c6e0a47def574"
+      "sourceType": "autoskills-registry"
     },
     "prisma-cli": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-cli/SKILL.md",
-      "computedHash": "f1e28c22e9dd3457eebc05c53a7921f96f8b9fdcf50edb93a0b1de73b78fa2c5"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-client-api": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-client-api/SKILL.md",
-      "computedHash": "5dcc0793337151efa73a444e5adbc7e1c24180778e83b4fe94c9109c391bd333"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-compute": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-compute/SKILL.md",
-      "computedHash": "e5695a3c6f35428e96df30ae662716bd4c9d9074f72cc9334b3050445a1bd4e2"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-database-setup": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-database-setup/SKILL.md",
-      "computedHash": "523066b1fe4b17a97d4f72f6190f8749815029a51a7e4fe190d8f74af1a8e74e"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-driver-adapter-implementation": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-driver-adapter-implementation/SKILL.md",
-      "computedHash": "07484627aea6cce4d0f94b4090ff9acc0caa7e104f9988b95abecf80132f4103"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-mongodb-upgrade": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-mongodb-upgrade/SKILL.md",
-      "computedHash": "5520dad1206102785bbc63bc3d3762dbf7832b48062c470d55285ae88a85f5eb"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-orm-setup": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-orm-setup/SKILL.md",
-      "computedHash": "af5046146c37652728b428b6a3b14d8f33cded97007644840cf9bf20a5194b5a"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-postgres": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-postgres/SKILL.md",
-      "computedHash": "8d46220ef3c7aeea1e60f90f4333c272d69ef19081ea438f50d9c0ca4e956395"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-postgres-setup": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-postgres-setup/SKILL.md",
-      "computedHash": "890e1b0e61d466ba16e6a663c550a780522ad05437681f1019f74afa58e2d21b"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "prisma-upgrade-v7": {
-      "source": "prisma/skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "prisma-upgrade-v7/SKILL.md",
-      "computedHash": "d3f7e7862612eaba013c99fc51452a98a0071394f83014dff0d85514137955c1"
+      "source": "prisma/skills",
+      "sourceType": "github"
     },
     "react-best-practices": {
+      "computedHash": "",
       "source": "vercel-labs/agent-skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "502eb06700e2c3cb1bd7f710860528f72281320bd5171a2087b05a090b573dc1"
+      "sourceType": "autoskills-registry"
+    },
+    "redis-best-practices": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "1b0a7af3ac13fea8d075265774514354c6b0f84b7b39931eac5ac9a2f0c76dd8",
+      "skillPath": "skills/redis-best-practices/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
     },
     "seo": {
+      "computedHash": "",
       "source": "addyosmani/web-quality-skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "c184da724d1c61ad077f27418ea8e7e88fd54bcdf98165e18be7e4681cbd5e20"
+      "sourceType": "autoskills-registry"
     },
     "supabase": {
-      "source": "supabase/agent-skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/supabase/SKILL.md",
-      "computedHash": "af1844ade632808fc0c15cf2db87daf3b2431c5262dc8a0c3ea7d70880fadf91"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     },
     "supabase-postgres-best-practices": {
-      "source": "supabase/agent-skills",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/supabase-postgres-best-practices/SKILL.md",
-      "computedHash": "128fac78002d916c8ca908245d398e634f540d8bcf20915b2b2359aeb18eba59"
+      "source": "supabase/agent-skills",
+      "sourceType": "github"
     },
     "supabase-server": {
-      "source": "supabase/server",
-      "sourceType": "github",
+      "computedHash": "",
       "skillPath": "skills/supabase-server/SKILL.md",
-      "computedHash": "e648f4569881342d1f102391eb56c5ce69f8ae96454d47547489382ff061cfb2"
+      "source": "supabase/server",
+      "sourceType": "github"
     },
     "tailwind-css-patterns": {
+      "computedHash": "",
       "source": "giuseppe-trisciuoglio/developer-kit",
-      "sourceType": "autoskills-registry",
-      "computedHash": "8fd534b64b3f305ade80c207e2f9ba4338d5e409e355af9f724c36764b6709c1"
+      "sourceType": "autoskills-registry"
     },
     "typescript-advanced-types": {
+      "computedHash": "",
       "source": "wshobson/agents",
-      "sourceType": "autoskills-registry",
-      "computedHash": "5ca0e177c6aaaba1889255691224daafdb7d71f317cc70bede1590d3907ded42"
+      "sourceType": "autoskills-registry"
+    },
+    "upstash": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "13511fb5d7219e8c9200649bb19ed502cc55d6eb7a22b63ec07173f9c6f14205",
+      "skillPath": "skills/upstash/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-blob-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "ba887696db138ef9047d6dc84075bf3b0f77541a30c67e425f5881dbaf24aabc",
+      "skillPath": "skills/upstash-blob-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-box-cli": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "1b75a18260ef3d351badd30080a488aa9ddf137054906db8e80407cd49b38af3",
+      "skillPath": "skills/upstash-box-cli/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-box-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "45e44264ba595f6e2644f0f106055c34960324a73bc423317346a13236eeb608",
+      "skillPath": "skills/upstash-box-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-box-py": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "90bb46ea30372fd7139f6b4ae66f5febcc15afb70060b12578eb56ddcbd2b61c",
+      "skillPath": "skills/upstash-box-py/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-box-remote-work": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "ca2a65aaec6a49e1f021a1bb5b38d4623a7100e495801155a064d42b57ee7b05",
+      "skillPath": "skills/upstash-box-remote-work/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-cli": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "ab0aff615001dcdda1a766ebe0e7cff4e2e40d7abdcbeee8f0a3e5bcc76c61d7",
+      "skillPath": "skills/upstash-cli/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-qstash-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "f240f2ad483d6fdf583362cbb9ea42f466b4af3073b058c346fd1b4491eda953",
+      "skillPath": "skills/upstash-qstash-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-ratelimit-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "a61d76ac23583c1a8cac126d1acbff42c602547c66071aa78f3e2a8313658099",
+      "skillPath": "skills/upstash-ratelimit-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-redis-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "4ecb5eb7723d3d2d7f54e66196a6db60a2ea416f8577e5a8e30bfe5a34cd444f",
+      "skillPath": "skills/upstash-redis-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-redis-start": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "882c504110fb25a7013c381f9348801464a60988dbc0fd0bd6b164b8caa06b64",
+      "skillPath": "skills/upstash-redis-start/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-search-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "5d86c96068dc98bb76ba61d8410b3e86e41da2bda18bb4ccd77f8c3734426e12",
+      "skillPath": "skills/upstash-search-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-vector-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "83748e105f87281bcaf74259f57432e58954ed521cef90d5fd65576a0f7076d5",
+      "skillPath": "skills/upstash-vector-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
+    },
+    "upstash-workflow-js": {
+      "commit": "4fcdc7236fc3ca415bcf5e6e7e7aac0623147048",
+      "computedHash": "a1c15159016bd80d336c5c62e9e1251d483f5ddcdc6fee6ab03bd0c4d73127f4",
+      "skillPath": "skills/upstash-workflow-js/SKILL.md",
+      "source": "upstash/skills",
+      "sourceType": "github"
     },
     "vite": {
+      "computedHash": "",
       "source": "antfu/skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "e0b52fe3ffea533e1e543ac8a8a20fccca3beed9f8bdc31a0934fe9f554439e8"
+      "sourceType": "autoskills-registry"
     },
     "vitest": {
+      "computedHash": "",
       "source": "antfu/skills",
-      "sourceType": "autoskills-registry",
-      "computedHash": "be7329a28a492b802061206c2d75603ab294f25f541bc5421d5de8d41abe68b1"
+      "sourceType": "autoskills-registry"
     }
-  }
+  },
+  "version": 2
 }
