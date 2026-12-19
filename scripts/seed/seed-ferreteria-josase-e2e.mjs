@@ -120,6 +120,22 @@ export async function seedFerreteriaJosaseE2E({ dryRun = false } = {}) {
     tenantUuid = insertedTenant.id;
   }
 
+  // 1.5. Asegurar empresa espejo en public.empresas (FK para bodegas y productos)
+  const { error: empErr } = await adminClient.from('empresas').upsert(
+    {
+      id: tenantUuid,
+      nit: josaseSeed.nit,
+      razon_social: josaseSeed.razon_social,
+      nombre_comercial: josaseSeed.razon_social,
+      direccion: josaseSeed.direccion || null,
+      telefono: josaseSeed.telefono || null,
+      email: 'diegodiaz@ferreteriajosase.com',
+      activo: true,
+    },
+    { onConflict: 'id' }
+  );
+  if (empErr) throw new Error(`Error sincronizando empresas Josase: ${empErr.message}`);
+
   // 2. Asegurar Bodega Principal Josase
   const { data: existingBodegas, error: bFetchErr } = await adminClient
     .from('bodegas')
@@ -139,6 +155,7 @@ export async function seedFerreteriaJosaseE2E({ dryRun = false } = {}) {
       .from('bodegas')
       .insert({
         id: deterministicBodId,
+        empresa_id: tenantUuid,
         tenant_id: tenantUuid,
         codigo: 'BOD-01',
         nombre: 'Bodega Principal Josase',
@@ -262,7 +279,26 @@ export async function seedFerreteriaJosaseE2E({ dryRun = false } = {}) {
     }
     upsertedPrices++;
 
-    // Stock en bodega principal (cantidad = 100)
+    // Producto espejo en public.productos (FK para stock_bodegas.producto_id)
+    const { error: prodLegacyErr } = await adminClient.from('productos').upsert(
+      {
+        id: canonicalProductUuid,
+        empresa_id: tenantUuid,
+        sku: item.sku,
+        nombre: item.nombre,
+        categoria: item.categoria,
+        precio_compra: item.precio_compra,
+        precio_venta_pos: item.precio_venta_pos,
+        precio_venta_restaurante: item.precio_venta_restaurante,
+        precio_venta_mayorista: item.precio_venta_mayorista,
+        buffer_seguridad: 10,
+        activo: true,
+      },
+      { onConflict: 'id' }
+    );
+    if (prodLegacyErr) throw new Error(`Error actualizando productos ${item.sku}: ${prodLegacyErr.message}`);
+
+    // Stock en bodega principal (cantidad = 100, reservado = 0, minimo = 5)
     const { error: stErr } = await adminClient.from('stock_bodegas').upsert(
       {
         tenant_id: tenantUuid,
@@ -270,9 +306,11 @@ export async function seedFerreteriaJosaseE2E({ dryRun = false } = {}) {
         producto_id: canonicalProductUuid,
         sku: item.sku,
         cantidad: 100,
+        stock_reservado: 0,
+        stock_minimo: 5,
         updated_at: new Date().toISOString(),
       },
-      { onConflict: 'tenant_id,bodega_id,sku' }
+      { onConflict: 'bodega_id,producto_id' }
     );
     if (stErr) throw new Error(`Error actualizando stock ${item.sku}: ${stErr.message}`);
     upsertedStock++;
