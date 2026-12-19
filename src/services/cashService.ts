@@ -7,6 +7,8 @@ import { ResultadoOperacion } from '../types/common.types';
 import * as localDb from './localDb';
 import type { IDataService } from '../types/services.types';
 import { LocalDataService } from './LocalDataService';
+import { getSupabaseClient } from '../lib/supabase';
+import { isValidUuid, resolveTenantUuid, toCanonicalUuid } from '../utils/canonicalUuid';
 
 const generateId = (prefix: string) =>
   `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 5)}`;
@@ -286,8 +288,61 @@ class LegacyCashService {
 
       // Notificar al store vía callback (sin importación directa)
       this.callbacks.onTurnoActivo?.(nuevoTurno);
+      void this.syncOpenTurnoToSupabase(nuevoTurno);
       return { data: nuevoTurno, datos: nuevoTurno, success: true, error: null };
     } catch (e: any) { return { data: null, datos: null, success: false, error: e.message || 'Error al abrir el turno' }; }
+  }
+
+  private async syncOpenTurnoToSupabase(turno: TurnoCaja): Promise<void> {
+    if (typeof window === 'undefined') return;
+    if (typeof process !== 'undefined' && process.env && (process.env.VITEST || process.env.NODE_ENV === 'test')) {
+      return;
+    }
+
+    try {
+      const sb = getSupabaseClient();
+      const { data: sessionData } = await sb.auth.getSession();
+      if (!sessionData?.session) return;
+
+      const empresaUuid = resolveTenantUuid(this.getTenantId());
+      if (!empresaUuid) return;
+
+      const { data: cajaRows, error: cajaErr } = await sb
+        .from('cajas_pos')
+        .select('id')
+        .eq('empresa_id', empresaUuid)
+        .eq('activa', true)
+        .limit(1);
+
+      if (cajaErr || !cajaRows || cajaRows.length === 0) return;
+
+      const turnoUuid = toCanonicalUuid(turno.id, 'turnos_pos');
+      const cajeroUuid = isValidUuid(turno.cajeroId)
+        ? turno.cajeroId.toLowerCase()
+        : toCanonicalUuid(turno.cajeroId, 'actor');
+
+      const { error: upsertErr } = await sb.from('turnos_pos').upsert(
+        {
+          id: turnoUuid,
+          empresa_id: empresaUuid,
+          caja_id: cajaRows[0].id,
+          cajero_id: cajeroUuid,
+          cajero_nombre: turno.cajeroId,
+          consecutivo_turno: turno.id,
+          fecha_apertura: turno.fechaApertura,
+          base_inicial: turno.baseInicial,
+          total_efectivo: turno.baseInicial,
+          estado: 'ABIERTO',
+        },
+        { onConflict: 'id' }
+      );
+
+      if (upsertErr) {
+        console.warn('[CashService] No se pudo sincronizar turno abierto a turnos_pos:', upsertErr.message);
+      }
+    } catch (err: any) {
+      console.warn('[CashService] Fallback local en syncOpenTurnoToSupabase:', err?.message || err);
+    }
   }
 
   public cerrarTurno(

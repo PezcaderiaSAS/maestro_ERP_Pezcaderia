@@ -245,7 +245,7 @@ export const posCashEngineService = {
     }
 
     // Actualizar acumuladores del turno
-    const { data: turno } = await sb.from('turnos_pos').select('*').eq('id', canonicalTurnoId).single();
+    const { data: turno } = await sb.from('turnos_pos').select('*').eq('id', canonicalTurnoId).maybeSingle();
     if (turno) {
       await sb.from('turnos_pos').update({
         total_efectivo: (turno.total_efectivo || 0) + incEfectivo,
