@@ -67,7 +67,9 @@ export const ConsentGateModal: React.FC = () => {
       const { data: { session } } = await supabase.auth.getSession();
       if (session?.user) {
         const empresaId =
-          session.user.user_metadata?.empresa_id ||
+          (session.user.app_metadata?.tenant_id as string | undefined) ||
+          (session.user.user_metadata?.tenant_id as string | undefined) ||
+          (session.user.user_metadata?.empresa_id as string | undefined) ||
           localStorage.getItem('erp_empresa_id') ||
           '00000000-0000-0000-0000-000000000001';
 

@@ -14,18 +14,33 @@ export const INVENTORY_QUERY_KEYS = {
  * Hook para consultar el catálogo de productos con sincronización en segundo plano.
  * Elimina la duplicación de miles de registros en la memoria RAM del navegador.
  */
-export function useProductsQuery(empresaId = '00000000-0000-0000-0000-000000000001') {
+export function useProductsQuery(empresaId?: string) {
   return useQuery(
     {
       queryKey: INVENTORY_QUERY_KEYS.products(empresaId),
       queryFn: async (): Promise<Product[]> => {
         try {
           const supabase = getSupabaseClient();
+          const placeholderEmpresaId = '00000000-0000-0000-0000-000000000001';
+          let resolvedTenantId =
+            empresaId && empresaId !== placeholderEmpresaId ? empresaId : undefined;
+
+          if (!resolvedTenantId) {
+            const { data: { session } } = await supabase.auth.getSession();
+            resolvedTenantId =
+              (session?.user?.app_metadata?.tenant_id as string | undefined) ||
+              (session?.user?.user_metadata?.tenant_id as string | undefined);
+          }
+
+          if (!resolvedTenantId) {
+            return [];
+          }
+
           const { data, error } = await supabase
-            .from('products')
+            .from('productos')
             .select('*')
-            .eq('empresa_id', empresaId)
-            .order('name', { ascending: true });
+            .eq('empresa_id', resolvedTenantId)
+            .order('nombre', { ascending: true });
 
           if (error) {
             throw new Error(error.message);
@@ -64,14 +79,17 @@ export function useStockQuery(bodegaId = 'Bodega Principal') {
           const supabase = getSupabaseClient();
           const { data, error } = await supabase
             .from('stock_bodegas')
-            .select('producto_id, cantidad_disponible')
+            .select('producto_id, cantidad, stock_reservado')
             .eq('bodega_id', bodegaId);
 
           if (error) throw new Error(error.message);
 
           const stockMap: Record<string, number> = {};
           for (const item of data || []) {
-            stockMap[item.producto_id] = item.cantidad_disponible;
+            stockMap[item.producto_id] = Math.max(
+              0,
+              Number(item.cantidad ?? 0) - Number(item.stock_reservado ?? 0)
+            );
           }
           return stockMap;
         } catch {
