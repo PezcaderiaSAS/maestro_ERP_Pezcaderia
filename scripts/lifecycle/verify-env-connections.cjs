@@ -192,7 +192,8 @@ const SERVICE_REGISTRY = [
     checkConnection: async (env) => {
       const key = env.GEMINI_API_KEY;
       const result = await fetchWithTimeout(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${key}`
+        'https://generativelanguage.googleapis.com/v1beta/models',
+        { headers: { 'x-goog-api-key': key } }
       );
       if (result.ok) {
         return { ok: true, elapsedMs: result.elapsedMs, details: 'API Key activa y modelos disponibles' };
