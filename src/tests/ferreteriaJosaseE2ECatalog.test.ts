@@ -76,7 +76,7 @@ describe('M1 — Lote E2E Ferretería Josase, Catálogo POS Facturable y Bootstr
 
     const data = await ferreteriaJosaseService.loadData();
     expect(data.items).toHaveLength(5351);
-    expect(data.items.every((it) => it.stockInicial === 100 && it.control_inventario === true)).toBe(
+    expect(data.items.every((it) => it.stockInicial === 100 && it.control_inventario === false)).toBe(
       true
     );
 
@@ -348,7 +348,7 @@ describe('M1 — Lote E2E Ferretería Josase, Catálogo POS Facturable y Bootstr
     expect(dryRes.curatedCount).toBe(FERRETERIA_JOSASE_E2E_BATCH.length);
   });
 
-  it('8. Flujo real de venta (confirmarVentaUnificada) descuenta stock en tenant-03 sin errores', async () => {
+  it('8. Flujo real de venta (confirmarVentaUnificada) en modo pruebas tenant-03 vende sin afectar stock', async () => {
     await ferreteriaJosaseService.applyToStores();
     cashService.setTenantId('tenant-03');
     const openRes = cashService.abrirTurno('caja-1', 'user-josase-01', 100000);
@@ -390,9 +390,9 @@ describe('M1 — Lote E2E Ferretería Josase, Catálogo POS Facturable y Bootstr
     });
 
     expect(saleRes.ok).toBe(true);
-    expect(saleRes.stockDescontado).toBe(true);
+    expect(saleRes.stockDescontado).toBe(false);
     const invAfter = useInventoryStore.getState();
-    expect(invAfter.stockFlatMap.get('0000__Bodega Principal')).toBe(98);
-    expect(invAfter.stock['bodega-josase-01']?.['0000']).toBe(98);
+    expect(invAfter.stockFlatMap.get('0000__Bodega Principal')).toBe(100);
+    expect(invAfter.stock['bodega-josase-01']?.['0000']).toBe(100);
   }, 25000);
 });

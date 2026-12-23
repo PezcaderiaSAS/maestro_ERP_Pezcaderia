@@ -188,6 +188,30 @@ export const CANONICAL_RBAC_ROLE_ACCOUNTS = [
     defaultPasswordEnv: 'SEED_ROLE_DEFAULT_PASSWORD',
     fallbackDevPassword: ['123', '456'].join(''),
   },
+  {
+    role: 'vendedor',
+    tenantSlug: 'tenant-03',
+    email: 'LuisEduardoJosase@gmail.com',
+    nombre: 'LUIS EDUARDO BANQUEZ MEJIA',
+    identificacion: '1050548644',
+    telefono: '3185660739',
+    isOwner: false,
+    isSuperAdmin: false,
+    defaultPasswordEnv: 'SEED_ROLE_DEFAULT_PASSWORD',
+    fallbackDevPassword: ['123', '456'].join(''),
+  },
+  {
+    role: 'cajero',
+    tenantSlug: 'tenant-03',
+    email: 'YuraniGalvisJosase@gmail.com',
+    nombre: 'LADY YURANI GALVIS GALVIS',
+    identificacion: '1005369392',
+    telefono: '3164696581',
+    isOwner: false,
+    isSuperAdmin: false,
+    defaultPasswordEnv: 'SEED_ROLE_DEFAULT_PASSWORD',
+    fallbackDevPassword: ['123', '456'].join(''),
+  },
 ];
 
 function parseEnvFile(filePath) {

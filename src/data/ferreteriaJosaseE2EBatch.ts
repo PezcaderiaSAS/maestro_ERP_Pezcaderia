@@ -389,7 +389,7 @@ export function applyFerreteriaJosaseE2EBatch<T extends Record<string, any>>(ite
       precio_venta_mayorista: existingMay > 0 ? existingMay : spec.precio_venta_mayorista,
       precio_venta_restaurante: existingRest > 0 ? existingRest : spec.precio_venta_restaurante,
       stockInicial: 100,
-      control_inventario: true,
+      control_inventario: false,
       metadata: {
         ...existingMeta,
         unidad_comercial: existingMeta.unidad_comercial || spec.unidadComercial,

@@ -121,7 +121,7 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
         iconKey: 'ShoppingBag',
         domainId: 'operacion_diaria',
         activeKeys: [AppRouteId.POS, AppRouteId.MOSTRADOR, AppRouteId.POS_OFFLINE],
-        allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
+        allowedRoles: ['admin', 'gerencia', 'vendedor', 'supervisor'],
       },
       {
         id: AppRouteId.CASHIER_KANBAN,
@@ -153,7 +153,7 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
         iconKey: 'Users',
         domainId: 'comercial_clientes',
         activeKeys: [AppRouteId.CLIENTS, AppRouteId.CRM],
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor'],
       },
       {
         id: AppRouteId.B2B_EXTERNAL_SALES,
@@ -162,7 +162,7 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
         iconKey: 'Briefcase',
         domainId: 'comercial_clientes',
         activeKeys: [AppRouteId.B2B_EXTERNAL_SALES, AppRouteId.B2B_PORTAL],
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor'],
       },
       {
         id: AppRouteId.PRICES,
@@ -170,7 +170,7 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
         label: 'Cotizaciones/Precios',
         iconKey: 'DollarSign',
         domainId: 'comercial_clientes',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador', 'vendedor'],
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador'],
       },
     ],
   },
@@ -234,7 +234,7 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
         label: 'Cartera',
         iconKey: 'Wallet',
         domainId: 'administracion_finanzas',
-        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'cajero'],
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador'],
       },
       {
         id: AppRouteId.ACCOUNTING,
@@ -252,7 +252,7 @@ export const MENU_DOMAINS_SSOT: readonly MenuDomainContract[] = [
         iconKey: 'LayoutDashboard',
         domainId: 'administracion_finanzas',
         activeKeys: [AppRouteId.DASHBOARD, AppRouteId.OTIF_DASHBOARD],
-        allowedRoles: ALL_OPERATIONAL_ROLES,
+        allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'bodeguero', 'repartidor'],
       },
     ],
   },
@@ -294,22 +294,22 @@ export const ROUTE_PERMISSIONS_SSOT: Record<AppRouteId, RoutePermissionEntry> = 
   [AppRouteId.DASHBOARD]: {
     id: AppRouteId.DASHBOARD,
     domainId: 'administracion_finanzas',
-    allowedRoles: ALL_OPERATIONAL_ROLES,
+    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'bodeguero', 'repartidor'],
   },
   [AppRouteId.POS]: {
     id: AppRouteId.POS,
     domainId: 'operacion_diaria',
-    allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
+    allowedRoles: ['admin', 'gerencia', 'vendedor', 'supervisor'],
   },
   [AppRouteId.POS_OFFLINE]: {
     id: AppRouteId.POS_OFFLINE,
     domainId: 'operacion_diaria',
-    allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
+    allowedRoles: ['admin', 'gerencia', 'vendedor', 'supervisor'],
   },
   [AppRouteId.MOSTRADOR]: {
     id: AppRouteId.MOSTRADOR,
     domainId: 'operacion_diaria',
-    allowedRoles: ['admin', 'gerencia', 'vendedor', 'cajero', 'supervisor'],
+    allowedRoles: ['admin', 'gerencia', 'vendedor', 'supervisor'],
   },
   [AppRouteId.CASHIER_KANBAN]: {
     id: AppRouteId.CASHIER_KANBAN,
@@ -319,17 +319,17 @@ export const ROUTE_PERMISSIONS_SSOT: Record<AppRouteId, RoutePermissionEntry> = 
   [AppRouteId.ORDERS_KANBAN]: {
     id: AppRouteId.ORDERS_KANBAN,
     domainId: 'operacion_diaria',
-    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor', 'bodeguero'],
+    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'bodeguero'],
   },
   [AppRouteId.B2B_EXTERNAL_SALES]: {
     id: AppRouteId.B2B_EXTERNAL_SALES,
     domainId: 'comercial_clientes',
-    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
+    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor'],
   },
   [AppRouteId.PRICES]: {
     id: AppRouteId.PRICES,
     domainId: 'comercial_clientes',
-    allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador', 'vendedor'],
+    allowedRoles: ['admin', 'gerencia', 'administrativo', 'contador'],
   },
   [AppRouteId.CASH_DESK]: {
     id: AppRouteId.CASH_DESK,
@@ -394,22 +394,22 @@ export const ROUTE_PERMISSIONS_SSOT: Record<AppRouteId, RoutePermissionEntry> = 
   [AppRouteId.CLIENTS]: {
     id: AppRouteId.CLIENTS,
     domainId: 'comercial_clientes',
-    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'vendedor'],
+    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor'],
   },
   [AppRouteId.CRM]: {
     id: AppRouteId.CRM,
     domainId: 'comercial_clientes',
-    allowedRoles: ['admin', 'gerencia', 'vendedor'],
+    allowedRoles: ['admin', 'gerencia'],
   },
   [AppRouteId.B2B_PORTAL]: {
     id: AppRouteId.B2B_PORTAL,
     domainId: 'comercial_clientes',
-    allowedRoles: ['admin', 'gerencia', 'administrativo', 'vendedor'],
+    allowedRoles: ['admin', 'gerencia', 'administrativo'],
   },
   [AppRouteId.ACCOUNTS_RECEIVABLE]: {
     id: AppRouteId.ACCOUNTS_RECEIVABLE,
     domainId: 'administracion_finanzas',
-    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador', 'cajero'],
+    allowedRoles: ['admin', 'gerencia', 'administrativo', 'supervisor', 'contador'],
   },
   [AppRouteId.ACCOUNTING]: {
     id: AppRouteId.ACCOUNTING,

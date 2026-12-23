@@ -49,7 +49,10 @@ export class FerreteriaJosaseService {
     const rawItems = itemsMod.default as unknown as ProductoFerreteria[];
     return {
       clientes: clientesMod.default as any[],
-      items: applyFerreteriaJosaseE2EBatch(rawItems),
+      items: applyFerreteriaJosaseE2EBatch(rawItems).map((item) => ({
+        ...item,
+        control_inventario: false,
+      })),
       stock: stockMod.default as Record<string, Record<string, number>>,
     };
   }

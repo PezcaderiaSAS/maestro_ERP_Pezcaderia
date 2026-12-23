@@ -89,23 +89,39 @@ describe('TASK-067-03 (ERP-UX-057): menuService SSOT, Multi-Segment Hash Routing
   });
 
   it('3. Aplica matriz RBAC estricta por cada uno de los 9 roles granulares', () => {
-    // Cajero: POS, Kanban, Caja, Cartera, Dashboard — bloqueado en nómina, b2b, muelle, superadmin
+    // Cajero: exclusivamente Caja (CAJ) y Comandas (bloqueado en POS, dashboard, cartera, nómina, b2b, muelle, superadmin)
     const cajeroMenuIds = getAllowedMenu('cajero', SEAFOOD_CONFIG).flatMap((d) => d.items.map((i) => i.id));
-    expect(cajeroMenuIds).toEqual(
-      expect.arrayContaining([
-        AppRouteId.POS,
-        AppRouteId.CASHIER_KANBAN,
-        AppRouteId.CASH_DESK,
-        AppRouteId.ACCOUNTS_RECEIVABLE,
-        AppRouteId.DASHBOARD,
-      ])
-    );
+    expect(cajeroMenuIds).toEqual([
+      AppRouteId.CASHIER_KANBAN,
+      AppRouteId.CASH_DESK,
+    ]);
+    expect(isRouteAuthorized(AppRouteId.POS, 'cajero', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.POS_OFFLINE, 'cajero', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.MOSTRADOR, 'cajero', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.DASHBOARD, 'cajero', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.ACCOUNTS_RECEIVABLE, 'cajero', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.PAYROLL, 'cajero', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.B2B_EXTERNAL_SALES, 'cajero', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.DOCK_PURCHASES, 'cajero', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.SUPERADMIN, 'cajero', SEAFOOD_CONFIG)).toBe(false);
 
-    // Vendedor: bloqueado en caja, nomina, inventario, superadmin
+    // Vendedor: exclusivamente POS, Mostrador, POS Offline y Comandas (bloqueado en caja, dashboard, clientes, b2b, precios, nomina, inventario, superadmin)
+    const vendedorMenuIds = getAllowedMenu('vendedor', SEAFOOD_CONFIG).flatMap((d) => d.items.map((i) => i.id));
+    expect(vendedorMenuIds).toEqual([
+      AppRouteId.POS,
+      AppRouteId.CASHIER_KANBAN,
+    ]);
+    expect(isRouteAuthorized(AppRouteId.POS, 'vendedor', SEAFOOD_CONFIG)).toBe(true);
+    expect(isRouteAuthorized(AppRouteId.POS_OFFLINE, 'vendedor', SEAFOOD_CONFIG)).toBe(true);
+    expect(isRouteAuthorized(AppRouteId.MOSTRADOR, 'vendedor', SEAFOOD_CONFIG)).toBe(true);
+    expect(isRouteAuthorized(AppRouteId.CASHIER_KANBAN, 'vendedor', SEAFOOD_CONFIG)).toBe(true);
+    expect(isRouteAuthorized(AppRouteId.DASHBOARD, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.CLIENTS, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.CRM, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.B2B_EXTERNAL_SALES, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.B2B_PORTAL, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.PRICES, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
+    expect(isRouteAuthorized(AppRouteId.ORDERS_KANBAN, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.CASH_DESK, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.PAYROLL, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
     expect(isRouteAuthorized(AppRouteId.INVENTORY, 'vendedor', SEAFOOD_CONFIG)).toBe(false);
