@@ -49,10 +49,29 @@ export class FerreteriaJosaseService {
     const rawItems = itemsMod.default as unknown as ProductoFerreteria[];
     return {
       clientes: clientesMod.default as any[],
-      items: applyFerreteriaJosaseE2EBatch(rawItems).map((item) => ({
-        ...item,
-        control_inventario: false,
-      })),
+      items: applyFerreteriaJosaseE2EBatch(rawItems).map((item) => {
+        const hasPosPrice = Number(item.precio_venta_pos ?? 0) > 0;
+        if (hasPosPrice) {
+          return {
+            ...item,
+            control_inventario: false,
+          };
+        }
+        return {
+          ...item,
+          precio_compra: Number(item.precio_compra ?? 0) > 0 ? item.precio_compra : 7000,
+          precio_venta_pos: 10000,
+          precio_venta_restaurante:
+            Number(item.precio_venta_restaurante ?? 0) > 0 ? item.precio_venta_restaurante : 8500,
+          precio_venta_mayorista:
+            Number(item.precio_venta_mayorista ?? 0) > 0 ? item.precio_venta_mayorista : 8500,
+          control_inventario: false,
+          metadata: {
+            ...(item.metadata && typeof item.metadata === 'object' ? item.metadata : {}),
+            precio_prueba_base: 'true',
+          },
+        };
+      }),
       stock: stockMod.default as Record<string, Record<string, number>>,
     };
   }

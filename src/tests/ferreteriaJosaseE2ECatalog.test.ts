@@ -76,9 +76,14 @@ describe('M1 — Lote E2E Ferretería Josase, Catálogo POS Facturable y Bootstr
 
     const data = await ferreteriaJosaseService.loadData();
     expect(data.items).toHaveLength(5351);
-    expect(data.items.every((it) => it.stockInicial === 100 && it.control_inventario === false)).toBe(
-      true
-    );
+    expect(
+      data.items.every(
+        (it) =>
+          it.stockInicial === 100 &&
+          it.control_inventario === false &&
+          Number(it.precio_venta_pos ?? 0) > 0
+      )
+    ).toBe(true);
 
     const bySku = new Map(data.items.map((it) => [it.sku, it]));
     for (const spec of FERRETERIA_JOSASE_E2E_BATCH) {
